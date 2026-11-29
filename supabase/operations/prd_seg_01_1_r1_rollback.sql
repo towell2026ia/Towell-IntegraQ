@@ -6,6 +6,7 @@ do $patch$
 declare spec record; signature regprocedure; ddl text; anchor text; patched text;
 begin
  for spec in select * from (values
+ ('public.iq_supplier_dashboard_directory()','consultar_dashboards'),
  ('public.iq_supplier_audit_manual_read(uuid)','consultar_expedientes,consultar_historicos,consultar_evidencias'),
  ('public.iq_rncp_initial_photo_guard(uuid,boolean)','consultar_expedientes,consultar_evidencias'),
  ('public.iq_rncp_initial_photo_draft(uuid,jsonb)','consultar_expedientes,consultar_evidencias'),
@@ -19,13 +20,19 @@ begin
    signature:=spec.signature::regprocedure;
    ddl:=pg_get_functiondef(signature);
    anchor:=format(E'\n perform integraq_private.require_supplier_reads(%L); -- PRD-SEG-01.1-R1',spec.actions);
+   anchor:=anchor||case split_part(spec.signature,'(',1)
+     when 'public.iq_rncp_initial_photo_guard' then E'\n perform integraq_private.require_supplier_record(p_report);'
+     when 'public.iq_rncp_pdf_snapshot' then E'\n perform integraq_private.require_supplier_record(p_report);'
+     when 'public.set_supplier_rncp_deleted' then E'\n perform integraq_private.require_supplier_record(requested_report_id);'
+     when 'public.save_supplier_rncp' then E'\n perform integraq_private.require_supplier_record(requested_report_id);'
+     else '' end;
    if position(anchor in ddl)=0 then raise exception 'Missing R1 guard on %',signature; end if;
    patched:=replace(ddl,anchor,'');
    if patched=ddl then raise exception 'Unexpected contract for %',signature; end if;
    execute patched;
  end loop;
 end $patch$;
-drop function integraq_private.require_supplier_reads(text);
+drop function integraq_private.require_supplier_reads(text),integraq_private.require_supplier_record(uuid);
 CREATE OR REPLACE FUNCTION public.iq_rncp_missing_requirements(p_report_id uuid, p_action_id uuid)
  RETURNS text[]
  LANGUAGE plpgsql

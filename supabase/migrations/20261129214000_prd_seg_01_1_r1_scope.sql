@@ -27,7 +27,7 @@ begin
          where a.user_id=p.id and a.status='active' and a.starts_at<=now() and (a.ends_at is null or a.ends_at>=now())))))), retained as (
    insert into public.user_permission_overrides(user_id,permission_id,allowed,granted_by)
    select e.id,k.id,true,administrator from eligible e cross join public.permissions k
-   where k.code in ('rncp.consultar_dashboards','rncp.consultar_expedientes','rncp.consultar_historicos','rncp.consultar_evidencias','rncp.consultar_documentos','rncp.descargar_documentos')
+   where k.code in ('rncp.consultar_rncp','rncp.consultar_dashboards','rncp.consultar_expedientes','rncp.consultar_historicos','rncp.consultar_evidencias','rncp.consultar_documentos','rncp.descargar_documentos')
    on conflict do nothing returning user_id,permission_id,updated_at)
  insert into public.audit_log(actor_id,module,action,resource_type,resource_id,metadata)
  select administrator,'access','supplier.read_access_preserved','profile',user_id::text,
@@ -47,8 +47,7 @@ language sql stable security definer set search_path='' as $$
      and public.has_permission('proveedores.ver')
      and not exists(select 1 from public.user_permission_overrides d join public.permissions k0 on k0.id=d.permission_id where d.user_id=u.id and not d.allowed and k0.code in ('proveedores.acceder','proveedores.ver') and k0.status='active')
      and case
-       when p_action='consultar_rncp' then coalesce(o.allowed,true)
-       when p_action in ('consultar_dashboards','consultar_expedientes','consultar_historicos','consultar_evidencias','consultar_documentos','descargar_documentos')
+       when p_action in ('consultar_rncp','consultar_dashboards','consultar_expedientes','consultar_historicos','consultar_evidencias','consultar_documentos','descargar_documentos')
          then coalesce(o.allowed,u.user_type='administrator' or integraq_private.rncp_grant(u.id,u.organization_id,p_action))
        when p_action='exportar' then coalesce(o.allowed,u.user_type='administrator' or integraq_private.rncp_grant(u.id,u.organization_id,p_action))
        when p_action in ('crear_rncp','editar_rncp') then coalesce(o.allowed,true) and public.has_module_permission('suppliers',(case when p_action='crear_rncp' then 'create' else 'update' end)::public.module_permission_action)
@@ -295,11 +294,20 @@ begin
 end $$;
 revoke all on function integraq_private.require_supplier_reads(text) from public,anon,authenticated;
 
+create function integraq_private.require_supplier_record(p_report uuid) returns void
+language plpgsql stable security definer set search_path='' as $$
+begin
+ if p_report is not null and public.is_internal_user() and not public.iq_rncp_read_scope(p_report)
+ then raise insufficient_privilege using message='RNCP_FORBIDDEN'; end if;
+end $$;
+revoke all on function integraq_private.require_supplier_record(uuid) from public,anon,authenticated;
+
 -- Preserve existing bodies, owners, grants and signatures. Match a single PL/pgSQL entry point.
 do $patch$
 declare spec record; signature regprocedure; ddl text; anchor text; patched text;
 begin
  for spec in select * from (values
+ ('public.iq_supplier_dashboard_directory()','consultar_dashboards'),
  ('public.iq_supplier_audit_manual_read(uuid)','consultar_expedientes,consultar_historicos,consultar_evidencias'),
  ('public.iq_rncp_initial_photo_guard(uuid,boolean)','consultar_expedientes,consultar_evidencias'),
  ('public.iq_rncp_initial_photo_draft(uuid,jsonb)','consultar_expedientes,consultar_evidencias'),
@@ -313,6 +321,12 @@ begin
    signature:=spec.signature::regprocedure;
    ddl:=pg_get_functiondef(signature);
    anchor:=format(E'\n perform integraq_private.require_supplier_reads(%L); -- PRD-SEG-01.1-R1',spec.actions);
+   anchor:=anchor||case split_part(spec.signature,'(',1)
+     when 'public.iq_rncp_initial_photo_guard' then E'\n perform integraq_private.require_supplier_record(p_report);'
+     when 'public.iq_rncp_pdf_snapshot' then E'\n perform integraq_private.require_supplier_record(p_report);'
+     when 'public.set_supplier_rncp_deleted' then E'\n perform integraq_private.require_supplier_record(requested_report_id);'
+     when 'public.save_supplier_rncp' then E'\n perform integraq_private.require_supplier_record(requested_report_id);'
+     else '' end;
    if position(anchor in ddl)>0 then raise exception 'Guard already installed on %',signature; end if;
    patched:=regexp_replace(ddl,'(\mBEGIN\M)',E'\\1'||anchor,'i');
    if patched=ddl then raise exception 'Unexpected contract for %',signature; end if;

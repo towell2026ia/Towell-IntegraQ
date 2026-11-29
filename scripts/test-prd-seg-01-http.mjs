@@ -45,10 +45,16 @@ export async function verifyAuthenticatedApi(execute) {
     assert.deepEqual(await api(internal,"file_objects?resource_type=eq.supplier_rncp_action_evidence&select=id"),[]);
     assert.equal(await api(internal,"rpc/iq_supplier_read",{p_action:"consultar_dashboards"}),false);
     assert.deepEqual(await api(internal,"supplier_quality_summary?select=id,rncp_total"),[]);
+    const dashboard=await fetch("http://127.0.0.1:38417/rpc/iq_supplier_dashboard_directory",{method:"POST",
+      headers:{Authorization:"Bearer "+internal,"Content-Type":"application/json"},body:"{}"});
+    assert.equal(dashboard.status,403);
     console.log("PASS: R02 R03 R04 R05 R06 R07 R09 explicit denials on the original authenticated session");
     const visible=await api(external,"supplier_rncp_reports?select=supplier_id,folio");
     assert.ok(visible.some(row=>row.folio==="SEG-PLAN"));
     assert.ok(visible.every(row=>row.supplier_id==="20000000-0000-4000-8000-000000000001"));
+    const secondCompany=await api(token(8),"supplier_rncp_reports?folio=eq.SEG01-PR00002&select=id");
+    assert.equal(secondCompany.length,1);
+    assert.deepEqual(await api(external,"supplier_rncp_reports?folio=eq.SEG01-PR00002&select=id"),[]);
     console.log("PASS: R10 R11 external portal remains company-scoped");
     execute([`set role authenticated; set request.jwt.claim.sub='${actor(7)}';
       select test_assert(not exists(select from storage.objects where name='synthetic/seg01.pdf'),'R06 storage object denied by RLS');`]);

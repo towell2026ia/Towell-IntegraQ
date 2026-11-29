@@ -151,7 +151,7 @@ Orden de instalación propuesto en Supabase y huellas SHA-256 de los blobs de Gi
 | 1 | `20261128010704_prd_seg_01_1_portal_permissions.sql` | `e8bbca37235ca70ed62602fe4c51ff2dc9170488ed7aebea48ff0d028694b64f` |
 | 2 | `20261128020100_prd_seg_01_1_rncp_faculties.sql` | `8b06daf844d2999488b8fe4db65014b1c4c916a38d1f0033133b354720a0e66f` |
 | 3 | `20261128023000_prd_seg_01_1_reaperturas_direccion.sql` | `f9a662893f369d7d48931c96ae2d285612de02a441b4720e5391908555ad73ac` |
-| 4 | `20261129214000_prd_seg_01_1_r1_scope.sql` | `33d51d65b796fa840c97898dac4982a5bf0569266c754b792264d7c0b4b875de` |
+| 4 | `20261129214000_prd_seg_01_1_r1_scope.sql` | `6867248eb735c5bf3bbc4f290cfab51b4ace9eeaf58b209f1e5324e0d465b828` |
 
 El respaldo base cifrado se descifró y se cotejó contra su huella interna. R1 agregó un complemento DPAPI de 69 asignaciones individuales, las 61 titularidades y el recuento de 227 RNCP. Se verificó el descifrado del archivo escrito. Huella del complemento `ec860c967e49695a276f5dd12916e97622d50b9721e49b1a71db89568f604378`. Antes de una instalación productiva, volver a comparar con el estado vigente, confirmar los identificadores autorizados y proporcionar `integraq.seg01_administrator` en la sesión de R1, además de los parámetros del segundo SQL.
 
@@ -159,7 +159,7 @@ Si falla una migración, su transacción debe abortar. Verificar el estado insta
 
 | Orden inverso | Archivo de operaciones | SHA-256 |
 |---:|---|---|
-| 1 | `prd_seg_01_1_r1_rollback.sql` | `06a970acdb2e41455a4537d2a950893d42a6a217631b432821a3ff4d77e89719` |
+| 1 | `prd_seg_01_1_r1_rollback.sql` | `8e6aed42a1ad1d08edc25196cd6a478e1ffe946ebbf2c11e8396cf17bcd678af` |
 | 2 | `prd_seg_01_1_reaperturas_direccion_rollback.sql` | `7b86eedf1e4e7709400c69548e5b5b0c1dbaa8b24d17fb28c6f78af37a5b0d1e` |
 | 3 | `prd_seg_01_1_rncp_rollback.sql` | `ee58e288ba2face839f9aec5ed5aa0c9e79e2be6b24fce0508ef8a7f6246b5c7` |
 | 4 | `prd_seg_01_1_rollback.sql` | `d9e29221a1aac77627fb61f9c2f55b6a7a87e6b3ef95a54a749da72c3cc1a415` |
@@ -176,7 +176,7 @@ Si falla una migración, su transacción debe abortar. Verificar el estado insta
 | R19 | Conservación de registros y eventos previos en PostgreSQL, reversión y pruebas heredadas de reaperturas y portales. |
 | R20 | Trabajo de aplicación con typecheck, lint, Vitest y build. Los otros tres trabajos prueban RNCP, documentos y auditorías con PostgreSQL. El resultado definitivo queda asociado al SHA en GitHub Actions. |
 
-Los libros originales F-CA-58 V0 y F-CO-05 V2 siguen pendientes. La prueba comprueba la huella y el contenido de dos archivos fuente de importación, incluida la rúbrica. R1 cambia el acceso a consultas y adjuntos, conserva los lectores de esos formatos y no modifica las reglas de puntuación ni importa archivos. Por ese motivo la ausencia de los originales no bloquea la validación del candidato de permisos. La prueba permanece omitida. La aceptación productiva de Karen y la fase 2 siguen pendientes.
+Los libros originales F-CA-58 V0 y F-CO-05 V2 siguen pendientes. La prueba comprueba la huella y el contenido de dos archivos fuente de importación, incluida la rúbrica. R1 cambia el acceso a consultas y adjuntos, conserva los lectores de esos formatos y no modifica las reglas de puntuación ni importa archivos. Por ese motivo la ausencia de los originales no bloquea la validación del candidato de permisos. La prueba permanece omitida. La otra prueba condicional de Vitest depende de una instancia PostgREST configurada para Información documentada. El trabajo PostgreSQL de documentos se ejecuta independientemente. La aceptación productiva de Karen y la fase 2 siguen pendientes.
 
 ### Archivos del cambio respecto del candidato base
 
@@ -212,6 +212,7 @@ Los libros originales F-CA-58 V0 y F-CO-05 V2 siguen pendientes. La prueba compr
 - `src/lib/external-company-data.ts`
 - `src/lib/rncp/initial-photos.test.ts`
 - `src/lib/rncp/original-access.test.ts`
+- `src/lib/rncp/permission-presets.test.ts`
 - `src/lib/rncp/permission-presets.ts`
 - `src/lib/rncp/private-download.ts`
 - `src/lib/rncp/read-access.ts`

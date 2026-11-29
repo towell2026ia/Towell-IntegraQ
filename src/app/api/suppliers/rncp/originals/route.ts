@@ -17,6 +17,7 @@ export async function GET() {
 export async function POST(request: Request) {
   try {
     const context = await rncpContext("admin");
+    if (!mayReadSupplier(context.session,"consultar_expedientes","consultar_documentos","consultar_historicos")) throw new RncpError("Operación no autorizada.",403);
     const form = await request.formData(); const file = form.get("file");
     if (!(file instanceof File) || !/\.pdf$/i.test(file.name) || file.size < 8 || file.size > 4 * 1024 * 1024) throw new RncpError("Cada original debe ser un PDF de hasta 4 MB.");
     const bytes = new Uint8Array(await file.arrayBuffer());
@@ -50,7 +51,9 @@ export async function POST(request: Request) {
 }
 export async function PATCH(request: Request) {
   try {
-    const context = await rncpContext("admin"); const body = await request.json();
+    const context = await rncpContext("admin");
+    if (!mayReadSupplier(context.session,"consultar_expedientes","consultar_documentos","consultar_historicos")) throw new RncpError("Operación no autorizada.",403);
+    const body = await request.json();
     if (!/^[a-f0-9-]{36}$/i.test(String(body.fileId ?? ""))) throw new RncpError("Identificador de archivo inválido.");
     const pending = await context.admin.from("file_objects").select("observations").eq("id", body.fileId)
       .eq("workspace_id", context.organizationId).eq("resource_type", "supplier_rncp_import_pending").is("deleted_at", null).maybeSingle();

@@ -12,3 +12,10 @@ it.each(supplierLevels)("applies %s only to the selected supplier modules",level
   expect(next.permissions["rncp.configurar_modulo"]).toBe(index===4);
   for(const key of ["rncp.validar_acciones","rncp.verificar_efectividad","rncp.cerrar_planes","rncp.cerrar_rncp","rncp.reabrir_rncp"] as const) expect(next.permissions[key]).toBe(false);
 });
+
+it("preserves individual dossier denials when applying a broader supplier level", () => {
+  const denied = {"rncp.consultar_expedientes":false} as const;
+  const result = applySupplierLevel("Administrador",denied,[],denied);
+  expect(result.permissions["rncp.consultar_rncp"]).toBe(true);
+  expect(result.permissions["rncp.consultar_expedientes"]).toBe(false);
+});

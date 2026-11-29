@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { mayReadSupplier } from "@/lib/rncp/read-access";
+import { mayReadSupplier, supplierSummaryRows } from "@/lib/rncp/read-access";
 import { getAuthenticatedSession } from "@/lib/supabase/auth-session";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -201,7 +201,7 @@ export async function GET(request: Request) {
         const customers = await read("organizations", "id", [["kind", "eq", "customer"], ["owning_organization_id", "eq", org]]);
         return count("quality_cases", [["kind", "eq", "claim"], ["external_organization_id", "in", customers.map(row => row.id)], ["process_id", "in", selectedIds], ["cancelled_at", "is", null]]);
       } },
-      { module: "suppliers", label: "Proveedores", unit: "RNCP", load: () => count("supplier_rncp_reports", [["organization_id", "eq", org], ["deleted_at", "is", null]]) },
+      { module: "suppliers", label: "Proveedores", unit: "RNCP", load: () => !mayReadSupplier(session,"consultar_expedientes") ? supplierSummaryRows(client).then(rows=>rows.length) : count("supplier_rncp_reports", [["organization_id", "eq", org], ["deleted_at", "is", null]]) },
       { module: "forms", label: "Formularios", unit: "formularios", load: async () => {
         const forms = await read("form_definitions", "id", [["process_id", "in", selectedIds]]);
         const dashboards = await count("form_dashboard_definitions", [["form_id", "in", forms.map(row => row.id)], ["active", "eq", true]]);
