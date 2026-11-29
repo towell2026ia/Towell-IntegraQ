@@ -1,3 +1,4 @@
+import { mayReadSupplier } from "@/lib/rncp/read-access";
 import { NextResponse } from "next/server";
 import { buildMatrixDashboard, matchesFilters } from "@/lib/rncp/analytics";
 import { generateSupplierAlerts, semanticAlerts, validateAlertRules } from "@/lib/rncp/alerts";
@@ -17,8 +18,8 @@ export async function GET(request: Request) {
     const headers = () => ({ "Cache-Control": "private, no-store", "Server-Timing": [...phases, "total;dur=" + (performance.now() - started).toFixed(1)].join(", ") });
     const context = await rncpContext("view", false, record);
     const query = new URL(request.url).searchParams;
-    const readPermission = query.has("reportId") ? "rncp.consultar_expedientes" : "rncp.consultar_dashboards";
-    if (context.session?.specificPermissions?.[readPermission] === false || context.session?.specificPermissions?.["rncp.consultar_rncp"] === false) throw new RncpError("Consulta RNCP no autorizada.",403);
+    const readPermission = query.has("reportId") && query.get("part") !== "pdfCounts" ? "consultar_expedientes" : "consultar_dashboards";
+    if (!mayReadSupplier(context.session,readPermission,"consultar_rncp")) throw new RncpError("Consulta RNCP no autorizada.",403);
     if (query.get("part") === "pdfCounts") {
       const ids = query.has("ids") ? query.get("ids")!.split(",") : undefined;
       if (ids && (ids.length > 30 || ids.some(id => !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)))) {
@@ -50,7 +51,7 @@ export async function GET(request: Request) {
     record("kpi", performance.now() - computation);
     const format = query.get("format");
     if (format === "csv" || format === "xlsx") {
-      if (context.profile.user_type !== "administrator") throw new RncpError("Exportación exclusiva de administradores.", 403);
+      if (!mayReadSupplier(context.session,"exportar")) throw new RncpError("Exportación no autorizada.", 403);
       return exportMatrix(dashboard, format);
     }
     const rules = validateAlertRules(configuration.settings.alertRules);

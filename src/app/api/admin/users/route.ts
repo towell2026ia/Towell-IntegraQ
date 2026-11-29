@@ -15,7 +15,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 import {
   editableSpecificPermissionKeys,
-  isReopeningPermission,
+  hasInheritablePermission,
   type SpecificPermissionKey,
 } from "@/lib/specific-permissions";
 import type { UserAccessAccount } from "@/lib/user-access-data";
@@ -252,7 +252,7 @@ async function saveAccount(request: Request, create: boolean) {
   if (!create && !account.revision) return NextResponse.json({error:"Recarga la cuenta para editar su versión vigente."},{status:409});
   if (Object.keys(account.specificPermissions ?? {}).some(code => !editableSpecificPermissionKeys.includes(code as SpecificPermissionKey))) return NextResponse.json({error:"Permiso fuera del catálogo."},{status:400});
   const inherited = account.inheritPermissions ?? [];
-  if (!Array.isArray(inherited) || inherited.some(key => !isReopeningPermission(key) || account.specificPermissions?.[key] !== undefined)
+  if (!Array.isArray(inherited) || inherited.some(key => !hasInheritablePermission(key) || account.specificPermissions?.[key] !== undefined)
       || Object.values(account.specificPermissions ?? {}).some(value => typeof value !== "boolean")) {
     return NextResponse.json({error:"Configuración de permisos no válida."},{status:400});
   }

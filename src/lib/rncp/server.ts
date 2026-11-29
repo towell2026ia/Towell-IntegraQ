@@ -1,4 +1,6 @@
 import "server-only";
+import { mayReadSupplier, supplierSummaryRows } from "@/lib/rncp/read-access";
+
 import { getVerifiedSessionContext } from "@/lib/supabase/auth-session";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { canAccessModule } from "@/lib/access-policy";
@@ -82,6 +84,7 @@ export async function reportListRows<T extends { id: string }>(
 }
 
 export interface ReportRow {
+  requirements_complete?: boolean;
   status?: MatrixReport["legacyStatus"];
   classification?: string | null;
   site_id?: string|null; id: string; folio: string; organization_id: string; supplier_id: string | null; report_date: string | null;
@@ -153,7 +156,7 @@ async function readRequirements(context: RncpContext, rows: ReportRow[], detail:
 }
 
 export async function loadMatrixOriginalCounts(context: RncpContext, ids?: string[]) {
-  if (context.supplier) throw new RncpError("Acceso no autorizado.", 403);
+  if (context.supplier || !mayReadSupplier(context.session,"consultar_expedientes","consultar_documentos")) throw new RncpError("Acceso no autorizado.", 403);
   const rows = await paginatedRows<{ id: string }>((from, to) => {
     let query = context.supabase.from("supplier_rncp_reports").select("id", { count: "exact" }).eq("organization_id", context.organizationId);
     if (ids) query = query.in("id", ids);
@@ -178,6 +181,7 @@ function reportQuery<T extends string>(context: RncpContext, selection: T, withC
 }
 
 export async function readAuthorizedReport(context: RncpContext, id: string) {
+  if (!context.supplier && !mayReadSupplier(context.session,"consultar_rncp","consultar_expedientes")) throw new RncpError("Expediente no autorizado.",403);
   const result = await reportQuery(context, reportFields).eq("id", id).maybeSingle();
   requireReadable(result);
   const row = result.data;
@@ -197,6 +201,8 @@ export async function loadMatrixReports(context: RncpContext, requestedId?: stri
   let rows: ReportRow[];
   if (requestedId) {
     rows = [await readAuthorizedReport(context, requestedId)];
+  } else if (!mayReadSupplier(context.session,"consultar_expedientes")) {
+    rows = await supplierSummaryRows(context.supabase,supplierId);
   } else {
     const scoped = <T extends string>(selection:T, count=false) => {
       const query=reportQuery(context, selection, count);
@@ -215,9 +221,9 @@ export async function loadMatrixReports(context: RncpContext, requestedId?: stri
   const detail = Boolean(requestedId);
   const relatedStart = performance.now();
   const [originals, names, requirements] = await Promise.all([
-    detail || !deferOriginalCounts ? readOriginals(context, rows.map(row => row.id), detail) : null,
+    (context.supplier || mayReadSupplier(context.session,"consultar_expedientes","consultar_documentos")) && (detail || !deferOriginalCounts) ? readOriginals(context, rows.map(row => row.id), detail) : null,
     readSupplierNames(context, rows),
-    readRequirements(context, rows, detail).then(result => { timing?.("requirements", performance.now() - relatedStart); return result; }),
+    (context.supplier || mayReadSupplier(context.session,"consultar_expedientes","consultar_evidencias") ? readRequirements(context, rows, detail) : Promise.resolve(new Map<string,string[]>())).then(result => { timing?.("requirements", performance.now() - relatedStart); return result; }),
   ]);
   timing?.("related", performance.now() - relatedStart);
   return rows.map((row): MatrixReport => {
@@ -230,7 +236,7 @@ export async function loadMatrixReports(context: RncpContext, requestedId?: stri
       sourceSupplierName: row.historical_supplier_name ?? undefined, sourceSupplierCode: row.historical_supplier_code ?? undefined,
       notifiedAt: row.notified_at, responseDeadline: row.response_deadline, firstValidProgressAt: row.first_valid_progress_at,
       completeSubmittedAt: row.complete_submitted_at, validatedAt: row.validated_at, closedAt: row.closed_at,
-      validationOutcome: row.validation_outcome, requirementsComplete: missing?.length === 0, missingRequirements: missing ?? [],
+      validationOutcome: row.validation_outcome, requirementsComplete: missing ? missing.length === 0 : row.requirements_complete === true, missingRequirements: missing ?? [],
       deletedAt: row.deleted_at, originalFileCount: originals ? (originals.counts.get(row.id) ?? 0) : undefined, originalFiles: originals?.versions.get(row.id) ?? [] };
   });
 }

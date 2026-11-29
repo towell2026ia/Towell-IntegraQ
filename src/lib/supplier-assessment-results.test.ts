@@ -37,12 +37,12 @@ describe("supplier assessment results contract", () => {
     expect(portalSource).toContain("Auditorías y evaluaciones autorizadas");
   });
 
-  it("keeps files private and serves short-lived signed URLs", () => {
+  it("keeps files private and rechecks private downloads", () => {
     expect(route).toContain('const privateBucket = "integraq-private"');
     expect(migration).toContain("supplier_assessment_file_immutable");
     expect(migration).toContain("supplier_assessment_source_invalid");
-    expect(fileRoute).toContain("createSignedUrl(file.data.object_path, 120,");
-    expect(fileRoute).toContain("download: file.data.original_name");
+    expect(fileRoute).toContain("privateDownload(request,createAdminClient(),file.data");
+    expect(fileRoute).toContain("descargar_documentos");
     expect(fileRoute).not.toContain("getPublicUrl");
   });
 

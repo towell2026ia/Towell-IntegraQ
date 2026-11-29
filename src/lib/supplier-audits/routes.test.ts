@@ -1,3 +1,4 @@
+import { supplierReadSession } from "@/lib/rncp/read-session.fixture";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({ context: vi.fn(), workspace: vi.fn(), event: vi.fn(), suppliers: vi.fn(), rpc: vi.fn() }));
 vi.mock("@/lib/supplier-audits/server", async () => {
@@ -90,7 +91,7 @@ describe("supplier audit API authorization", () => {
  it("a known file belonging to a different supplier is rejected before signing", async () => {
   const sign = vi.fn(), filters: Array<[string, unknown]> = [];
   const query = { select: vi.fn().mockReturnThis(), eq: vi.fn((key, value) => { filters.push([key, value]); return query; }), in: vi.fn().mockReturnThis(), is: vi.fn().mockReturnThis(), maybeSingle: vi.fn().mockResolvedValue({ error: null, data: { bucket_id: "integraq-private", object_path: "private-path", original_name: "original.pdf", external_organization_id: "supplier-B" } }) };
-  mocks.context.mockResolvedValue({ organizationId: "org-A", admin: { from: vi.fn().mockReturnValue(query), storage: { from: vi.fn().mockReturnValue({ createSignedUrl: sign }) } } });
+  mocks.context.mockResolvedValue({ session:supplierReadSession, organizationId: "org-A", admin: { from: vi.fn().mockReturnValue(query), storage: { from: vi.fn().mockReturnValue({ createSignedUrl: sign }) } } });
   mocks.event.mockResolvedValue({ id: "event-A", supplier_id: "supplier-A" });
   const result = await fileGET(new Request("https://integraq.test/file"), { params: Promise.resolve({ eventId: "event-A", fileId: "file-B" }) });
   expect(result.status).toBe(404); expect(sign).not.toHaveBeenCalled(); expect(filters).toContainEqual(["workspace_id", "org-A"]); expect(filters).toContainEqual(["resource_id", "event-A"]);
@@ -98,8 +99,8 @@ describe("supplier audit API authorization", () => {
  it("authorized file download uses a private short-lived URL after individual scope checks", async () => {
   const sign = vi.fn().mockResolvedValue({ data: { signedUrl: "https://signed.example.test/temporary" }, error: null });
   const query = { select: vi.fn().mockReturnThis(), eq: vi.fn().mockReturnThis(), in: vi.fn().mockReturnThis(), is: vi.fn().mockReturnThis(), maybeSingle: vi.fn().mockResolvedValue({ error: null, data: { bucket_id: "integraq-private", object_path: "private-path", original_name: "original.pdf", external_organization_id: "supplier-A" } }) };
-  mocks.context.mockResolvedValue({ organizationId: "org-A", admin: { from: vi.fn().mockReturnValue(query), storage: { from: vi.fn().mockReturnValue({ createSignedUrl: sign }) } } }); mocks.event.mockResolvedValue({ id: "event-A", supplier_id: "supplier-A" });
+  mocks.context.mockResolvedValue({ session:supplierReadSession, organizationId: "org-A", admin: { from: vi.fn().mockReturnValue(query), storage: { from: vi.fn().mockReturnValue({ createSignedUrl: sign }) } } }); mocks.event.mockResolvedValue({ id: "event-A", supplier_id: "supplier-A" });
   const result = await fileGET(new Request("https://integraq.test/file?download=true"), { params: Promise.resolve({ eventId: "event-A", fileId: "file-A" }) });
-  expect(result.status).toBe(200); expect(sign).toHaveBeenCalledWith("private-path", 60, { download: "original.pdf" }); expect(result.headers.get("Cache-Control")).toBe("private, no-store");
+  expect(result.status).toBe(200); expect((await result.json()).signedUrl).toBe("/file?download=true&content=1"); expect(sign).not.toHaveBeenCalled(); expect(result.headers.get("Cache-Control")).toBe("private, no-store");
  });
 });

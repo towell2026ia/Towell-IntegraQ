@@ -1,3 +1,4 @@
+import { supplierReadSession } from "@/lib/rncp/read-session.fixture";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 const state = vi.hoisted(() => ({ claims: vi.fn(), privateTables: [] as string[], flow:vi.fn(), context:vi.fn(),session: vi.fn(), rpc: vi.fn(), protocol:vi.fn(), current:vi.fn(), lookups: [] as string[], filters: [] as Array<{ table: string; field: string; ids: string[] }>, rows: [] as Record<string, unknown>[] }));
 vi.mock("@/lib/rncp/initial-photo-server",()=>({requirePhotoV2:state.protocol,photoFailure:(error:Error & {status?:number})=>Response.json({error:error.message},{status:error.status??503}),photoRpcError:(error:{code:string;message:string})=>{throw Object.assign(new Error(error.message),{status:error.code==="PGRST202"?503:409});}}));
@@ -24,12 +25,34 @@ vi.mock("@/lib/rncp/server", async importOriginal => ({
 import { GET,POST } from "./route";
 beforeEach(() => {
   vi.stubEnv("RNCP_FLOW_ENABLED", "true");
-  state.flow.mockReset();state.flow.mockResolvedValue(undefined);state.context.mockReset();state.context.mockResolvedValue({supabase:client(),admin:client(),supplier:false,organizationId:"org-a",profile:{external_party_id:null}});
+  state.flow.mockReset();state.flow.mockResolvedValue(undefined);state.context.mockReset();state.context.mockResolvedValue({session:supplierReadSession,supabase:client(),admin:client(),supplier:false,organizationId:"org-a",profile:{external_party_id:null}});
   state.claims.mockReset().mockResolvedValue({ data: { claims: null }, error: null });
   state.privateTables = []; state.lookups = []; state.current.mockReset(); state.current.mockResolvedValue({data:{purchase_order:"OC-260618"},error:null}); state.protocol.mockReset();state.protocol.mockResolvedValue(undefined);state.session.mockResolvedValue({ authUserId: "admin" }); state.filters = [];state.rpc.mockReset();state.rpc.mockImplementation(async(name:string,args:Record<string,unknown>)=>name==="iq_rncp_requirements_summary"?{data:Object.fromEntries((args.p_report_ids as string[]).map(id=>[id,[]])),error:null}:{data:{id:"same-report",folio:"RNCP0227",status:"draft"},error:null});
   state.rows = [{ organization_id:"org-a",id: "authorized-report", folio: "TEST-1", supplier_id: "supplier-a", supplier: { code: "TEST-A", name: "Synthetic supplier" },
     source_kind: "historical", historical_status: "Cerrado", status: "closed", complete_submitted_at: null,
     validated_at: null, validation_outcome: null, closed_at: null }];
+});
+it("returns a forbidden dossier before reading any report or service table", async () => {
+  const reader={...supplierReadSession,specificPermissions:{...supplierReadSession.specificPermissions,"rncp.consultar_expedientes":false}};
+  state.context.mockResolvedValue({session:reader,supabase:client(),admin:client(),supplier:false,organizationId:"org-a",profile:{}});
+  const response=await GET(new Request("https://local.test/rncp?reportId=authorized-report"));
+  expect(response.status).toBe(403);
+  expect(state.privateTables).toEqual([]);
+});
+
+it("uses only the authorized summary for both general list variants", async () => {
+  const reader={...supplierReadSession,specificPermissions:{...supplierReadSession.specificPermissions,"rncp.consultar_expedientes":false}};
+  const rpc=vi.fn().mockResolvedValue({data:[{id:"report",folio:"R-01",status:"draft",organization_id:"org-a"}],error:null});
+  state.context.mockResolvedValue({session:reader,supabase:{rpc},admin:{},supplier:false,organizationId:"org-a",profile:{}});
+  for(const query of ["","?view=directory"]){
+    const response=await GET(new Request("https://local.test/rncp"+query));
+    expect(response.status).toBe(200);
+    const {reports}=await response.json();
+    expect(reports[0].folio).toBe("R-01");
+    expect(reports[0]).not.toHaveProperty("description");
+    expect(reports[0].actions).toEqual([]);
+  }
+  expect(rpc).toHaveBeenCalledTimes(2);
 });
 it("keeps previously saved RNCP editable while new classified registrations are disabled", async () => {
   vi.stubEnv("RNCP_FLOW_ENABLED", "false");

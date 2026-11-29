@@ -12,6 +12,7 @@ type Actor = {
   organizationId: string | null;
   externalPartyId: string | null;
   externalSiteId: string | null;
+  supplierDossier: boolean;
   readableKinds: Array<"customer" | "supplier">;
 };
 
@@ -70,6 +71,7 @@ async function getActor(): Promise<Actor | null> {
     organizationId: profile.data.organization_id,
     externalPartyId: profile.data.external_party_id,
     externalSiteId: profile.data.external_site_id,
+    supplierDossier: (userType === "internal" || userType === "administrator") && readableKinds.includes("supplier") ? (await supabase.rpc("iq_supplier_read",{p_action:"consultar_expedientes"})).data === true : false,
     readableKinds,
   };
 }
@@ -78,6 +80,7 @@ async function listCompanies(actor: Actor) {
   if (!actor.readableKinds.length) return [];
   const admin = createAdminClient();
   const select = "id,code,name,kind,active,created_at,updated_at,owning_organization_id,legal_name,tax_id,address,contact_name,contact_email";
+  const supplierSelect = actor.supplierDossier ? select : "id,code,name,kind,active,created_at,updated_at,owning_organization_id";
   const externalActor = actor.userType === "customer" || actor.userType === "supplier";
   let companies: CompanyRow[];
   if (externalActor) {
@@ -98,10 +101,10 @@ async function listCompanies(actor: Actor) {
         ? admin.from("organizations").select(select).eq("kind", "customer").eq("owning_organization_id", actor.organizationId).order("name")
         : Promise.resolve({ data: [], error: null }),
       actor.readableKinds.includes("supplier")
-        ? admin.from("organizations").select(select).eq("kind", "supplier").eq("owning_organization_id", actor.organizationId).order("name")
+        ? admin.from("organizations").select(supplierSelect).eq("kind", "supplier").eq("owning_organization_id", actor.organizationId).order("name")
         : Promise.resolve({ data: [], error: null }),
       canReadLegacySuppliers
-        ? admin.from("organizations").select(select).eq("kind", "supplier").is("owning_organization_id", null).order("name")
+        ? admin.from("organizations").select(supplierSelect).eq("kind", "supplier").is("owning_organization_id", null).order("name")
         : Promise.resolve({ data: [], error: null }),
     ]);
     const failed = [customersResult, ownedSuppliersResult, legacySuppliersResult].find(result => result.error);
@@ -129,7 +132,7 @@ async function listCompanies(actor: Actor) {
   if (profilesResult.error) throw profilesResult.error;
   const categories = new Map((profilesResult.data ?? []).map((profile) => [profile.organization_id, profile.category ?? undefined]));
   const sites = (sitesResult.data ?? []) as SiteRow[];
-  return companies.map((company) => mapCompany(company, sites.filter((site) => site.company_id === company.id), categories.get(company.id)));
+  return companies.map((company) => mapCompany(company, sites.filter((site) => site.company_id === company.id && (externalActor || company.kind !== "supplier" || actor.supplierDossier)), categories.get(company.id)));
 }
 
 export async function GET(request?: Request) {
@@ -180,8 +183,9 @@ async function mutate(request: Request, create: boolean) {
       ]);
       if (checks.some(result => result.error || result.data !== true)) return NextResponse.json({error:"Operación no autorizada."},{status:403});
       if (!create) {
-        const current = await admin.from("organizations").select("active").eq("id",payload.id).eq("kind","supplier").eq("owning_organization_id",actor.organizationId).maybeSingle();
-        if (current.error || !current.data?.active) return NextResponse.json({error:"Proveedor no disponible para edición."},{status:403});
+        const current = await admin.from("organizations").select("active,owning_organization_id").eq("id",payload.id).eq("kind","supplier").maybeSingle();
+        if (!current.error && current.data?.active && current.data.owning_organization_id === null && await isOnlyActiveInternalOrganization(admin,actor.organizationId)) return NextResponse.json({error:"Un administrador debe verificar la titularidad de este proveedor antes de editarlo."},{status:409});
+        if (current.error || !current.data?.active || current.data.owning_organization_id !== actor.organizationId) return NextResponse.json({error:"Proveedor no disponible para edición."},{status:403});
       }
     }
     const result = payload.entity === "company"
@@ -229,6 +233,13 @@ async function mutateCompany(payload: Record<string, unknown>, actor: Actor, cre
     ...(Object.prototype.hasOwnProperty.call(payload, "contactEmail") ? { contact_email: clean(payload.contactEmail).toLocaleLowerCase("es-MX") || null } : {}),
     ...(deactivating ? { deleted_at: new Date().toISOString(), deleted_by: actor.id, deletion_reason: reason } : {}),
   };
+  if (!create && kind === "supplier" && actor.userType !== "administrator") {
+    const permitted = Object.fromEntries(Object.entries(values).filter(([key]) => !["active","kind"].includes(key)));
+    const client = await createClient();
+    const { data,error } = await client.rpc("iq_supplier_edit_verified",{p_supplier:payload.id,p_values:permitted,p_category:clean(payload.category) || null});
+    if (error || !data) return NextResponse.json({error:"No se pudo guardar el proveedor dentro del alcance autorizado."},{status:error?.code === "42501" ? 403 : 409});
+    return {company:mapCompany(data as CompanyRow,[],clean(payload.category) || undefined)};
+  }
   const saved = create
     ? await admin.from("organizations").insert(values).select("id,code,name,kind,active,created_at,updated_at,owning_organization_id,legal_name,tax_id,address,contact_name,contact_email").single()
     : await admin.from("organizations").update(values).eq("id", payload.id).eq("owning_organization_id", actor.organizationId)
@@ -272,7 +283,7 @@ async function writeAudit(actorId: string, action: string, resourceId: string, v
 }
 
 function mapCompany(company: CompanyRow, sites: SiteRow[], category?: string): ExternalCompany {
-  return { id: company.id, code: company.code, name: company.name, kind: company.kind, active: company.active, category, legalName: company.legal_name ?? undefined, taxId: company.tax_id ?? undefined, address: company.address ?? undefined, contactName: company.contact_name ?? undefined, contactEmail: company.contact_email ?? undefined, sites: sites.map(mapSite), createdAt: company.created_at, updatedAt: company.updated_at };
+  return { id: company.id, code: company.code, name: company.name, kind: company.kind, ownershipVerified: Boolean(company.owning_organization_id), active: company.active, category, legalName: company.legal_name ?? undefined, taxId: company.tax_id ?? undefined, address: company.address ?? undefined, contactName: company.contact_name ?? undefined, contactEmail: company.contact_email ?? undefined, sites: sites.map(mapSite), createdAt: company.created_at, updatedAt: company.updated_at };
 }
 
 function mapSite(site: SiteRow): ExternalCompanySite {

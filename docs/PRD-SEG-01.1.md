@@ -58,3 +58,175 @@ Se preparó una copia cifrada DPAPI del perfil y las asignaciones afectadas, con
 Los archivos modificados se identifican exactamente con `git diff --name-status 8fe797a7f546eef8098c775dfa7e15b42d8e8edc <SHA-del-candidato>`. El flujo CI ejecuta las transacciones sobre PostgreSQL 17 y la suite de aplicación sobre el SHA solicitado. El informe de entrega referencia esa ejecución y el despliegue que sigue activo.
 
 La incidencia permanece abierta. La lectura previa con el contexto RLS real y las pruebas aisladas con identidades internas no administradoras son evidencias distintas de la aceptación interactiva de Karen en el sistema productivo.
+
+## Revisión R1 del 29 de noviembre de 2026
+
+Base de comparación `28869138e64fe909b9bffb763e8225fc3199c406`. Candidato para validación aislada. La instalación productiva y la aceptación con la sesión de Karen requieren una liberación posterior.
+
+### Causa y corrección
+
+La ruta de RNCP elegía una consulta enriquecida tanto para el detalle como para la lista. La autorización de lectura general en PostgreSQL permitía acceder a filas que incluían el contenido del expediente. Las comprobaciones de archivos, vistas, histórico y servicios privilegiados eran distintas según la ruta. Los enlaces temporales de ciertos archivos podían seguir siendo utilizables durante su vigencia. R1 aplica autorización efectiva en cada petición, añade políticas restrictivas y devuelve una proyección de lista por campos expresamente seleccionados. El enlace de descarga vuelve a comprobar la autorización al solicitar los bytes.
+
+La edición del directorio exigía una organización titular igual a la del editor. Los 61 proveedores históricos activos carecen de ese dato. R1 conserva el bloqueo de edición hasta que se registre evidencia verificable. En el entorno con dos organizaciones, el editor de otra organización recibe una denegación sin información del propietario.
+
+### Permisos por operación
+
+| Operación | Condición adicional a identidad activa y alcance | Datos u operación autorizados |
+|---|---|---|
+| Directorio | Proveedores → Acceder y Ver | Identidad y categoría. Los campos fiscales, dirección, contactos y sucursales detalladas requieren acceso al expediente o la operación de contactos correspondiente. |
+| Consultar RNCP | `rncp.consultar_rncp` | Lista general con folio, proveedor, fechas, estado y conteos. Las listas con y sin identificador tienen contratos diferenciados. |
+| Abrir expediente RNCP | Consulta RNCP y `rncp.consultar_expedientes` | Datos del reporte y planes en la organización autorizada. |
+| Consultar tablero o vista de indicadores | `rncp.consultar_dashboards` y permisos de las fuentes | Indicadores del alcance del usuario. |
+| Históricos y trazabilidad | `rncp.consultar_historicos` y permiso del recurso padre | Históricos importados, bitácoras y seguimiento. |
+| Consultar evidencias | `rncp.consultar_evidencias` y expediente autorizado | Evidencias asociadas a la acción o reporte. |
+| Consultar documentos | `rncp.consultar_documentos` y expediente autorizado | Metadatos de archivos autorizados. |
+| Descargar | `rncp.descargar_documentos` y permiso de consulta del archivo o evidencia | Revalidación de identidad, recurso y vínculo al leer el contenido. |
+| Exportar | `rncp.exportar` y acceso al tablero | CSV/XLSX del conjunto autorizado. El administrador global hereda la exportación salvo denegación individual. |
+| Editar proveedor | Permisos efectivos de edición, registro activo y titularidad verificada | Actualización en la organización del editor y bitácora de cambios. |
+| Regularizar | Administración global y ausencia de denegación de `proveedores.regularizar_titularidad` | Una decisión por proveedor y referencia. Conflictos, falta de evidencia o doble regularización abortan la transacción. |
+| Portal externo | Cuenta vinculada, empresa, sucursal y publicación según contrato | Acceso a los recursos publicados para la propia empresa. |
+| Validar, cerrar, reabrir, comunicar e invitar | Facultades individuales y reglas de negocio del candidato base | Se conservan los 19 permisos de la configuración aprobada de Karen, el cierre sin jefatura adicional, la denegación de clientes y la reapertura inicialmente desactivada. Los administradores heredan la reapertura con posibilidad de restricción individual. |
+
+R1 agrega cuatro permisos de lectura y descarga, uno de exportación y uno de regularización. El acceso RNCP por sí solo deja el expediente denegado. El diagnóstico con los predicados del candidato base identificó **cinco usuarios internos** con lectura general previa de proveedores. Durante una instalación autorizada, el SQL materializa sus lecturas vigentes en asignaciones independientes. Respeta las decisiones individuales existentes y registra los permisos preservados y al administrador responsable. Un usuario futuro recibe los permisos de su asignación o plantilla. Una denegación individual conserva prioridad al aplicar la plantilla.
+
+### Titularidad y regularización propuesta
+
+El cruce productivo utilizó los identificadores de proveedor y organización. Los 61 proveedores tienen perfil de calidad. Hay 35 proveedores con RNCP importados con fila y huella de origen, cuatro con eventos de auditoría y una unión de 36. Un original RNCP se vincula al proveedor `006`, ya incluido en ese grupo. El catálogo de auditorías anterior, las evaluaciones de calidad y las altas e invitaciones consultadas no añadieron evidencia de otra relación. En 34 proveedores existe trazabilidad de actualización de contactos atribuida a Towell. Diez tienen esa señal como única relación operativa observada. Una sucursal o un correo acredita el contacto, pero por sí solo no identifica al titular.
+
+| Clasificación de los 61 | Cantidad | Códigos de proveedor |
+|---|---:|---|
+| Vínculo operativo directo con Towell por RNCP o auditoría | 36 | `004`, `005`, `006`, `012`, `022`, `023`, `025`, `063-P`, `065`, `084`, `102`, `105`, `106`, `ANAHUAC`, `PR00015`, `PR00341`, `PR00350`, `PR00465`, `PR00736`, `PR01165`, `PR01168`, `PR01381`, `PR02145`, `PR02253`, `PR02345`, `PR02400`, `PR02413`, `PR02449`, `PR02472`, `PR02494`, `PR02504`, `PR02507`, `PR02570`, `PR02589`, `PR02698`, `S/N-02` |
+| Solo actualización de contactos por Towell | 10 | `021`, `049`, `076`, `PR00091`, `PR00810`, `PR01047`, `PR01443`, `PR02083`, `PR02304`, `PR02377` |
+| Sin ninguna de las dos señales | 15 | `007-G`, `007-L`, `015`, `063-T`, `098`, `099`, `101`, `103`, `104`, `PR02311`, `PR02373`, `PR02604`, `S/N-01`, `S/N-03`, `S/N-04` |
+
+Propuesta para los 36 con vínculo directo: el administrador contrasta el folio RNCP, el identificador de auditoría o el original RNCP vigente con el expediente y registra la justificación. La función bloquea la fila, verifica la referencia en la misma organización, comprueba conflictos y guarda titular anterior y nuevo, usuario y fecha. Para los otros 25 queda pendiente documentación que acredite la relación. La instalación por sí sola actualiza **cero titularidades**.
+
+### Rutas, servicios y persistencia
+
+Inventario de la superficie de proveedores del candidato. Las rutas de consulta, edición y publicación se revisaron según el recurso que devuelven. Las rutas de escritura y los portales conservan los requisitos de operación y membresía de las migraciones anteriores.
+
+- `/api/suppliers/assessments`
+- `/api/suppliers/assessments/[assessmentId]/file`
+- `/api/suppliers/audit-portal`
+- `/api/suppliers/audit-portal/[eventId]/files/[fileId]`
+- `/api/suppliers/audits`
+- `/api/suppliers/audits/[eventId]/files`
+- `/api/suppliers/audits/[eventId]/files/[fileId]`
+- `/api/suppliers/audits/[eventId]/manual`
+- `/api/suppliers/audits/import`
+- `/api/suppliers/dashboard`
+- `/api/suppliers/ownership`
+- `/api/suppliers/portal-access`
+- `/api/suppliers/portal-access/accept`
+- `/api/suppliers/portal-access/register`
+- `/api/suppliers/portal-evidence`
+- `/api/suppliers/portal-files`
+- `/api/suppliers/rncp`
+- `/api/suppliers/rncp/[reportId]/notification`
+- `/api/suppliers/rncp/[reportId]/pdf`
+- `/api/suppliers/rncp/actions`
+- `/api/suppliers/rncp/evidence`
+- `/api/suppliers/rncp/evidence/[fileId]`
+- `/api/suppliers/rncp/follow-up`
+- `/api/suppliers/rncp/import`
+- `/api/suppliers/rncp/mail/callback`
+- `/api/suppliers/rncp/mail/connect`
+- `/api/suppliers/rncp/matrix`
+- `/api/suppliers/rncp/originals`
+- `/api/suppliers/rncp/originals/[fileId]`
+- `/api/suppliers/rncp/photos`
+- `/api/suppliers/rncp/photos/[fileId]`
+- `/api/admin/external-companies`
+- `/api/admin/users`
+- `/api/home/process-dashboard`
+
+PostgreSQL protege organizaciones, perfiles de proveedor, RNCP, acciones, vínculos de evidencia, archivos, Storage, evaluaciones, eventos de auditoría, fotos iniciales, notificaciones y bitácoras. La vista `supplier_quality_summary` conserva `security_invoker` y exige acceso al dashboard. `iq_supplier_rncp_summary` limita los campos y pagina en el servidor. `iq_supplier_edit_verified` y `iq_supplier_regularize_owner` verifican al actor dentro de la transacción. Los controles de las RPC que devuelven contenido del expediente se instalan sobre las firmas existentes. La migración falla si una firma esperada no existe.
+
+### SQL y reversión
+
+Orden de instalación propuesto en Supabase y huellas SHA-256 de los blobs de Git. Los tres primeros archivos conservan los bytes del candidato base.
+
+| Orden | Archivo | SHA-256 |
+|---:|---|---|
+| 1 | `20261128010704_prd_seg_01_1_portal_permissions.sql` | `e8bbca37235ca70ed62602fe4c51ff2dc9170488ed7aebea48ff0d028694b64f` |
+| 2 | `20261128020100_prd_seg_01_1_rncp_faculties.sql` | `8b06daf844d2999488b8fe4db65014b1c4c916a38d1f0033133b354720a0e66f` |
+| 3 | `20261128023000_prd_seg_01_1_reaperturas_direccion.sql` | `f9a662893f369d7d48931c96ae2d285612de02a441b4720e5391908555ad73ac` |
+| 4 | `20261129214000_prd_seg_01_1_r1_scope.sql` | `33d51d65b796fa840c97898dac4982a5bf0569266c754b792264d7c0b4b875de` |
+
+El respaldo base cifrado se descifró y se cotejó contra su huella interna. R1 agregó un complemento DPAPI de 69 asignaciones individuales, las 61 titularidades y el recuento de 227 RNCP. Se verificó el descifrado del archivo escrito. Huella del complemento `ec860c967e49695a276f5dd12916e97622d50b9721e49b1a71db89568f604378`. Antes de una instalación productiva, volver a comparar con el estado vigente, confirmar los identificadores autorizados y proporcionar `integraq.seg01_administrator` en la sesión de R1, además de los parámetros del segundo SQL.
+
+Si falla una migración, su transacción debe abortar. Verificar el estado instalado y revertir únicamente los pasos confirmados, en orden inverso. Para retirar R1 manteniendo el candidato base, utilizar solo el primer script de la tabla siguiente. Conserva los eventos de negocio y las titularidades ya verificadas. Restaura las definiciones de consulta y elimina solo las asignaciones de conservación que mantienen exactamente la revisión registrada. Una corrección posterior de titularidad requiere revisión de su evidencia y una decisión trazable.
+
+| Orden inverso | Archivo de operaciones | SHA-256 |
+|---:|---|---|
+| 1 | `prd_seg_01_1_r1_rollback.sql` | `06a970acdb2e41455a4537d2a950893d42a6a217631b432821a3ff4d77e89719` |
+| 2 | `prd_seg_01_1_reaperturas_direccion_rollback.sql` | `7b86eedf1e4e7709400c69548e5b5b0c1dbaa8b24d17fb28c6f78af37a5b0d1e` |
+| 3 | `prd_seg_01_1_rncp_rollback.sql` | `ee58e288ba2face839f9aec5ed5aa0c9e79e2be6b24fce0508ef8a7f6246b5c7` |
+| 4 | `prd_seg_01_1_rollback.sql` | `d9e29221a1aac77627fb61f9c2f55b6a7a87e6b3ef95a54a749da72c3cc1a415` |
+
+### Validación y evidencias
+
+| Casos | Evidencia reproducible |
+|---|---|
+| R01–R04, R08–R09, R16 | Peticiones HTTP autenticadas a PostgREST sobre PostgreSQL, antes y después de guardar permisos. Mismo token tras la revocación. Pruebas Next.js de ambas variantes de lista y del parámetro de detalle. |
+| R05–R07 | Lectura negativa de bitácora, archivos, Storage y vista de indicadores. |
+| R10–R11 | Sesión externa sintética ligada a la primera empresa. Lectura autorizada y exclusión de la segunda empresa. |
+| R12–R15 | Edición por usuario interno, rechazo de otra organización, registro histórico sin titular y regularización documentada por administrador. |
+| R17–R18 | Suite del ciclo RNCP ejecutada sobre R1, con verificación de evidencias y facultades separadas de validación, cierre y reapertura. |
+| R19 | Conservación de registros y eventos previos en PostgreSQL, reversión y pruebas heredadas de reaperturas y portales. |
+| R20 | Trabajo de aplicación con typecheck, lint, Vitest y build. Los otros tres trabajos prueban RNCP, documentos y auditorías con PostgreSQL. El resultado definitivo queda asociado al SHA en GitHub Actions. |
+
+Los libros originales F-CA-58 V0 y F-CO-05 V2 siguen pendientes. La prueba comprueba la huella y el contenido de dos archivos fuente de importación, incluida la rúbrica. R1 cambia el acceso a consultas y adjuntos, conserva los lectores de esos formatos y no modifica las reglas de puntuación ni importa archivos. Por ese motivo la ausencia de los originales no bloquea la validación del candidato de permisos. La prueba permanece omitida. La aceptación productiva de Karen y la fase 2 siguen pendientes.
+
+### Archivos del cambio respecto del candidato base
+
+- `docs/PRD-SEG-01.1.md`
+- `scripts/test-prd-seg-01-http.mjs`
+- `scripts/test-prd-seg-01.mjs`
+- `src/app/api/admin/external-companies/route.ts`
+- `src/app/api/admin/users/route.ts`
+- `src/app/api/home/process-dashboard/route.ts`
+- `src/app/api/suppliers/assessments/[assessmentId]/file/route.ts`
+- `src/app/api/suppliers/assessments/route.ts`
+- `src/app/api/suppliers/audits/[eventId]/files/[fileId]/route.ts`
+- `src/app/api/suppliers/dashboard/route.ts`
+- `src/app/api/suppliers/ownership/route.ts`
+- `src/app/api/suppliers/portal-access/route.ts`
+- `src/app/api/suppliers/portal-evidence/route.ts`
+- `src/app/api/suppliers/rncp/[reportId]/pdf/route.ts`
+- `src/app/api/suppliers/rncp/evidence/[fileId]/route.ts`
+- `src/app/api/suppliers/rncp/follow-up/route.ts`
+- `src/app/api/suppliers/rncp/matrix/route.ts`
+- `src/app/api/suppliers/rncp/originals/[fileId]/route.test.ts`
+- `src/app/api/suppliers/rncp/originals/[fileId]/route.ts`
+- `src/app/api/suppliers/rncp/originals/route.ts`
+- `src/app/api/suppliers/rncp/photos/[fileId]/route.ts`
+- `src/app/api/suppliers/rncp/photos/route.ts`
+- `src/app/api/suppliers/rncp/route.test.ts`
+- `src/app/api/suppliers/rncp/route.ts`
+- `src/components/modules/access-module.tsx`
+- `src/components/modules/rncp-matrix-dashboard.tsx`
+- `src/components/modules/supplier-ownership.tsx`
+- `src/components/modules/supplier-rncp-dossier.tsx`
+- `src/components/modules/suppliers-module.tsx`
+- `src/lib/external-company-data.ts`
+- `src/lib/rncp/initial-photos.test.ts`
+- `src/lib/rncp/original-access.test.ts`
+- `src/lib/rncp/permission-presets.ts`
+- `src/lib/rncp/private-download.ts`
+- `src/lib/rncp/read-access.ts`
+- `src/lib/rncp/read-session.fixture.ts`
+- `src/lib/rncp/server.test.ts`
+- `src/lib/rncp/server.ts`
+- `src/lib/specific-permissions.ts`
+- `src/lib/supplier-assessment-results.test.ts`
+- `src/lib/supplier-audits/routes.test.ts`
+- `src/lib/supplier-audits/server.test.ts`
+- `src/lib/supplier-audits/server.ts`
+- `src/lib/supplier-audits/withdrawal-dashboard.test.ts`
+- `src/lib/supplier-audits/withdrawal-routes.test.ts`
+- `src/lib/supplier-dashboard-live.test.ts`
+- `supabase/migrations/20261129214000_prd_seg_01_1_r1_scope.sql`
+- `supabase/operations/prd_seg_01_1_r1_rollback.sql`
+- `supabase/tests/prd-seg-01-r1-fixture.sql`
+- `supabase/tests/prd-seg-01-r1.sql`

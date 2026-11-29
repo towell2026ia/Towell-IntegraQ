@@ -1,3 +1,4 @@
+import { mayReadSupplier, supplierSummaryRows } from "@/lib/rncp/read-access";
 import { requireRncpFlow } from "@/lib/rncp/flow-server";
 import { isRncpClassification } from "@/lib/rncp/flow";
 import { compareRncpFolios } from "@/lib/rncp/folio";
@@ -82,9 +83,15 @@ export async function GET(request?: Request) {
   try {
     const context = await rncpContext("view",true);
     const { supabase } = context;
-    if (!context.supplier && context.session?.specificPermissions?.["rncp.consultar_rncp"] === false) throw new RncpError("Consulta RNCP no autorizada.",403);
+    if (!context.supplier && !mayReadSupplier(context.session,"consultar_rncp")) throw new RncpError("Consulta RNCP no autorizada.",403);
     const params = request ? new URL(request.url).searchParams : null;
     const reportId = params?.get("reportId");
+    if (!context.supplier && !mayReadSupplier(context.session,"consultar_expedientes")) {
+      if (params?.has("reportId")) throw new RncpError("Consulta del expediente no autorizada.",403);
+      const entries = await supplierSummaryRows(supabase);
+      return NextResponse.json({reports: entries.sort(compareRncpFolios).map(row => ({...mapReport(row, [], []), requirementsComplete:row.requirements_complete === true})), flowReady: false},
+        {headers: {"Cache-Control":"private, no-store"}});
+    }
     const portal = context.supplier && params?.get("view") === "portal";
     const directory = portal || (params?.get("view") === "directory" && !context.supplier);
     const flowContract = !portal && directory && process.env.RNCP_FLOW_ENABLED === "true"
@@ -109,7 +116,7 @@ export async function GET(request?: Request) {
       for (const row of rows) row.supplier ??= { code: company.companyCode, name: company.companyName };
     }
     const requirements: Record<string,boolean> = {};
-    const nativeIds=rows.filter(r=>r.source_kind==="native" && (!directory || (r.notified_at && r.complete_submitted_at && r.validation_outcome !== "rejected"))).map(r=>r.id);
+    const nativeIds=(context.supplier || mayReadSupplier(context.session,"consultar_evidencias") ? rows : []).filter(r=>r.source_kind==="native" && (!directory || (r.notified_at && r.complete_submitted_at && r.validation_outcome !== "rejected"))).map(r=>r.id);
     for(let offset=0;offset<nativeIds.length;offset+=500){
       const ids=nativeIds.slice(offset,offset+500), result=await supabase.rpc("iq_rncp_requirements_summary",{p_report_ids:ids});
       if(result.error || ids.some(id=>!Array.isArray(result.data?.[id]))) throw new RncpError("No se pudo comprobar el seguimiento documental.",503);
@@ -131,9 +138,9 @@ export async function GET(request?: Request) {
       const ids=rows.slice(offset,offset+100).map(row=>row.id);
       actions.push(...await paginatedRows<ActionRow>((from,to) => supabase.from("supplier_rncp_actions").select("*", { count: "exact" }).in("report_id",ids).order("id").range(from,to)));
       // Privileged audit reads are restricted to IDs already authorized by report RLS.
-      if (!context.supplier) audits.push(...await paginatedRows<AuditRow>((from,to) => admin.from("audit_log").select("id,resource_id,action,user_name_snapshot,created_at,reason", { count: "exact" }).eq("resource_type","supplier_rncp_report").in("resource_id",ids).order("id").range(from,to)));
+      if (!context.supplier && mayReadSupplier(context.session,"consultar_historicos")) audits.push(...await paginatedRows<AuditRow>((from,to) => admin.from("audit_log").select("id,resource_id,action,user_name_snapshot,created_at,reason", { count: "exact" }).eq("resource_type","supplier_rncp_report").in("resource_id",ids).order("id").range(from,to)));
     }
-    for(let offset=0;offset<actions.length;offset+=100){
+    for(let offset=0;(context.supplier || mayReadSupplier(context.session,"consultar_evidencias")) && offset<actions.length;offset+=100){
       const ids=actions.slice(offset,offset+100).map(action=>action.id);
       evidenceLinks.push(...await paginatedRows<EvidenceLinkRow>((from,to) => supabase.from("supplier_rncp_action_evidence").select("id,action_id,performed_on,file:file_objects!supplier_rncp_action_evidence_file_id_fkey(id,original_name,mime_type,size_bytes,uploaded_by,created_at)",{count:"exact"}).in("action_id",ids).order("id").range(from,to)));
     }

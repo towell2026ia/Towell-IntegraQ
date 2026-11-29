@@ -1,3 +1,4 @@
+import { mayReadSupplier } from "@/lib/rncp/read-access";
 import { NextResponse } from "next/server";
 import { loadMatrixReports, paginatedRows, readRncpSettings, rncpContext, RncpError } from "@/lib/rncp/server";
 import { validateAlertRules } from "@/lib/rncp/alerts";
@@ -25,14 +26,14 @@ export async function GET(request: Request) {
     type Action = { id: string; created_by:string; responsible_name:string; due_date:string; description: string; root_cause: string | null; action_plan: string | null; containment: string | null; commitments: string | null; status: string; created_at: string; validated_at: string | null; validation_comment: string | null };
     const actions = await paginatedRows<Action>((from, to) => context.admin.from("supplier_rncp_actions").select("id,created_by,responsible_name,due_date,description,root_cause,action_plan,containment,commitments,status,created_at,validated_at,validation_comment", { count: "exact" }).eq("report_id", id).order("id").range(from, to));
     const evidence: Array<{ id: string; resource_id: string; original_name: string; mime_type: string; size_bytes: number; created_at: string }> = [];
-    for (let offset = 0; offset < actions.length; offset += 100) {
+    for (let offset = 0; mayReadSupplier(context.session,"consultar_evidencias") && offset < actions.length; offset += 100) {
       const batch = actions.slice(offset, offset + 100).map(action => action.id);
       const links = await paginatedRows<{ id: string; file_id: string }>((from, to) => context.admin.from("supplier_rncp_action_evidence").select("id,file_id", { count: "exact" }).in("action_id", batch).order("id").range(from, to));
       for (let index = 0; index < links.length; index += 100) evidence.push(...await paginatedRows<(typeof evidence)[number]>((from, to) => context.admin.from("file_objects").select("id,resource_id,original_name,mime_type,size_bytes,created_at", { count: "exact" }).in("id", links.slice(index, index + 100).map(link => link.file_id)).in("resource_id", batch).eq("resource_type", "supplier_rncp_action_evidence").is("deleted_at", null).order("id").range(from, to)));
     }
     const [notifications, history] = await Promise.all([
-      context.admin.from("supplier_rncp_notification_outbox").select("id,event_type,occurrence,recipient_kind,delivery_state,attempts,sent_at,last_error_code,created_at").eq("report_id", id).order("created_at", { ascending: false }),
-      context.admin.from("audit_log").select("id,action,reason,created_at,user_name_snapshot,metadata").eq("resource_type", "supplier_rncp_report").eq("resource_id", id).order("created_at", { ascending: false }),
+      !mayReadSupplier(context.session,"consultar_historicos") ? {data:[],error:null} : context.admin.from("supplier_rncp_notification_outbox").select("id,event_type,occurrence,recipient_kind,delivery_state,attempts,sent_at,last_error_code,created_at").eq("report_id", id).order("created_at", { ascending: false }),
+      !mayReadSupplier(context.session,"consultar_historicos") ? {data:[],error:null} : context.admin.from("audit_log").select("id,action,reason,created_at,user_name_snapshot,metadata").eq("resource_type", "supplier_rncp_report").eq("resource_id", id).order("created_at", { ascending: false }),
     ]);
     if (notifications.error || history.error) throw new RncpError("No se pudo consultar la trazabilidad completa.", 503);
     return NextResponse.json({ originalFiles: reports[0].originalFiles, actions: actions.map(({created_by,...action}) => ({ ...action, editable:created_by===context.profile.id && ["pending","in_progress"].includes(action.status), evidence: evidence.filter(file => file.resource_id === action.id) })), notifications: notifications.data, history: history.data }, { headers: { "Cache-Control": "private, no-store" } });

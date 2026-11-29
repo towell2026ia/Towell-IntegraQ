@@ -1,3 +1,4 @@
+import { supplierReadSession } from "@/lib/rncp/read-session.fixture";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({ context: vi.fn(), event: vi.fn(), rpc: vi.fn(), storage: vi.fn(), suppliers: vi.fn() }));
 vi.mock("server-only", () => ({}));
@@ -9,7 +10,7 @@ import { SupplierAuditError } from "./server";
 const id = "11111111-1111-4111-8111-111111111111";
 const body = { command: "withdraw", id, revision: 4, reason: "Captura duplicada verificada" };
 const request = (value: unknown) => new Request("http://localhost/api/suppliers/audits", { method: "POST", body: JSON.stringify(value) });
-const context = () => ({ organizationId: "org-A", administrator: true, canManage: true, withdrawalVersion: 1, supabase: { rpc: mocks.rpc }, admin: { storage: mocks.storage } });
+const context = () => ({ session:supplierReadSession, organizationId: "org-A", administrator: true, canManage: true, withdrawalVersion: 1, supabase: { rpc: mocks.rpc }, admin: { storage: mocks.storage } });
 describe("administrative withdrawal API", () => {
  beforeEach(() => { vi.resetAllMocks(); mocks.context.mockResolvedValue(context()); mocks.rpc.mockResolvedValue({ data: { id, revision: 5, withdrawn_at: "2026-11-10T12:00:00Z" }, error: null }); mocks.event.mockResolvedValue({ id, supplier_id: "supplier-A", organization_id: "org-A", revision: 4, withdrawn_at: "2026-11-10T12:00:00Z" }); });
  it("retires through the session RPC with revision and no client actor or organization", async () => {
@@ -48,6 +49,6 @@ describe("administrative withdrawal API", () => {
   const filters: unknown[] = []; const query = { select: vi.fn().mockReturnThis(), eq: vi.fn((key, value) => { filters.push([key, value]); return query; }), in: vi.fn().mockReturnThis(), is: vi.fn().mockReturnThis(), maybeSingle: vi.fn().mockResolvedValue({ data: { bucket_id: "integraq-private", object_path: "original.pdf", original_name: "Original.pdf", external_organization_id: "supplier-A" }, error: null }) };
   mocks.context.mockResolvedValue({ ...context(), admin: { from: vi.fn().mockReturnValue(query), storage: { from: () => ({ createSignedUrl: sign }) } } });
   const response = await download(new Request("http://localhost/?download=true"), { params: Promise.resolve({ eventId: id, fileId: "original" }) });
-  expect(response.status).toBe(200); expect(sign).toHaveBeenCalledWith("original.pdf", 60, { download: "Original.pdf" }); expect(filters).toContainEqual(["workspace_id", "org-A"]); expect(filters).toContainEqual(["resource_id", id]);
+  expect(response.status).toBe(200); expect((await response.json()).signedUrl).toContain("content=1"); expect(sign).not.toHaveBeenCalled(); expect(filters).toContainEqual(["workspace_id", "org-A"]); expect(filters).toContainEqual(["resource_id", id]);
  });
 });

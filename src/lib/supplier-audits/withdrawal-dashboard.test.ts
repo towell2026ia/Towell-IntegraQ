@@ -1,6 +1,7 @@
+import { supplierReadSession } from "@/lib/rncp/read-session.fixture";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({ admin: vi.fn(), scoped: vi.fn(), selection: vi.fn() }));
-vi.mock("@/lib/supabase/auth-session", () => ({ getAuthenticatedSession: async () => ({ authUserId: "admin-A", userType: "Administrador", organizationId: "workspace", workspaceMode: "production" }) }));
+vi.mock("@/lib/supabase/auth-session", () => ({ getAuthenticatedSession: async () => ({ ...supplierReadSession, authUserId: "admin-A", userType: "Administrador", organizationId: "workspace", workspaceMode: "production" }) }));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({ from: mocks.admin }) }));
 vi.mock("@/lib/supabase/server", () => ({ createClient: async () => ({ from: mocks.scoped, rpc: async (name:string) => ({data:name==="iq_rncp_actor_org" ? "workspace" : [{id:"supplier-A",code:"QA-001",name:"Proveedor QA",active:true}],error:null}) }) }));
 import { GET } from "@/app/api/suppliers/dashboard/route";

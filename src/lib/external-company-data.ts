@@ -16,6 +16,7 @@ export interface ExternalCompany {
   code: string;
   name: string;
   kind: ExternalCompanyKind;
+  ownershipVerified?: boolean;
   active: boolean;
   category?: string;
   legalName?: string;

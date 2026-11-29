@@ -1,3 +1,4 @@
+import { mayReadSupplier } from "@/lib/rncp/read-access";
 import {
   invitationLocator,
   newInvitationProof,
@@ -121,13 +122,14 @@ async function adminDirectory(ctx: Awaited<ReturnType<typeof rncpContext>>, id: 
   const rights = invitationPermissions(ctx.session, "supplier");
   const pending = (invites.data ?? []).filter(i => !i.withdrawn_at && !i.accepted_at && !i.blocked_at && Date.parse(i.expires_at) > Date.now());
   const unavailable = new Set([...pending.map(i => i.email), ...users.map(u => u.email)].filter(Boolean).map(email => email!.toLowerCase()));
+  const directoryAllowed = mayReadSupplier(ctx.session,"consultar_expedientes");
   return {
     permissions: rights,
     manageAccounts: ctx.profile.user_type === "administrator",
     users: ctx.profile.user_type === "administrator" ? users : [],
     invitations: rights.consultar ? invites.data ?? [] : rights.reenviar || rights.revocar ? pending : [],
     accessReady: !invites.error,
-    contacts: visibleSupplierContacts({
+    contacts: !directoryAllowed && !Object.values(rights).some(Boolean) ? [] : visibleSupplierContacts({
       ...contacts,
       qualityName: contacts.qualityName || company.data?.contact_name || "",
       email: contacts.email ?? company.data?.contact_email ?? "",
@@ -141,7 +143,7 @@ async function adminDirectory(ctx: Awaited<ReturnType<typeof rncpContext>>, id: 
         phone: c.phone,
         purpose: c.purpose?.trim() || c.position?.trim() || "",
       })),
-    sites: sites.data,
+    sites: directoryAllowed ? sites.data : (sites.data ?? []).map(site => ({ id:site.id, name:site.name })),
   };
 }
 export async function GET(request: Request) {
@@ -199,17 +201,20 @@ export async function GET(request: Request) {
     if (recipients) {
       return reply(await adminDirectory(ctx, id));
     }
+    const canReadDossier = mayReadSupplier(ctx.session,"consultar_expedientes");
+    const canReviewAudits = canReadDossier && mayReadSupplier(ctx.session,"consultar_historicos");
+    const canReadEvidence = canReadDossier && mayReadSupplier(ctx.session,"consultar_evidencias");
     const [directory, reports, audits, assessments] = await Promise.all([
       adminDirectory(ctx, id),
-      loadMatrixReports(ctx, undefined, true, undefined, id),
-      ctx.admin
+      mayReadSupplier(ctx.session,"consultar_rncp") ? loadMatrixReports(ctx, undefined, true, undefined, id) : [],
+      !canReviewAudits ? {data:[],error:null} : ctx.admin
         .from("supplier_audit_events")
         .select(
           "id,planned_date,actual_date,state,withdrawn_at,manual_record",
         )
         .eq("organization_id", ctx.organizationId)
         .eq("supplier_id", id),
-      ctx.admin
+      !canReviewAudits ? {data:[],error:null} : ctx.admin
         .from("supplier_assessments")
         .select(
           "id,assessment_date,score,classification,portal_visible,source_file_id",
@@ -218,7 +223,7 @@ export async function GET(request: Request) {
         .is("audit_event_id", null),
     ]);
     if (audits.error || assessments.error) throw new RncpError("Consulta", 503);
-    const counts = await auditEvidenceCounts(
+    const counts = !canReadEvidence ? new Map<string,string[]>() : await auditEvidenceCounts(
       ctx,
       (audits.data ?? []).filter((a) =>
         a.manual_record?.record?.actions?.length
@@ -227,7 +232,7 @@ export async function GET(request: Request) {
     return reply({
       ...directory,
       reports,
-      actions: await portalActionSummaries(ctx, reports.map((r) => r.id)),
+      actions: canReadDossier && canReadEvidence ? await portalActionSummaries(ctx, reports.map((r) => r.id)) : [],
       audits: (audits.data ?? []).map((a) => ({
         id: a.id,
         date: a.actual_date ?? a.planned_date,
@@ -251,14 +256,14 @@ export async function GET(request: Request) {
             owner: x.responsibleName,
             due: x.commitmentDate,
             completed: x.completedDate,
-            files: new Set([
+            files: !canReadEvidence ? undefined : new Set([
               ...(x.evidenceFileIds ?? []),
               ...(counts.get(a.id + ":" + x.id) ?? []),
             ]).size,
           }),
         ),
       })),
-      assessments: assessments.data,
+      assessments: (assessments.data ?? []).map(a => mayReadSupplier(ctx.session,"consultar_documentos") ? a : {...a,source_file_id:null}),
     });
   } catch (e) {
     return failed(e);

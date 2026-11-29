@@ -3,7 +3,8 @@ import ExcelJS from "exceljs";
 import { NextResponse } from "next/server";
 
 import { canPerformModuleAction } from "@/lib/module-permissions";
-import { isAdministrator } from "@/lib/session-data";
+import { mayReadSupplier, supplierSummaryRows } from "@/lib/rncp/read-access";
+
 import type { SupplierDashboardFilters, SupplierDashboardMetrics, SupplierDashboardRow, SupplierTimelineEvent } from "@/lib/supplier-dashboard-data";
 import { getAuthenticatedSession } from "@/lib/supabase/auth-session";
 import { createClient } from "@/lib/supabase/server";
@@ -11,7 +12,7 @@ import { createClient } from "@/lib/supabase/server";
 type CompanyRow = { id: string; code: string; name: string; active: boolean };
 type ProfileRow = { organization_id: string; category: string | null; active: boolean };
 type SiteRow = { id: string; company_id: string; code: string; name: string; active: boolean };
-type ReportRow = { id: string; folio: string; supplier_id: string | null; site_id: string | null; report_date: string | null; material_or_service: string | null; finding_type: string | null; description: string | null; response_due_date: string | null; responsible_name: string | null; status: SupplierDashboardRow["status"]; submitted_at: string | null; closed_at: string | null; created_at: string };
+type ReportRow = { open_actions?: number; id: string; folio: string; supplier_id: string | null; site_id: string | null; report_date: string | null; material_or_service: string | null; finding_type: string | null; description: string | null; response_due_date: string | null; responsible_name: string | null; status: SupplierDashboardRow["status"]; submitted_at: string | null; closed_at: string | null; created_at: string };
 type ActionRow = { id: string; report_id: string; description: string; status: string; created_at: string; validated_at: string | null };
 type AuditRow = { id: string; code: string; external_organization_id: string | null; external_site_id: string | null; scheduled_date: string; completed_at: string | null; status: string; score: number | null };
 type EvaluationRow = { id: string; supplier_id: string; site_id: string | null; period_end: string; effectiveness: number; quality_level: number; created_at: string };
@@ -29,7 +30,7 @@ export async function GET(request: Request) {
   const reader = await createClient();
   const scope = await reader.rpc("iq_rncp_actor_org",{p_admin:false});
   if (scope.error || !scope.data || scope.data !== session.organizationId) return NextResponse.json({error:"No se pudo verificar el alcance de proveedores."},{status:scope.error && scope.error.code !== "42501" ? 503 : 403});
-  if (session.specificPermissions?.["rncp.consultar_dashboards"] === false || session.specificPermissions?.["rncp.consultar_rncp"] === false) return NextResponse.json({error:"Consulta de indicadores no autorizada."},{status:403});
+  if (!mayReadSupplier(session,"consultar_dashboards","consultar_rncp")) return NextResponse.json({error:"Consulta de indicadores no autorizada."},{status:403});
   const companiesResult = await reader.rpc("iq_supplier_dashboard_directory");
   if (companiesResult.error) return NextResponse.json({error:"No fue posible consultar los proveedores autorizados."},{status:503});
   const companies = (companiesResult.data ?? []) as CompanyRow[];
@@ -37,7 +38,7 @@ export async function GET(request: Request) {
   const [profilesResult, sitesResult, reportsResult, actionsResult, auditsResult, evaluationsResult, assessmentsResult] = await Promise.all([
     reader.from("supplier_quality_profiles").select("organization_id,category,active").in("organization_id",companyIds),
     reader.from("external_company_sites").select("id,company_id,code,name,active").in("company_id",companyIds).order("name"),
-    reader.from("supplier_rncp_reports").select("id,folio,supplier_id,site_id,report_date,material_or_service,finding_type,description,response_due_date,responsible_name,status,submitted_at,closed_at,created_at").eq("organization_id",scope.data).is("deleted_at", null).order("report_date", { ascending: false, nullsFirst: false }),
+    !mayReadSupplier(session,"consultar_expedientes") ? supplierSummaryRows(reader).then(data=>({data,error:null})).catch(()=>({data:null,error:{message:"Consulta incompleta"}})) : reader.from("supplier_rncp_reports").select("id,folio,supplier_id,site_id,report_date,material_or_service,finding_type,description,response_due_date,responsible_name,status,submitted_at,closed_at,created_at").eq("organization_id",scope.data).is("deleted_at", null).order("report_date", { ascending: false, nullsFirst: false }),
     reader.from("supplier_rncp_actions").select("id,report_id,description,status,created_at,validated_at").order("created_at", { ascending: false }),
     reader.from("audits").select("id,code,external_organization_id,external_site_id,scheduled_date,completed_at,status,score").eq("audit_type", "supplier").in("external_organization_id",companyIds).order("scheduled_date", { ascending: false }),
     reader.from("supplier_quality_evaluations").select("id,supplier_id,site_id,period_end,effectiveness,quality_level,created_at").in("supplier_id",companyIds).order("period_end", { ascending: false }),
@@ -71,11 +72,12 @@ export async function GET(request: Request) {
   const filteredActions = actions.filter((action) => rowIds.has(action.report_id));
   const metrics = calculateMetrics(rows, filteredActions, scopedAudits, scopedEvaluations, scopedAssessments, reports);
 
-  const historyResult = rowIds.size
+  const historyVisible = mayReadSupplier(session,"consultar_expedientes","consultar_historicos");
+  const historyResult = historyVisible && rowIds.size
     ? await reader.from("audit_log").select("id,resource_id,action,created_at,reason").eq("resource_type", "supplier_rncp_report").in("resource_id", [...rowIds]).order("created_at", { ascending: false })
     : { data: [], error: null };
   if (historyResult.error) return NextResponse.json({ error: "No fue posible consultar el histórico de proveedores." }, { status: 500 });
-  const timeline = buildTimeline(rows, filteredActions, scopedAudits, scopedEvaluations, scopedAssessments, (historyResult.data ?? []) as HistoryRow[], companyMap);
+  const timeline = !historyVisible ? [] : buildTimeline(rows, filteredActions, scopedAudits, scopedEvaluations, scopedAssessments, (historyResult.data ?? []) as HistoryRow[], companyMap);
   const options = {
     suppliers: companies.filter((company) => company.active).map((company) => ({ id: company.id, label: `${company.code} · ${company.name}` })),
     sites: sites.filter((site) => site.active && supplierCompanyIds.has(site.company_id)).map((site) => ({ id: site.id, supplierId: site.company_id, label: `${site.code} · ${site.name}` })),
@@ -84,7 +86,7 @@ export async function GET(request: Request) {
 
   const format = query.get("format");
   if (format === "csv" || format === "xlsx") {
-    if (!isAdministrator(session)) return NextResponse.json({ error: "Sólo un administrador puede exportar el dashboard." }, { status: 403 });
+    if (!mayReadSupplier(session,"exportar")) return NextResponse.json({ error: "No tienes permiso para exportar este dashboard." }, { status: 403 });
     return format === "csv" ? csvResponse(rows) : xlsxResponse(rows, metrics);
   }
   return NextResponse.json({ metrics, rows, timeline, options });
@@ -97,7 +99,7 @@ function readFilters(query: URLSearchParams): SupplierDashboardFilters {
 function toDashboardRow(report: ReportRow, companies: Map<string, CompanyRow>, sites: Map<string, SiteRow>, categories: Map<string, string>, actions: Map<string, ActionRow[]>): SupplierDashboardRow {
   const company = report.supplier_id ? companies.get(report.supplier_id) : undefined;
   const site = report.site_id ? sites.get(report.site_id) : undefined;
-  return { id: report.id, folio: report.folio, supplierId: report.supplier_id ?? "", supplierCode: company?.code ?? "", supplierName: company?.name ?? "Proveedor pendiente", siteId: report.site_id ?? undefined, siteName: site?.name, reportDate: report.report_date ?? undefined, category: report.supplier_id ? categories.get(report.supplier_id) : undefined, status: report.status, late: Boolean(report.response_due_date && !["draft", "closed"].includes(report.status) && report.response_due_date < mexicoDate()), findingType: report.finding_type ?? undefined, materialOrService: report.material_or_service ?? undefined, responsibleName: report.responsible_name ?? undefined, responseDueDate: report.response_due_date ?? undefined, openActions: (actions.get(report.id) ?? []).filter((action) => openActionStatuses.has(action.status)).length };
+  return { id: report.id, folio: report.folio, supplierId: report.supplier_id ?? "", supplierCode: company?.code ?? "", supplierName: company?.name ?? "Proveedor pendiente", siteId: report.site_id ?? undefined, siteName: site?.name, reportDate: report.report_date ?? undefined, category: report.supplier_id ? categories.get(report.supplier_id) : undefined, status: report.status, late: Boolean(report.response_due_date && !["draft", "closed"].includes(report.status) && report.response_due_date < mexicoDate()), findingType: report.finding_type ?? undefined, materialOrService: report.material_or_service ?? undefined, responsibleName: report.responsible_name ?? undefined, responseDueDate: report.response_due_date ?? undefined, openActions: report.open_actions ?? (actions.get(report.id) ?? []).filter((action) => openActionStatuses.has(action.status)).length };
 }
 
 function matchesRow(row: SupplierDashboardRow, filters: SupplierDashboardFilters) {
@@ -131,7 +133,7 @@ function calculateMetrics(rows: SupplierDashboardRow[], actions: ActionRow[], au
   const latestLegacy = evaluations[0] ? { date: evaluations[0].period_end, score: evaluations[0].effectiveness } : null;
   const latestStructured = assessments.find((assessment) => assessment.assessment_type !== "supplier_audit" && assessment.score !== null);
   const latestEvaluation = !latestStructured ? latestLegacy?.score ?? null : !latestLegacy || latestStructured.assessment_date >= latestLegacy.date ? latestStructured.score : latestLegacy.score;
-  return { total: rows.length, open: rows.filter((row) => row.status === "submitted" || row.status === "in_progress").length, late: rows.filter((row) => row.late).length, closed: rows.filter((row) => row.status === "closed").length, closureRate: rows.length ? Math.round(rows.filter((row) => row.status === "closed").length / rows.length * 1000) / 10 : 0, averageCloseDays: durations.length ? Math.round(durations.reduce((sum, value) => sum + value, 0) / durations.length * 10) / 10 : null, openActions: actions.filter((action) => openActionStatuses.has(action.status)).length, completedAudits: audits.filter((audit) => audit.status === "completed").length + assessments.filter((assessment) => assessment.assessment_type === "supplier_audit").length, latestEvaluation };
+  return { total: rows.length, open: rows.filter((row) => row.status === "submitted" || row.status === "in_progress").length, late: rows.filter((row) => row.late).length, closed: rows.filter((row) => row.status === "closed").length, closureRate: rows.length ? Math.round(rows.filter((row) => row.status === "closed").length / rows.length * 1000) / 10 : 0, averageCloseDays: durations.length ? Math.round(durations.reduce((sum, value) => sum + value, 0) / durations.length * 10) / 10 : null, openActions: rows.reduce((count,row) => count + row.openActions,0), completedAudits: audits.filter((audit) => audit.status === "completed").length + assessments.filter((assessment) => assessment.assessment_type === "supplier_audit").length, latestEvaluation };
 }
 
 function buildTimeline(rows: SupplierDashboardRow[], actions: ActionRow[], audits: AuditRow[], evaluations: EvaluationRow[], assessments: AssessmentDashboardRow[], history: HistoryRow[], companies: Map<string, CompanyRow>): SupplierTimelineEvent[] {

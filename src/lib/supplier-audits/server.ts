@@ -1,5 +1,6 @@
 import "server-only";
 import { isAuditWithdrawn } from "./withdrawal";
+import { mayReadSupplier } from "@/lib/rncp/read-access";
 import { getAuthenticatedSession } from "@/lib/supabase/auth-session";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -76,22 +77,30 @@ export async function auditSuppliers(context: AuditContext) {
     .map(s => ({ ...s, metadata: { supplierQualityContacts: s.metadata?.supplierQualityContacts ?? null } }));
 }
 export async function auditEvent(context: AuditContext, id: string) {
-  const result = await context.admin.from("supplier_audit_events").select("*").eq("id", id).eq("organization_id", context.organizationId).maybeSingle();
+  assertAuditDossier(context);
+  const result = await context.admin.from("supplier_audit_events").select(auditFields(context)).eq("id", id).eq("organization_id", context.organizationId).maybeSingle();
   auditRpcError(result.error); if (!result.data) throw new SupplierAuditError("Expediente no disponible en tu organización.", 404);
-  return result.data as SupplierAudit;
+  return result.data as unknown as SupplierAudit;
+}
+function auditFields(context: AuditContext) {
+  return mayReadSupplier(context.session,"consultar_historicos","consultar_evidencias","consultar_documentos") ? "*" : "id,organization_id,supplier_id,calendar_year,calendar_month,date_precision,planned_date,week_start,actual_date,state,criteria,audit_method,responsible_names,revision,withdrawn_at,created_at,updated_at";
 }
 export function assertAuditWritable(event: SupplierAudit) {
   if (isAuditWithdrawn(event)) throw new SupplierAuditError("La auditoría está retirada de programación. Restaúrala con autorización antes de modificarla.", 409);
 }
+function assertAuditDossier(context: AuditContext) {
+  if (!mayReadSupplier(context.session,"consultar_expedientes")) throw new SupplierAuditError("No tienes permiso para consultar el expediente de auditoría.",403);
+}
 export async function loadAuditWorkspace(context: AuditContext): Promise<AuditWorkspace> {
-  const events = await auditPages<SupplierAudit>((from, to) => context.admin.from("supplier_audit_events").select("*", { count: "exact" }).eq("organization_id", context.organizationId).order("id").range(from, to));
+  assertAuditDossier(context);
+  const events = await auditPages<SupplierAudit>((from, to) => context.admin.from("supplier_audit_events").select(auditFields(context), { count: "exact" }).eq("organization_id", context.organizationId).order("id").range(from, to));
   const ids = events.map(e => e.id), results: AuditResult[] = [], files: SupplierAuditFile[] = [];
   for (let start = 0; start < ids.length; start += 100) {
     const batch = ids.slice(start, start + 100);
-    results.push(...await auditPages<AuditResult>((from, to) => context.admin.from("supplier_assessments").select("id,audit_event_id,assessment_date,evaluator_name,score,classification,observations,questionnaire,rubric_scores,findings,audit_report_file_id,action_plan_file_id", { count: "exact" }).in("audit_event_id", batch).order("id").range(from, to)));
-    files.push(...await auditPages<SupplierAuditFile>((from, to) => context.admin.from("file_objects").select("id,resource_id,resource_type,original_name,version,is_current,created_at,size_bytes", { count: "exact" }).in("resource_type", ["supplier_audit_report", "supplier_audit_action_plan"]).eq("workspace_id", context.organizationId).in("resource_id", batch).is("deleted_at", null).order("id").range(from, to)));
+    if (mayReadSupplier(context.session,"consultar_historicos","consultar_documentos")) results.push(...await auditPages<AuditResult>((from, to) => context.admin.from("supplier_assessments").select("id,audit_event_id,assessment_date,evaluator_name,score,classification,observations,questionnaire,rubric_scores,findings,audit_report_file_id,action_plan_file_id", { count: "exact" }).in("audit_event_id", batch).order("id").range(from, to)));
+    if (mayReadSupplier(context.session,"consultar_documentos")) files.push(...await auditPages<SupplierAuditFile>((from, to) => context.admin.from("file_objects").select("id,resource_id,resource_type,original_name,version,is_current,created_at,size_bytes", { count: "exact" }).in("resource_type", ["supplier_audit_report", "supplier_audit_action_plan"]).eq("workspace_id", context.organizationId).in("resource_id", batch).is("deleted_at", null).order("id").range(from, to)));
   }
-  const history = await auditPages<AuditWorkspace["history"][number]>((from, to) => context.admin.from("audit_log").select("id,resource_id,action,created_at,reason,actor_id,user_name_snapshot", { count: "exact" }).eq("organization_id", context.organizationId).eq("resource_type", "supplier_audit_event").order("id").range(from, to));
+  const history = !mayReadSupplier(context.session,"consultar_historicos") ? [] : await auditPages<AuditWorkspace["history"][number]>((from, to) => context.admin.from("audit_log").select("id,resource_id,action,created_at,reason,actor_id,user_name_snapshot", { count: "exact" }).eq("organization_id", context.organizationId).eq("resource_type", "supplier_audit_event").order("id").range(from, to));
   const contactsContract = process.env.SUPPLIER_CONTACTS_V2_ENABLED === "true"
     ? await context.supabase.rpc("iq_supplier_contacts_ready")
     : null;

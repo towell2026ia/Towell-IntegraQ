@@ -1,3 +1,4 @@
+import { supplierReadSession } from "@/lib/rncp/read-session.fixture";
 import {beforeEach,describe,expect,it,vi} from "vitest";
 import sharp from "sharp";
 import {createHash} from "node:crypto";
@@ -18,7 +19,7 @@ beforeEach(()=>{
  state.adminRpc.mockImplementation(async(_name:string,args:Record<string,unknown>)=>args.p_file_id===null?{data:null,error:{code:"P0001",message:"PHOTO_VERIFICATION_MISMATCH"}}:{data:null,error:null});
  state.upload.mockImplementation(async(_path:string,bytes:Uint8Array,options:{contentType:string})=>{state.download.mockResolvedValue({data:new Blob([new Uint8Array(bytes).buffer],{type:options.contentType}),error:null});return {error:null};});state.download.mockResolvedValue({data:null,error:{message:"missing"}});
  state.file={bucket_id:"integraq-private",object_path:"rncp-initial/org-a/"+id+"/original.png"};
- state.context.mockResolvedValue({organizationId:"org-a",supabase:{from:()=>query,rpc:state.rpc},admin:{rpc:state.adminRpc,from:()=>fileQuery,storage:{from:()=>({upload:state.upload,download:state.download})}}});
+ state.context.mockResolvedValue({session:supplierReadSession,organizationId:"org-a",supabase:{from:()=>query,rpc:state.rpc},admin:{rpc:state.adminRpc,from:()=>fileQuery,storage:{from:()=>({upload:state.upload,download:state.download})}}});
 });
 async function image(format:"png"|"jpeg"|"webp"="png"){return sharp({create:{width:32,height:24,channels:3,background:"#ff0011"}})[format]().toBuffer();}
 async function post(bytes:Uint8Array,name="defecto.png",type="image/png"){const form=new FormData();form.set("reportId",id);form.set("file",new File([new Uint8Array(bytes).buffer],name,{type}));return POST(new Request("https://local.test/api/suppliers/rncp/photos",{method:"POST",body:form}));}

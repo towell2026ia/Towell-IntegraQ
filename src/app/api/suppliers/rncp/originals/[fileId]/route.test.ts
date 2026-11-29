@@ -1,3 +1,4 @@
+import { supplierReadSession } from "@/lib/rncp/read-session.fixture";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 const state = vi.hoisted(() => ({ context: vi.fn(), reports: vi.fn(), sign: vi.fn(), file: null as Record<string, unknown> | null }));
 vi.mock("@/lib/rncp/server", () => ({ rncpContext: state.context, readAuthorizedReport: state.reports, RncpError: class extends Error { constructor(message: string, public status = 400) { super(message); } } }));
@@ -9,7 +10,7 @@ beforeEach(() => {
   vi.resetAllMocks();
   state.file = { id: fileId, workspace_id: org, resource_id: "report", resource_type: "supplier_rncp_original", bucket_id: "integraq-private", object_path: `rncp-originals/${org}/original.pdf`, original_name: "original.pdf", deleted_at: null };
   const query = { select: () => query, eq: () => query, in: () => query, maybeSingle: async () => ({ data: state.file, error: null }) };
-  state.context.mockResolvedValue({ organizationId: org, profile: { user_type: "internal" }, admin: { from: () => query, storage: { from: () => ({ createSignedUrl: state.sign }) } } });
+  state.context.mockResolvedValue({ session:supplierReadSession, organizationId: org, profile: { user_type: "internal" }, admin: { from: () => query, storage: { from: () => ({ createSignedUrl: state.sign }) } } });
   state.reports.mockResolvedValue({ organization_id: org });
   state.sign.mockResolvedValue({ data: { signedUrl: "https://private.test/temporary" }, error: null });
 });
@@ -31,6 +32,6 @@ describe("private RNCP original access before inline rendering", () => {
     if (kind === "pending without administrator") state.file!.resource_type = "supplier_rncp_import_pending";
     expect((await call()).status).toBe(403); expect(state.sign).not.toHaveBeenCalled();
   });
-  it("signs an authorized original for 60 seconds with private no-store caching", async () => { const response = await call(); expect(response.status).toBe(200); expect(response.headers.get("Cache-Control")).toBe("private, no-store"); expect(state.sign).toHaveBeenCalledWith(`rncp-originals/${org}/original.pdf`, 60, undefined); expect((await response.json()).expiresIn).toBe(60); });
-  it("uses the same authorized file for an attachment download", async () => { expect((await call("?download=1")).status).toBe(200); expect(state.sign).toHaveBeenCalledWith(`rncp-originals/${org}/original.pdf`, 60, { download: "original.pdf" }); });
+  it("returns an authenticated download route with private no-store caching", async () => { const response = await call(); expect(response.status).toBe(200); expect(response.headers.get("Cache-Control")).toBe("private, no-store"); expect(state.sign).not.toHaveBeenCalled(); expect((await response.json()).url).toBe("/api/suppliers/rncp/originals/"+fileId+"?content=1"); });
+  it("uses the same authorized file for an attachment download", async () => { expect((await call("?download=1")).status).toBe(200); expect(state.sign).not.toHaveBeenCalled(); });
 });

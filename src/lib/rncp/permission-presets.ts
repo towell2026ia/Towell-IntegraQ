@@ -5,13 +5,15 @@ import { editableSpecificPermissionGroups } from "../specific-permissions";
 export const supplierLevels = ["Sin acceso", "Visualizador", "Editor", "Gestor", "Administrador"] as const;
 export type SupplierLevel = typeof supplierLevels[number];
 
-export function applySupplierLevel(level: SupplierLevel, permissions: SpecificPermissionState, modules: ModuleActionPermission[]) {
+export function applySupplierLevel(level: SupplierLevel, permissions: SpecificPermissionState, modules: ModuleActionPermission[], individual: SpecificPermissionState = permissions) {
   const index = supplierLevels.indexOf(level);
   const read = index >= 1, edit = index >= 2, manage = index >= 3;
   const next = { ...permissions };
   for (const group of editableSpecificPermissionGroups) {
     if (!["proveedores", "rncp", "portal_proveedores"].includes(group.id)) continue;
     for (const [key] of group.permissions) {
+      if (individual[key] === false) { next[key] = false; continue; }
+      if (key === "rncp.exportar" || key === "rncp.descargar_documentos") continue;
       if (key.startsWith("rncp.consultar_") || ["proveedores.acceder","proveedores.ver","portal_proveedores.acceder","portal_proveedores.consultar_invitaciones"].includes(key)) next[key] = read;
       else if (key === "rncp.configurar_modulo") next[key] = index === 4;
       else if (key === "portal_proveedores.revocar_invitaciones" || key === "proveedores.administrar") next[key] = manage;

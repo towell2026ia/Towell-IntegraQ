@@ -44,7 +44,7 @@ import {
 import { workspaceModuleMeta } from "@/lib/navigation";
 import {
   editableSpecificPermissionGroups,
-  isReopeningPermission,
+  hasInheritablePermission,
   type SpecificPermissionKey,
   type SpecificPermissionState,
 } from "@/lib/specific-permissions";
@@ -411,6 +411,7 @@ function UserAccountModal({ account, companies, onCompaniesChange, positions, on
   const [documentAccess, setDocumentAccess] = useState<ProcessDocumentAccess[]>(account?.documentAccess ?? []);
   const [moduleActionPermissions, setModuleActionPermissions] = useState<ModuleActionPermission[]>(() => normalizeModulePermissions([...(account?.moduleActionPermissions ?? []),...(account?.assignedModuleIds ?? []).map(moduleId => ({ moduleId, action:"view" as const }))]));
   const [moduleAssignmentsTouched, setModuleAssignmentsTouched] = useState(false);
+  const [individualDecisions,setIndividualDecisions] = useState<SpecificPermissionState>(account?.specificPermissions ?? {});
   const [specificPermissions, setSpecificPermissions] = useState<SpecificPermissionState>(account?.specificPermissions ?? {});
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
@@ -488,7 +489,7 @@ function UserAccountModal({ account, companies, onCompaniesChange, positions, on
   function applySupplierPreset(level: string) {
     const selected = supplierLevels.find(item => item === level);
     if (!selected) return;
-    const updated = applySupplierLevel(selected, specificPermissions, moduleActionPermissions);
+    const updated = applySupplierLevel(selected, specificPermissions, moduleActionPermissions, individualDecisions);
     setModuleAssignmentsTouched(true);
     setSpecificPermissions(updated.permissions);
     setModuleActionPermissions(updated.modules);
@@ -496,6 +497,7 @@ function UserAccountModal({ account, companies, onCompaniesChange, positions, on
 
   function toggleSpecificPermission(permission: SpecificPermissionKey) {
     const enabling = !specificPermissions[permission];
+    setIndividualDecisions(current => ({...current,[permission]:enabling}));
     setSpecificPermissions((current) => ({
       ...current,
       [permission]: !current[permission],
@@ -549,7 +551,7 @@ function UserAccountModal({ account, companies, onCompaniesChange, positions, on
         authUserId: account.authUserId,
         revision: account.revision,
         preserveModuleAssignments: !moduleAssignmentsTouched,
-        inheritPermissions: (Object.keys(account.specificPermissions ?? {}) as SpecificPermissionKey[]).filter(key => isReopeningPermission(key) && specificPermissions[key] === undefined),
+        inheritPermissions: (Object.keys(account.specificPermissions ?? {}) as SpecificPermissionKey[]).filter(key => hasInheritablePermission(key) && specificPermissions[key] === undefined),
         status: account.status,
       } : built);
     } catch (error) {
@@ -625,15 +627,16 @@ function UserAccountModal({ account, companies, onCompaniesChange, positions, on
                   {supplierLevels.map(level => <option key={level}>{level}</option>)}
                 </select></label>}
               <div className="specific-permission-groups">
-                {editableSpecificPermissionGroups.filter(group => userType !== "Administrador" || group.id === "rncp" || group.id === "revision_direccion").map((group) => (
+                {editableSpecificPermissionGroups.filter(group => group.id === "titularidad_proveedores" ? userType === "Administrador" : userType !== "Administrador" || group.id === "rncp" || group.id === "revision_direccion").map((group) => (
                   <fieldset key={group.id}>
                     <legend>{group.label}</legend>
-                    {group.permissions.map(([key, label]) => isReopeningPermission(key) ? (
+                    {group.permissions.map(([key, label]) => hasInheritablePermission(key) ? (
                       <label key={key}>
                         <span><strong>{label}</strong></span>
                         <select value={specificPermissions[key] === undefined ? "inherit" : String(specificPermissions[key])}
                           onChange={event => {
                             const value = event.target.value;
+                            setIndividualDecisions(current => ({...current,[key]:value === "inherit" ? undefined : value === "true"}));
                             setSpecificPermissions(current => {
                               const next = { ...current };
                               if (value === "inherit") delete next[key];
@@ -764,7 +767,7 @@ function specificPermissionModuleAction(permission: SpecificPermissionKey): Modu
         : family === "portal_clientes" ? "customer-portal"
           : family === "portal_proveedores" ? "supplier-portal"
             : null;
-  if (!moduleId || action.endsWith("_invitaciones")) return null;
+  if (!moduleId || action === "regularizar_titularidad" || action.endsWith("_invitaciones")) return null;
   if ((family === "clientes" || family === "proveedores") && action === "ver") return null;
   const moduleAction = action === "acceder" || action === "ver" ? "view"
     : action === "crear" ? "create"

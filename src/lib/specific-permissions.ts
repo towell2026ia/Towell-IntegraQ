@@ -61,6 +61,11 @@ export const editableSpecificPermissionGroups = [
       ["rncp.consultar_rncp", "Consultar RNCP"],
       ["rncp.consultar_expedientes", "Consultar expedientes"],
       ["rncp.consultar_dashboards", "Consultar dashboards"],
+      ["rncp.consultar_historicos", "Consultar históricos"],
+      ["rncp.consultar_evidencias", "Consultar evidencias"],
+      ["rncp.consultar_documentos", "Consultar documentos"],
+      ["rncp.descargar_documentos", "Descargar documentos"],
+      ["rncp.exportar", "Exportar resultados autorizados"],
       ["rncp.crear_rncp", "Crear RNCP"],
       ["rncp.editar_rncp", "Editar RNCP"],
       ["rncp.enviar_reclamos", "Enviar reclamos"],
@@ -86,6 +91,11 @@ export const editableSpecificPermissionGroups = [
     ],
   },
   {
+    id: "titularidad_proveedores",
+    label: "Titularidad de proveedores",
+    permissions: [["proveedores.regularizar_titularidad", "Regularizar titularidad histórica"]],
+  },
+  {
     id: "organigrama",
     label: "Organigrama",
     permissions: [
@@ -109,6 +119,10 @@ export const editableSpecificPermissionKeys = editableSpecificPermissionGroups
 
 export function isReopeningPermission(key: SpecificPermissionKey) {
   return key === "rncp.reabrir_rncp" || key === "revision_direccion.reabrir_acuerdos" || key === "revision_direccion.reabrir_acciones";
+}
+
+export function hasInheritablePermission(key: SpecificPermissionKey) {
+  return isReopeningPermission(key) || key.startsWith("rncp.consultar_") || key === "rncp.descargar_documentos" || key === "rncp.exportar" || key === "proveedores.regularizar_titularidad";
 }
 
 export type SpecificPermissionState = Partial<Record<SpecificPermissionKey, boolean>>;

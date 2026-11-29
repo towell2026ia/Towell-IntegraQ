@@ -92,16 +92,33 @@ set request.jwt.claim.sub='10000000-0000-4000-8000-000000000001';
 select test_assert(not iq_rncp_is_inspector('00000000-0000-4000-8000-000000000001'),'technical administrator cannot approve by default');
 reset role;`);
 routine(migration + "20261106163011_rncp_matrix_followup.sql","iq_rncp_missing_requirements");
+sql.push(read("supabase/tests/prd-seg-01-r1-fixture.sql"));
+sql.push(definition(migration+"202610080003_rncp_lifecycle.sql",/create view public\.supplier_quality_summary[\s\S]*?;/i));
+sql.push("grant select on public.supplier_quality_summary,public.supplier_quality_profiles,public.audits to authenticated;");
+const u07="docs/database/proposals/IQ-PROV-U07-R2.sql";
+for(const name of ["iq_supplier_audit_manual_read","iq_rncp_initial_photo_guard","iq_rncp_initial_photo_draft","iq_rncp_pdf_snapshot"])routine(u07,name);
+routine(migration+"202610080003_rncp_lifecycle.sql","set_supplier_rncp_deleted");
+sql.push(read(migration+"20261129214000_prd_seg_01_1_r1_scope.sql"));
 sql.push(read("supabase/tests/prd-seg-01-rncp.sql"));
 sql.push(read("supabase/tests/prd-seg-01-clients.sql"));
+sql.push(read("supabase/tests/prd-seg-01-r1.sql"));
+const rollbackStart=sql.length;
+sql.push(read("supabase/operations/prd_seg_01_1_r1_rollback.sql"));
 sql.push(read("supabase/operations/prd_seg_01_1_rncp_rollback.sql"));
 sql.push(read("supabase/operations/prd_seg_01_1_rollback.sql"));
 if (process.env.GITHUB_ACTIONS==="true") {
   assert.ok(!process.env.PGSERVICE && !process.env.PGSERVICEFILE);
   assert.equal(process.env.PGHOST,"127.0.0.1");
   assert.equal(process.env.PGDATABASE,"seg01_test");
-  const result=spawnSync("psql",["-X","-q","-v","ON_ERROR_STOP=1"],{input:sql.join("\n"),encoding:"utf8"});
-  if(result.status!==0)throw Error(result.stderr);
+  const execute = parts => {
+    const result=spawnSync("psql",["-X","-q","-v","ON_ERROR_STOP=1"],{input:parts.join("\n"),encoding:"utf8"});
+    if(result.status!==0)throw Error(result.stderr);
+    process.stdout.write(result.stderr.split("\n").filter(line=>line.includes("PASS:")).join("\n")+"\n");
+  };
+  execute(sql.slice(0,rollbackStart));
+  const {verifyAuthenticatedApi}=await import("./test-prd-seg-01-http.mjs");
+  await verifyAuthenticatedApi(execute);
+  execute(sql.slice(rollbackStart));
 } else {
   const {PGlite}=createRequire(import.meta.url)("@electric-sql/pglite");
   const db=new PGlite();

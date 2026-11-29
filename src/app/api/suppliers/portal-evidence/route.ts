@@ -1,3 +1,5 @@
+import { mayReadSupplier } from "@/lib/rncp/read-access";
+import { privateDownload } from "@/lib/rncp/private-download";
 import { createHash } from "node:crypto";
 import { rncpContext, RncpError, type RncpContext } from "@/lib/rncp/server";
 import { validRncpFileSignature } from "@/lib/rncp/file-signature";
@@ -58,6 +60,7 @@ export async function GET(request: Request) {
     }
     if (!ctx.supplier && ctx.profile.user_type !== "administrator")
       throw new RncpError("Acceso no autorizado.", 403);
+    if (!ctx.supplier && (!mayReadSupplier(ctx.session,"consultar_expedientes","consultar_evidencias") || file && !mayReadSupplier(ctx.session,"descargar_documentos"))) throw new RncpError("Evidencia no autorizada.",403);
     const org = await scope(ctx, event, null);
     let query = ctx.admin
       .from("supplier_audit_portal_evidence")
@@ -94,6 +97,7 @@ export async function GET(request: Request) {
       if (!row || !row.object_path.startsWith("supplier-audit-responses/"))
         throw new RncpError("Archivo no autorizado.", 403);
       await scope(ctx, event, row.action);
+      if (!ctx.supplier) return privateDownload(request,ctx.admin,{...row,bucket_id:bucket},"url");
       const signed = await ctx.admin.storage
         .from(bucket)
         .createSignedUrl(

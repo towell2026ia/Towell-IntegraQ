@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 
 import { getAuthenticatedSession } from "@/lib/supabase/auth-session";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { mayReadSupplier } from "@/lib/rncp/read-access";
 import { createClient } from "@/lib/supabase/server";
 
 export async function GET(request: Request, { params }: { params: Promise<{ fileId: string }> }) {
@@ -23,7 +24,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ file
     if(allowed.error||!allowed.data)return NextResponse.json({error:"Expediente no autorizado."},{status:403});
   }
   if (session.userType !== "Proveedor") {
-    if (!["Administrador","Usuario interno"].includes(session.userType) || session.specificPermissions?.["rncp.consultar_expedientes"] === false || session.specificPermissions?.["rncp.consultar_rncp"] === false) return NextResponse.json({error:"Archivo no autorizado."},{status:403});
+    if (!mayReadSupplier(session,"consultar_rncp","consultar_expedientes","consultar_evidencias","descargar_documentos")) return NextResponse.json({error:"Archivo no autorizado."},{status:403});
     const link=await supabase.from("supplier_rncp_actions").select("report_id").eq("id",record.data.resource_id).maybeSingle();
     if (!link.data || link.error) return NextResponse.json({error:"Expediente no disponible."},{status:403});
     const allowed=await supabase.rpc("iq_rncp_read_scope",{p_report_id:link.data.report_id});

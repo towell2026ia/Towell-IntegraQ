@@ -1,3 +1,4 @@
+import { mayReadSupplier } from "@/lib/rncp/read-access";
 import { createHash } from "node:crypto";
 import { NextResponse } from "next/server";
 import { parsePdfRncpIdentity, readRncpPdf } from "@/lib/rncp/pdf";
@@ -8,6 +9,7 @@ export const maxDuration = 30;
 export async function GET() {
   try {
     const context = await rncpContext("admin");
+    if (!mayReadSupplier(context.session,"consultar_expedientes","consultar_documentos","consultar_historicos")) throw new RncpError("Consulta no autorizada.",403);
     const files = await paginatedRows<{ id: string }>((from, to) => context.admin.from("file_objects").select("id,original_name,resource_key,sha256,created_at,observations", { count: "exact" }).eq("workspace_id", context.organizationId).eq("resource_type", "supplier_rncp_import_pending").is("deleted_at", null).order("id").range(from, to));
     return NextResponse.json({ files });
   } catch (error) { return failure(error); }

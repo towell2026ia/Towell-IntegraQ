@@ -1,5 +1,7 @@
 "use client";
 
+import { SupplierRncpDossier } from "./supplier-rncp-dossier";
+import { SupplierOwnership } from "./supplier-ownership";
 import { canPerformRncp } from "@/lib/rncp/permissions";
 
 import {
@@ -62,7 +64,7 @@ export function SuppliersModule({ session, initialYear }: { session: ActiveSessi
   return <SupplierWorkspace key={JSON.stringify(session)} session={session} initialYear={initialYear} />;
 }
 function SupplierWorkspace({ session, initialYear }: { session: ActiveSession; initialYear?: number }) {
-  const [view, setView] = useState<SupplierView>(() => !initialYear && typeof window !== "undefined" && rncpIdFromSearch(window.location.search) ? "dashboard" : "directory");
+  const [view, setView] = useState<SupplierView>(() => !initialYear && typeof window !== "undefined" && canPerformRncp(session,"rncp.consultar_dashboards") && rncpIdFromSearch(window.location.search) ? "dashboard" : "directory");
   const [calendarYear] = useState(() => String(new Date().getFullYear()));
   const [year, setYear] = useState(initialYear ? String(initialYear) : calendarYear);
   const [query, setQuery] = useState("");
@@ -76,12 +78,12 @@ function SupplierWorkspace({ session, initialYear }: { session: ActiveSession; i
   const [createSupplierOpen, setCreateSupplierOpen] = useState(false);
   const [auditFocus, setAuditFocus] = useState<AuditFocus | null>(null);
   const demo = isDemoSession(session);
-  const canCreateSupplier = !demo && canPerformModuleAction(session,"suppliers","create");
-  const canEditSupplier = !demo && canPerformModuleAction(session,"suppliers","update");
+  const canCreateSupplier = !demo && session.specificPermissions?.["proveedores.crear"] !== false && canPerformModuleAction(session,"suppliers","create");
+  const canEditSupplier = !demo && session.specificPermissions?.["proveedores.editar"] !== false && canPerformModuleAction(session,"suppliers","update");
   const canUpdateRncp = canPerformRncp(session, "rncp.editar_rncp");
   const canCreateRncp = canPerformRncp(session, "rncp.crear_rncp");
   const companyDirectory = useExternalCompanies("supplier");
-  const globalDashboard = view === "dashboard" && !matrixSupplierId;
+  const globalDashboard = view === "dashboard" && !matrixSupplierId && canPerformRncp(session,"rncp.consultar_dashboards");
   const rncpDirectory = useRncpReports(!demo && !globalDashboard, "directory");
   const needsAudits = view === "audits" || view === "results" || (view === "directory" && companyDirectory.hasLoaded);
   const auditDirectory = useSupplierAudits(`${session.authUserId}:${session.organizationId}`, !demo && needsAudits);
@@ -139,7 +141,7 @@ function SupplierWorkspace({ session, initialYear }: { session: ActiveSession; i
   const selectedInProcess = useMemo(() => selected ? (bySupplier.get(selected.id) ?? []).filter(report => reportOperationalState(report) === "in_process").length : 0, [bySupplier, selected]);
   const effectivenessUnavailable = !demo && (rncpDirectory.loading || Boolean(rncpDirectory.error));
 
-  const totalsUnavailable = !rncpMetrics || (!globalDashboard && effectivenessUnavailable);
+  const totalsUnavailable = !canPerformRncp(session,"rncp.consultar_dashboards") || !rncpMetrics || (!globalDashboard && effectivenessUnavailable);
 
   const deactivateSupplier = async () => {
     if (!isAdministrator(session) || demo || !selected) return;
@@ -185,12 +187,12 @@ function SupplierWorkspace({ session, initialYear }: { session: ActiveSession; i
         void auditDirectory.refresh();
       }} /> : null}
 
-      <section className="metric-grid" aria-label="Resumen de proveedores">
+      {(demo || canPerformRncp(session,"rncp.consultar_dashboards")) && <section className="metric-grid" aria-label="Resumen de proveedores">
         <SupplierMetric icon={<ShieldCheck size={18} />} label="Proveedores identificados" value={!demo && (companyDirectory.loading || companyDirectory.error) ? "—" : suppliers.length} tone="neutral" />
         <SupplierMetric icon={<FileText size={18} />} label="RNCP vigentes" value={demo ? rncpDashboardSummary.total : totalsUnavailable ? "—" : rncpMetrics.total} tone="success" />
         <SupplierMetric icon={<CalendarClock size={18} />} label="Acciones tardías" value={demo ? rncpDashboardSummary.late : totalsUnavailable ? "—" : rncpMetrics.late} tone="warning" />
         <SupplierMetric icon={<AlertTriangle size={18} />} label="En proceso" value={demo ? rncpDashboardSummary.inProcess : totalsUnavailable ? "—" : rncpMetrics.inProgress} tone="danger" />
-      </section>
+      </section>}
 
       <div className="quality-view-tabs supplier-tabs" aria-label="Vistas de calidad de proveedores">
         <button className={view === "directory" ? "active" : ""} type="button" onClick={() => setView("directory")}>Proveedores</button>
@@ -220,17 +222,19 @@ function SupplierWorkspace({ session, initialYear }: { session: ActiveSession; i
             </div>
           </div>
           {selected ? <div className="party-detail-panel">
-            <header><span className="detail-eyebrow"><ShieldCheck size={14} /> {selected.code}</span><h3>{selected.name}</h3><p>{selected.category} · {effectivenessUnavailable ? "En proceso: —" : "En proceso: " + (demo ? selected.rncpOpen : selectedInProcess)}</p><div className={styles.profileActions}>{!demo ? <button className="button button-secondary" type="button" onClick={() => { setMatrixSupplierId(selected.id); setView("dashboard"); }}><FileText size={14} /> Consultar expediente RNCP</button> : null}{canEditSupplier ? <details className={styles.moreActions}><summary>Más acciones</summary><div><button className="button button-secondary" type="button" onClick={() => {
+            <header><span className="detail-eyebrow"><ShieldCheck size={14} /> {selected.code}</span><h3>{selected.name}</h3><p>{selected.category} · {effectivenessUnavailable ? "En proceso: —" : "En proceso: " + (demo ? selected.rncpOpen : selectedInProcess)}</p><div className={styles.profileActions}>{!demo && canPerformRncp(session,"rncp.consultar_expedientes") && canPerformRncp(session,"rncp.consultar_dashboards") ? <button className="button button-secondary" type="button" onClick={() => { setMatrixSupplierId(selected.id); setView("dashboard"); }}><FileText size={14} /> Consultar expediente RNCP</button> : null}{canEditSupplier && companyDirectory.companies.find(c => c.id === selected.id)?.ownershipVerified !== false ? <details className={styles.moreActions}><summary>Más acciones</summary><div><button className="button button-secondary" type="button" onClick={() => {
               const company = companyDirectory.companies.find(item => item.id === selected.id && item.kind === "supplier");
               if (company) { setEditingSupplier(company); setCreateSupplierOpen(true); }
             }}><Pencil size={14} /> Editar proveedor</button>{isAdministrator(session) && <button className={"button button-secondary " + styles.danger} type="button" onClick={() => void deactivateSupplier()}>Desactivar proveedor</button>}</div></details> : null}</div></header>
-            <div className={"party-detail-facts supplier-facts " + styles.supplierFacts}>
+            {!demo && canPerformRncp(session,"rncp.consultar_expedientes") && !canPerformRncp(session,"rncp.consultar_dashboards") && !rncpDirectory.error && !rncpDirectory.loading && <SupplierRncpDossier key={selected.id} session={session} reports={bySupplier.get(selected.id) ?? []} onChanged={rncpDirectory.refresh}/>}
+            {companyDirectory.companies.find(c => c.id === selected.id)?.ownershipVerified === false && <SupplierOwnership key={selected.id} supplier={selected.id} canVerify={isAdministrator(session) && session.specificPermissions?.["proveedores.regularizar_titularidad"] !== false} refresh={companyDirectory.refresh} />}
+            {(demo || canPerformRncp(session,"rncp.consultar_dashboards")) && <div className={"party-detail-facts supplier-facts " + styles.supplierFacts}>
               <div><small>RNCP</small><strong>{effectivenessUnavailable ? "—" : selected.rncpTotal}</strong></div>
               <div><small>Cerrados</small><strong>{effectivenessUnavailable ? "—" : selected.rncpClosed}</strong></div>
               <div><small>Tardíos</small><strong>{effectivenessUnavailable ? "—" : selected.rncpLate}</strong></div>
 
               <div><small>Efectividad RNCP</small><strong>{effectivenessUnavailable ? (rncpDirectory.loading ? <span role="status" aria-label="Cargando efectividad">…</span> : "No disponible") : <EffectivenessValue percent={selected.effectiveness} />}</strong></div>
-            </div>
+            </div>}
             {!demo ? <SupplierAuditProfile supplierId={selected.id} directory={auditDirectory} onOpen={setAuditFocus} /> : <section className="party-detail-section">
               <div className="section-title-row"><h4>Clasificación de auditoría</h4><span className={selected.auditRequired ? "quality-state warning" : "quality-state success"}>{selected.auditRequired ? "Auditable" : "Alto desempeño"}</span></div>
               <div className="supplier-audit-decision">

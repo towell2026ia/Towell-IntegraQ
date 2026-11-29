@@ -1,3 +1,4 @@
+import { supplierReadSession } from "@/lib/rncp/read-session.fixture";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { activeSession, type ActiveSession } from "@/lib/session-data";
 
@@ -90,7 +91,7 @@ describe("dashboard projections and deferred PDF counts", () => {
     }
     const rpc = vi.fn(async (_name: string, args: { p_report_ids: string[] }) =>
       ({ data: Object.fromEntries(args.p_report_ids.map(id => [id, []])), error: null }));
-    const context = { supabase: { from, rpc }, admin: { from }, profile: { user_type: "internal" }, organizationId: "org-a", supplier: false } as unknown as RncpContext;
+    const context = { session: supplierReadSession, supabase: { from, rpc }, admin: { from }, profile: { user_type: "internal" }, organizationId: "org-a", supplier: false } as unknown as RncpContext;
     return { context, reads, rpc };
   }
 

@@ -1,3 +1,4 @@
+import { mayReadSupplier } from "@/lib/rncp/read-access";
 import { rncpContext, RncpError } from "@/lib/rncp/server";
 import { photoReport, photoManifest, photoRpcError, inspectInitialPhoto, photoObjectIdentity, photoFailure, requirePhotoV2, readPhotoUpload } from "@/lib/rncp/initial-photo-server";
 import { MAX_INITIAL_PHOTO_BYTES } from "@/lib/rncp/initial-photos";
@@ -5,6 +6,7 @@ export const maxDuration=30;
 export async function GET(request:Request) {
  try {
   const id=new URL(request.url).searchParams.get("reportId"),c=id?await photoReport(id):await rncpContext("update");
+if (id && !mayReadSupplier(c.session,"consultar_expedientes","consultar_evidencias")) throw new RncpError("Consulta de evidencias no autorizada.",403);
   if(!id)await requirePhotoV2(c);
   return Response.json(id?await photoManifest(c,id):{available:true,protocol:2},{headers:{"Cache-Control":"private, no-store"}});
  }catch(e){return photoFailure(e);}

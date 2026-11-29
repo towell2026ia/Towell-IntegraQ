@@ -1,3 +1,4 @@
+import { supplierReadSession } from "@/lib/rncp/read-session.fixture";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AuditContext } from "./server";
 const mocks = vi.hoisted(() => ({ session: vi.fn(), rpc: vi.fn(), admin: vi.fn() }));
@@ -84,7 +85,7 @@ describe("withdrawal fresh authorization and scope", () => {
  });
  it("a foreign event lookup keeps the organization predicate and returns no record", async () => {
   const filters: unknown[] = [], query = { select: vi.fn().mockReturnThis(), eq: vi.fn((k, v) => { filters.push([k, v]); return query; }), maybeSingle: vi.fn().mockResolvedValue({ data: null, error: null }) };
-  await expect(auditEvent({ organizationId: "org-A", admin: { from: () => query } } as unknown as AuditContext, "foreign-event")).rejects.toMatchObject({ status: 404 });
+  await expect(auditEvent({ session:supplierReadSession, organizationId: "org-A", admin: { from: () => query } } as unknown as AuditContext, "foreign-event")).rejects.toMatchObject({ status: 404 });
   expect(filters).toEqual([["id", "foreign-event"], ["organization_id", "org-A"]]);
  });
 });

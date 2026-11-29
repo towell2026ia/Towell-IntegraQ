@@ -1,3 +1,4 @@
+import { mayReadSupplier } from "@/lib/rncp/read-access";
 import { createHash } from "node:crypto";
 
 import { canAccessModule } from "@/lib/access-policy";
@@ -26,6 +27,7 @@ export async function GET() {
   if(session.userType==="Proveedor"&&!canAccessModule(session,"supplier-portal"))return NextResponse.json({error:"Acceso no autorizado."},{status:403});
   const supplierAccess = session.userType === "Proveedor" && session.externalParty?.kind === "supplier";
   if (!internalAccess && !supplierAccess) return NextResponse.json({ error: "No tienes permiso para consultar evaluaciones de proveedores." }, { status: 403 });
+if (internalAccess && !mayReadSupplier(session,"consultar_expedientes","consultar_historicos")) return NextResponse.json({error:"Consulta del histórico no autorizada."},{status:403});
   const admin = createAdminClient();
   // The caller's RLS must scope managed audit results, including administrators.
   const scoped = await createClient();
@@ -36,7 +38,7 @@ export async function GET() {
   }
   const result = await builder;
   if (result.error) return NextResponse.json({ error: "No fue posible consultar las evaluaciones." }, { status: 500 });
-  const rows = (result.data ?? []) as AssessmentRow[];
+  const rows = ((result.data ?? []) as AssessmentRow[]).map(row => internalAccess && !mayReadSupplier(session,"consultar_documentos") ? {...row,source_file_id:null} : row);
   const supplierIds = [...new Set(rows.map((row) => row.supplier_id))];
   const siteIds = [...new Set(rows.flatMap((row) => row.site_id ? [row.site_id] : []))];
   const fileIds = [...new Set(rows.flatMap((row) => row.source_file_id ? [row.source_file_id] : []))];

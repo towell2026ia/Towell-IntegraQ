@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { mayReadSupplier } from "@/lib/rncp/read-access";
 import { getAuthenticatedSession } from "@/lib/supabase/auth-session";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -221,7 +222,7 @@ export async function GET(request: Request) {
     for (const item of summaries) {
       if (!visible.has("module-status") || !canPerformModuleAction(session, item.module, "view") || (filters.module !== "all" && filters.module !== item.module)) continue;
       // RNCP has no process column. A global count cannot represent a process-filtered view.
-      if (item.module === "suppliers" && (!administrator || filters.processId !== "all" || filters.area !== "all")) continue;
+      if (item.module === "suppliers" && (!administrator || !mayReadSupplier(session,"consultar_dashboards","consultar_rncp") || filters.processId !== "all" || filters.area !== "all")) continue;
       loaders.push({ module: item.module, run: async () => ({ [item.module]: [{ count: await item.load() }] }) });
     }
     const pending = new Set(loaders.map(loader => loader.module));

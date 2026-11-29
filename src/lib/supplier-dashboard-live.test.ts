@@ -25,12 +25,12 @@ describe("supplier live dashboard contract", () => {
     expect(moduleSource).toContain("Limpiar");
   });
 
-  it("exports CSV and XLSX only for administrators and preserves filters", () => {
+  it("exports CSV and XLSX with the effective export permission and preserves filters", () => {
     expect(api).toContain('format === "csv" || format === "xlsx"');
-    expect(api).toContain("isAdministrator(session)");
+    expect(api).toContain('mayReadSupplier(session,"exportar")');
     expect(moduleSource).toContain('exportRows("csv")');
     expect(moduleSource).toContain('exportRows("xlsx")');
-    expect(matrixApi).toContain('context.profile.user_type !== "administrator"');
+    expect(matrixApi).toContain('mayReadSupplier(context.session,"exportar")');
     expect(moduleSource).toContain("matrixQuery(matrix.filters)");
   });
 
