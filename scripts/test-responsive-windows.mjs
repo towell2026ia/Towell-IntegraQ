@@ -255,7 +255,11 @@ async function testResponsiveWindows() {
     el.scrollLeft = el.scrollWidth;
   });
   assert.ok(await win.evaluate((el) => el.scrollTop > 0 && el.scrollLeft > 0), "Ambos ejes de scroll");
-  assert.ok(within(await bar.boundingBox(), 390, 844));
+  // Scroll and visualViewport resize notifications are delivered before paint,
+  // after the script that assigned scrollTop/scrollLeft.
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  const toolbarBounds = await bar.boundingBox();
+  assert.ok(within(toolbarBounds, 390, 844), "Barra tras rotación y scroll: " + JSON.stringify(toolbarBounds));
   await bar.getByRole("button", { name: "Cerrar" }).click();
   for (const ext of ["pdf", "docx", "xlsx", "png"]) {
     await byName("archivo." + ext).click();

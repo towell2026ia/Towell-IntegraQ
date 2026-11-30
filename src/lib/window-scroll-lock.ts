@@ -77,7 +77,7 @@ export function lockWindowScroll(active: HTMLElement) {
   // it in its own scroll pane, including after the virtual keyboard opens.
   function revealFocus() {
     const field = document.activeElement;
-    if (!(field instanceof HTMLElement) || !active.contains(field) || field === active || field.closest("[data-window-ui]")) return;
+    if (!(field instanceof HTMLElement) || !active.contains(field) || !field.matches("input, textarea, select, [contenteditable=true]")) return;
     for (let pane = field.parentElement; pane && active.contains(pane); pane = pane.parentElement) {
       if (!/^(auto|scroll|overlay)$/.test(getComputedStyle(pane).overflowY) || pane.scrollHeight <= pane.clientHeight) continue;
       const r = field.getBoundingClientRect(), bounds = pane.getBoundingClientRect();
