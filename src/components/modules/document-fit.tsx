@@ -78,7 +78,7 @@ export function FitSurface({
     return () => observer.disconnect();
   }, [surface, mode, zoom, pageHeight]);
   return (
-    <div ref={view} className="iq-document-viewport">
+    <div ref={view} className="iq-document-viewport" role="region" aria-label="Contenido del documento" tabIndex={0}>
       <div
         className="iq-scaled-sheet"
         style={{ width: size.width * size.scale, height: size.height * size.scale }}

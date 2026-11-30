@@ -64,6 +64,7 @@ const html =
   '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="' +
   css +
   '"><div id="root"></div><script src="/ui.js" type="module"></script>';
+assets.set("/brand/integraq-logo.png", fs.readFileSync("public/brand/integraq-logo.png"));
 assets.set("/pdf.worker.min.mjs", fs.readFileSync("public/pdf.worker.min.mjs"));
 const { jsPDF } = require("jspdf");
 const pdf = new jsPDF();
@@ -133,7 +134,7 @@ const origin = "http://127.0.0.1:" + server.address().port;
 let browser;
 const errors = [];
 const within = (b, w, h) => b && b.x >= -1 && b.y >= -1 && b.x + b.width <= w + 1 && b.y + b.height <= h + 1;
-try {
+async function testResponsiveWindows() {
   browser = process.env.IQ_UX_BROWSER === "webkit"
     ? await webkit.launch()
     : await chromium.launch({ executablePath: process.env.IQ_UX_CHROME || undefined });
@@ -434,6 +435,20 @@ try {
     const dialog = external.locator("[data-iq-window]").last();
     await dialog.locator("canvas:visible").waitFor();
     assert.equal(await dialog.getByRole("button", { name: "Mover ventana" }).isVisible(), false);
+    await dialog.getByRole("button",{name:"Ajustar ancho"}).click();
+    await dialog.getByRole("button",{name:"Ampliar"}).click();
+    await dialog.getByRole("button",{name:"Ampliar"}).click();
+    const viewport=dialog.locator(".iq-pdf-viewport");
+    await external.waitForFunction(()=>{const el=document.querySelector(".iq-pdf-viewport");return el.scrollHeight>el.clientHeight+10});
+    await viewport.scrollIntoViewIfNeeded();
+    const box=await viewport.boundingBox(), originalY=await external.evaluate(()=>scrollY);
+    await external.mouse.move(box.x+box.width/2, Math.max(2, Math.min(830,box.y+box.height/2)));
+    if (process.env.IQ_UX_BROWSER === "webkit") {
+      await viewport.focus();
+      await external.keyboard.press("PageDown");
+    } else await external.mouse.wheel(0,160);
+    await external.waitForFunction(()=>document.querySelector(".iq-pdf-viewport").scrollTop>0);
+    assert.equal(await external.evaluate(()=>scrollY),originalY,"Fondo inmóvil al consultar PDF en "+kind);
     await external.setViewportSize({ width: 844, height: 390 });
     await dialog.getByRole("button", { name: "Maximizar ventana" }).tap();
     assert.ok(within(await dialog.boundingBox(), 844, 390));
@@ -450,6 +465,12 @@ try {
   console.log("PASS portales con perfiles externos y archivo autorizado en dispositivo táctil emulado");
   await mobile.close();
   assert.deepEqual(errors, []);
+}
+try {
+  if (process.argv.includes("--scroll")) {
+    const { testWindowScroll } = await import("./test-window-scroll.mjs");
+    await testWindowScroll(chromium, origin);
+  } else await testResponsiveWindows();
 } finally {
   await browser?.close();
   await new Promise((resolve) => server.close(resolve));

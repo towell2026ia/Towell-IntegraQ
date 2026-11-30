@@ -266,7 +266,7 @@ export const DocumentPreviewViewer = forwardRef<
             <span>Columnas {sheetColumnStart + 1}–{Math.min(selectedSheet.columnCount, sheetColumnStart + SPREADSHEET_PAGE_COLUMNS)} de {selectedSheet.columnCount}</span>
             <button type="button" disabled={sheetColumnStart + SPREADSHEET_PAGE_COLUMNS >= selectedSheet.columnCount} onClick={() => setSheetColumnStart(value => value + SPREADSHEET_PAGE_COLUMNS)}>Columnas siguientes</button>
           </nav> : null}
-          {kind === "pdf" && pdfDocument ? <div className="iq-pdf-viewport"><div className="secure-preview-surface" ref={previewSurfaceRef}>
+          {kind === "pdf" && pdfDocument ? <div className="iq-pdf-viewport" role="region" aria-label="Contenido del PDF" tabIndex={0}><div className="secure-preview-surface" ref={previewSurfaceRef}>
             <ContinuousPdfPages document={pdfDocument} zoom={pdfZoom} fit={fit} pageNumber={pdfLayout === "single-page" ? pdfPage : undefined}/>
           </div></div> : <FitSurface mode={fit} zoom={pdfZoom} surface={previewSurfaceRef} pageHeight={kind === "document" ? wordPageHeight : undefined}>
               {kind === "document" && wordBytes && <WordPages bytes={wordBytes} onHeight={setWordPageHeight} onError={setError} />}

@@ -145,6 +145,17 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/iq-ux-tools" --no-audit --no-fund playwright@1.65.1
           IQ_UX_TEST_TOOLS="$RUNNER_TEMP/iq-ux-tools" IQ_UX_CHROME=/usr/bin/google-chrome node scripts/test-responsive-windows.mjs
 
+      - name: Real wheel, touch, keyboard and browser zoom on metrology and nested windows
+        run: IQ_UX_TEST_TOOLS="$RUNNER_TEMP/iq-ux-tools" IQ_UX_CHROME=/usr/bin/google-chrome IQ_UX_EVIDENCE="$RUNNER_TEMP/iq-ux-scroll-evidence" node scripts/test-responsive-windows.mjs --scroll
+
+      - name: Save browser measurements and screenshots
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: iq-ux-r2-browser-evidence
+          path: ${{ runner.temp }}/iq-ux-scroll-evidence
+          if-no-files-found: ignore
+
       - name: Responsive windows and documents in WebKit
         run: |
           "$RUNNER_TEMP/iq-ux-tools/node_modules/.bin/playwright" install --with-deps webkit

@@ -1,0 +1,96 @@
+// Keep the window in its original React tree. Lock its scroll ancestors, including
+// embedded workspaces, and make sibling branches unavailable until it closes.
+export function lockWindowScroll(active: HTMLElement) {
+  const frozen = new Map<HTMLElement, { x: number; y: number }>();
+  const background = new Set<HTMLElement>();
+  const branches = new Map<HTMLElement, HTMLElement>();
+  for (let child = active; child.parentElement; child = child.parentElement) {
+    const parent = child.parentElement;
+    if (parent === document.documentElement) break;
+    branches.set(parent, child);
+    const style = getComputedStyle(parent);
+    if (parent === document.body || /(auto|scroll|overlay)/.test(style.overflowX + " " + style.overflowY))
+      freeze(parent);
+  }
+  freeze(document.documentElement);
+
+  function freeze(el: HTMLElement) {
+    frozen.set(el, { x: el.scrollLeft, y: el.scrollTop });
+    el.setAttribute("data-iq-scroll-locked", "");
+  }
+  function isolateSiblings() {
+    for (const [parent, branch] of branches) {
+      for (const el of parent.children) {
+        if (!(el instanceof HTMLElement) || el === branch || el.inert || el.matches("script,style,link"))
+          continue;
+        el.inert = true;
+        el.setAttribute("data-iq-window-background", "");
+        background.add(el);
+      }
+    }
+  }
+  isolateSiblings();
+  const observer = new MutationObserver(isolateSiblings);
+  for (const parent of branches.keys()) observer.observe(parent, { childList: true });
+
+  function canScroll(event: Event, dx: number, dy: number) {
+    const vertical = Math.abs(dy) >= Math.abs(dx);
+    const delta = vertical ? dy : dx;
+    const path = event.composedPath();
+    if (!path.includes(active)) return false;
+    for (const el of path) {
+      if (!(el instanceof HTMLElement)) continue;
+      const style = getComputedStyle(el);
+      if (/^(auto|scroll|overlay)$/.test(vertical ? style.overflowY : style.overflowX)) {
+        const offset = vertical ? el.scrollTop : el.scrollLeft;
+        const range = vertical ? el.scrollHeight - el.clientHeight : el.scrollWidth - el.clientWidth;
+        if (delta < 0 ? offset > 0 : offset < range - 1) return true;
+        if (range > 1 && (vertical ? style.overscrollBehaviorY : style.overscrollBehaviorX) !== "auto") break;
+      }
+      if (el === active) break;
+    }
+    return false;
+  }
+  function wheel(e: WheelEvent) {
+    if (!e.ctrlKey && e.cancelable && !canScroll(e, e.deltaX, e.deltaY)) e.preventDefault();
+  }
+  let touch: { x: number; y: number } | null = null;
+  function touchStart(e: TouchEvent) {
+    touch = e.touches.length === 1 ? { x: e.touches[0].clientX, y: e.touches[0].clientY } : null;
+  }
+  function touchMove(e: TouchEvent) {
+    if (!touch || e.touches.length !== 1) return;
+    const { clientX: x, clientY: y } = e.touches[0];
+    if (e.cancelable && !canScroll(e, touch.x - x, touch.y - y)) e.preventDefault();
+    touch = { x, y };
+  }
+  function keys(e: KeyboardEvent) {
+    if (
+      !e.composedPath().includes(active) &&
+      [" ", "PageUp", "PageDown", "Home", "End", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(
+        e.key,
+      )
+    )
+      e.preventDefault();
+  }
+  document.addEventListener("wheel", wheel, { capture: true, passive: false });
+  document.addEventListener("touchstart", touchStart, { capture: true, passive: true });
+  document.addEventListener("touchmove", touchMove, { capture: true, passive: false });
+  document.addEventListener("keydown", keys, true);
+  return () => {
+    observer.disconnect();
+    document.removeEventListener("wheel", wheel, true);
+    document.removeEventListener("touchstart", touchStart, true);
+    document.removeEventListener("touchmove", touchMove, true);
+    document.removeEventListener("keydown", keys, true);
+    for (const el of background) {
+      el.inert = false;
+      el.removeAttribute("data-iq-window-background");
+    }
+    for (const [el, pos] of frozen) {
+      el.removeAttribute("data-iq-scroll-locked");
+      if (el.scrollLeft !== pos.x || el.scrollTop !== pos.y)
+        el.scrollTo({ left: pos.x, top: pos.y, behavior: "instant" });
+    }
+  };
+}

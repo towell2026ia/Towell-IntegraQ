@@ -1,5 +1,6 @@
 "use client";
 
+import { lockWindowScroll } from "@/lib/window-scroll-lock";
 import { observeLayout } from "@/lib/observe-layout";
 
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
@@ -48,6 +49,7 @@ export function ResponsiveWindows() {
   const [open, setOpen] = useState<OpenWindow[]>([]);
   useEffect(() => {
     let stack: OpenWindow[] = [];
+    let unlock: (() => void) | undefined;
     let lastFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const focusedIn = new WeakMap<HTMLElement, HTMLElement>();
     const focus = (e: FocusEvent | PointerEvent) => {
@@ -60,7 +62,7 @@ export function ResponsiveWindows() {
     };
     function sync() {
       const nodes = Array.from(document.querySelectorAll<HTMLElement>(dialogs)).filter(
-        (node) => !(node instanceof HTMLDialogElement) || node.open,
+        (node) => (!(node instanceof HTMLDialogElement) || node.open) && !node.closest('[hidden],[aria-hidden="true"]') && node.getClientRects().length > 0,
       );
       const previous = stack;
       stack = stack.filter((item) => nodes.includes(item.node));
@@ -74,6 +76,9 @@ export function ResponsiveWindows() {
         stack.push({ node, id: ++nextId, opener });
       }
       if (stack.length === previous.length && previous.every((item, index) => item === stack[index])) return;
+      unlock?.();
+      const activeWindow = stack.at(-1);
+      unlock = activeWindow && lockWindowScroll(activeWindow.node);
       const closed = previous.at(-1);
       if (
         closed &&
@@ -133,7 +138,7 @@ export function ResponsiveWindows() {
       subtree: true,
       childList: true,
       attributes: true,
-      attributeFilter: ["open", "role"],
+      attributeFilter: ["open", "role", "hidden", "aria-hidden"],
     });
     document.addEventListener("focusin", focus);
     document.addEventListener("pointerdown", focus, true);
@@ -141,6 +146,7 @@ export function ResponsiveWindows() {
     sync();
     return () => {
       observer.disconnect();
+      unlock?.();
       document.removeEventListener("focusin", focus);
       document.removeEventListener("pointerdown", focus, true);
       window.removeEventListener("keydown", keys, true);

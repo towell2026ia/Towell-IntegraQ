@@ -1,0 +1,66 @@
+.modal-backdrop.metrology-manager-backdrop {
+  padding: 4px;
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+.metrology-manager-backdrop > .metrology-manager-modal {
+  display: flex;
+  flex-direction: column;
+  container-type: inline-size;
+  height: min(920px, calc(100dvh - 8px));
+  min-height: 0;
+  max-height: calc(100dvh - 8px);
+  overflow: clip;
+}
+.metrology-manager-modal > header { flex: none; }
+.metrology-manager-modal > header button.icon-button {
+  color: white;
+  background: transparent;
+  border-color: currentColor;
+}
+.metrology-manager-modal .metrology-manager-layout {
+  flex: 1 1 0;
+  min-height: 0;
+  max-height: none;
+  min-width: 0;
+  grid-template-rows: minmax(0, 1fr);
+  grid-template-columns: minmax(0, min(30%, 320px)) minmax(0, 1fr);
+}
+.metrology-manager-modal .metrology-manager-list {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.metrology-manager-modal .metrology-adjust-form {
+  display: grid;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  overflow: clip;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+}
+.metrology-manager-modal .metrology-adjust-form > header { padding: 8px 16px; }
+.metrology-adjust-fields {
+  min-height: 0;
+  min-width: 0;
+  padding: 16px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scroll-padding: 8px;
+}
+.metrology-manager-modal .metrology-adjust-form > footer {
+  padding: 8px 16px;
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+}
+@container (max-width: 740px) {
+  .metrology-manager-modal .metrology-manager-layout {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 28%) minmax(0, 1fr);
+  }
+  .metrology-manager-layout > aside { padding: 4px 10px; border-right: 0; border-bottom: 1px solid var(--line); }
+  .metrology-manager-modal .metrology-manager-list { margin-top: 2px; }
+  .metrology-manager-modal :is(.metrology-adjust-grid, .metrology-schedule-adjust > div) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
