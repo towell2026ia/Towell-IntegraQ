@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { createRoot } from "react-dom/client";
 import { IntegraQWorkspace } from "@/components/integraq-workspace";
 import { ResponsiveWindows } from "@/components/windows/responsive-windows";
+import { PhotoAttachmentPicker } from "@/components/images/photo-attachment-picker";
 import { NewSupplierDialog } from "@/components/modules/new-supplier-dialog";
 import { StakeholderPortalModule } from "@/components/modules/stakeholder-portal-module";
 import { DocumentPreviewViewer } from "@/components/modules/document-preview-viewer";
@@ -86,6 +87,7 @@ function App() {
               <button onClick={async () => setAnswer(String(await promptForValue("Motivo", "Inicial")))}>
                 Solicitar motivo
               </button>
+              <PhotoAttachmentPicker scope="supplier-response" onAccept={(file) => setAnswer(file.name)} />
               <div style={{ width: 1200, height: 950 }}>Contenido extenso</div>
               <footer>
                 <button onClick={() => setView("")}>Guardar</button>

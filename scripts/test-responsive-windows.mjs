@@ -113,6 +113,7 @@ const server = http.createServer((req, res) => {
     return;
   }
   if (data !== undefined) {
+    if (url.searchParams.get("disposition") === "download") res.setHeader("Content-Disposition", 'attachment; filename="archivo.pdf"');
     res.setHeader(
       "Content-Type",
       url.pathname.endsWith(".css")
@@ -228,6 +229,18 @@ try {
   );
   await byName("Ventana del portal").click();
   await win.getByLabel("Texto capturado").fill("Portal");
+  const picker = win.locator("label").filter({ has: page.getByLabel("Agregar fotografías: seleccionar") });
+  const choosing = page.waitForEvent("filechooser");
+  await picker.click();
+  await (await choosing).setFiles({name:"muestra.png",mimeType:"image/png",buffer:assets.get("/fixtures/archivo.png")});
+  await win.getByRole("button", { name:"Comparar muestra.png" }).click();
+  await win.getByAltText("Fotografía preparada completa").waitFor();
+  await page.setViewportSize({width:844,height:390});
+  await bar.getByRole("button", {name:"Cerrar ventana"}).click();
+  assert.equal(await win.getByLabel("Texto capturado").inputValue(), "Portal");
+  await win.getByRole("button", {name:/Usar fotografías/}).click();
+  await page.waitForFunction(() => document.querySelector("output").value.startsWith("muestra."));
+  await page.setViewportSize({width:1440,height:900});
   await byName("Confirmar").click();
   await page.keyboard.press("Escape");
   await page.waitForFunction(() => document.querySelector("output").value === "false");
@@ -426,6 +439,12 @@ try {
     assert.ok(within(await dialog.boundingBox(), 844, 390));
     await dialog.getByRole("button", { name: "Cerrar", exact: true }).tap();
     await dialog.waitFor({ state: "detached" });
+    if (kind === "customer") {
+      const downloading = external.waitForEvent("download");
+      await external.getByRole("link", {name:"Descargar", exact:true}).tap();
+      const download = await downloading;
+      assert.deepEqual(fs.readFileSync(await download.path()),assets.get("/fixtures/archivo.pdf"),"Descarga íntegra");
+    }
     await external.setViewportSize({ width: 390, height: 844 });
   }
   console.log("PASS portales con perfiles externos y archivo autorizado en dispositivo táctil emulado");
