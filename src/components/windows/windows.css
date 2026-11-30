@@ -14,7 +14,7 @@ html:has([data-iq-window]) {
   max-height: var(--iq-available-height, 100dvh) !important;
   overflow: auto !important;
   overscroll-behavior: contain;
-  border-top: 36px solid var(--surface, white) !important;
+  padding-top: calc(36px + var(--iq-original-padding, 0px)) !important;
   scroll-padding: 8px;
 }
 [data-iq-window][data-iq-sized] {
@@ -171,7 +171,7 @@ html:has([data-iq-window]) {
   [data-iq-window] {
     position: static !important;
     max-height: none !important;
-    border-top: 0 !important;
+    padding-top: var(--iq-original-padding, 0px) !important;
     overflow: visible !important;
   }
 }

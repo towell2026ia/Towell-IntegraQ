@@ -17,6 +17,7 @@ import {
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { isSpreadsheetFileName } from "@/lib/spreadsheet-preview";
 import { DocumentPreviewViewer } from "@/components/modules/document-preview-viewer";
 
 import {
@@ -167,7 +168,9 @@ function EvidenceHistory({ attachments }: { attachments: AttachmentRecord[] }) {
 }
 
 function EvidencePreview({ attachment, onClose }: { attachment: AttachmentRecord; onClose: () => void }) {
-  const normalized = attachment.previewStatus === "ready" && !!attachment.previewPath;
+  const printReady = attachment.previewStatus === "ready" && !!attachment.previewPath;
+  const normalized = printReady && !isSpreadsheetFileName(attachment.originalName);
+  const printSource = useCallback(() => getAttachmentSignedUrl(attachment, "preview"), [attachment]);
   const source = useCallback(() => getAttachmentSignedUrl(attachment, normalized ? "preview" : "original"), [attachment, normalized]);
   const version = useMemo(() => ({
     id: attachment.id, fileName: normalized ? "vista.pdf" : attachment.originalName, revision: attachment.version,
@@ -194,7 +197,7 @@ function EvidencePreview({ attachment, onClose }: { attachment: AttachmentRecord
       <nav><button type="button" onClick={() => void download()}><Download size={15}/> Descargar original</button>
         <button type="button" onClick={() => void openSource().catch(() => setError("No se pudo abrir el archivo."))}><ExternalLink size={15}/> Nueva pestaña</button></nav>
       {error && <p role="alert">{error}</p>}
-      <DocumentPreviewViewer code={attachment.originalName} version={version} sourceUrl={source} onReadyChange={ready}/>
+      <DocumentPreviewViewer code={attachment.originalName} version={version} sourceUrl={source} printSourceUrl={printReady ? printSource : undefined} onReadyChange={ready}/>
     </section>
   </div>;
 }

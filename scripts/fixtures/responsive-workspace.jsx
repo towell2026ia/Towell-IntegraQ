@@ -4,11 +4,17 @@ import { IntegraQWorkspace } from "@/components/integraq-workspace";
 import { ResponsiveWindows } from "@/components/windows/responsive-windows";
 import { NewSupplierDialog } from "@/components/modules/new-supplier-dialog";
 import { StakeholderPortalModule } from "@/components/modules/stakeholder-portal-module";
+import { DocumentPreviewViewer } from "@/components/modules/document-preview-viewer";
 import { Dialog } from "@/components/modules/supplier-portal-view";
 import { useFilePreview } from "@/components/modules/file-preview-dialog";
 import { confirmAction, promptForValue } from "@/lib/window-questions";
 import { workspaceModuleMeta } from "@/lib/navigation";
 import "@/app/globals.css";
+
+const workbook = { id: "local-book", fileName: "archivo.xlsx", revision: 1, status: "current" };
+const originalBook = async () => "/fixtures/archivo.xlsx";
+const printedBook = async () => "/fixtures/archivo.pdf";
+const ready = () => {};
 
 const session = {
   userId: "ux-fixture",
@@ -61,6 +67,10 @@ function App() {
           ))}
           <output>{answer}</output>
           {preview.dialog}
+          <button onClick={() => setView("print")}>Libro con impresión</button>
+          {view === "print" && <Dialog title="Libro" onClose={() => setView("")}>
+            <DocumentPreviewViewer code="Libro" version={workbook} sourceUrl={originalBook} printSourceUrl={printedBook} onReadyChange={ready}/>
+          </Dialog>}
           {view === "supplier" && (
             <NewSupplierDialog onClose={() => setView("")} onSaved={() => setView("")} />
           )}

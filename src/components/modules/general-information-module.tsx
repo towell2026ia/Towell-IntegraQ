@@ -328,6 +328,7 @@ function UploadDialog({ currentFolderId, folders, mode, replace, onClose, onComp
 
 function GeneralInformationPreview({ document, onClose }: { document: GeneralInformationDocument; onClose: () => void }) {
   const sourceUrl = useCallback(async () => (await getGeneralInformationFileUrl(document.id, "preview", isSpreadsheetFileName(document.originalName))).signedUrl, [document.id, document.originalName]);
+  const printSourceUrl = useCallback(async () => (await getGeneralInformationFileUrl(document.id, "preview")).signedUrl, [document.id]);
   const version = useMemo(() => ({
     id: document.id,
     revision: document.version,
@@ -342,7 +343,7 @@ function GeneralInformationPreview({ document, onClose }: { document: GeneralInf
     previewStatus: document.previewStatus,
   } satisfies ControlledDocumentVersion), [document]);
   const onReadyChange = useCallback(() => undefined, []);
-  return <div className={styles.backdrop} role="presentation" onMouseDown={onClose}><section className={`${styles.dialog} ${styles.previewDialog}`} role="dialog" aria-modal="true" aria-label={`Vista de ${document.name}`} onMouseDown={(event) => event.stopPropagation()}><header><div><Eye size={19} /><span><strong>{document.name}</strong><small>Vista de solo lectura · URL temporal</small></span></div><button data-window-dismiss="icon" type="button" onClick={onClose}><X size={18} /></button></header><DocumentPreviewViewer code={document.name} onReadyChange={onReadyChange} sourceUrl={sourceUrl} version={version} /></section></div>;
+  return <div className={styles.backdrop} role="presentation" onMouseDown={onClose}><section className={`${styles.dialog} ${styles.previewDialog}`} role="dialog" aria-modal="true" aria-label={`Vista de ${document.name}`} onMouseDown={(event) => event.stopPropagation()}><header><div><Eye size={19} /><span><strong>{document.name}</strong><small>Vista de solo lectura · URL temporal</small></span></div><button data-window-dismiss="icon" type="button" onClick={onClose}><X size={18} /></button></header><DocumentPreviewViewer code={document.name} onReadyChange={onReadyChange} sourceUrl={sourceUrl} printSourceUrl={document.previewStatus === "ready" ? printSourceUrl : undefined} version={version} /></section></div>;
 }
 
 function MetadataDialog({ document, folders, onClose }: { document: GeneralInformationDocument; folders: GeneralInformationFolder[]; onClose: () => void }) {

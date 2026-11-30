@@ -279,6 +279,13 @@ try {
     await bar.getByRole("button", { name: "Cerrar", exact: true }).click();
   }
   console.log("PASS formulario, ventanas anidadas, seis pantallas, PDF, Word, Excel e imagen");
+  await byName("Libro con impresión").click();
+  await win.getByRole("cell", { name: "Enero" }).waitFor();
+  await win.getByRole("button", { name: "Páginas de impresión" }).click();
+  await win.locator("canvas:visible").waitFor();
+  await win.getByRole("button", { name: "Hojas del libro" }).click();
+  await win.getByRole("cell", { name: "Enero" }).waitFor();
+  await bar.getByRole("button", { name: "Cerrar", exact: true }).click();
   const templates = inventoryWindows();
   for (const [width, height, scale] of [
     [1440, 900, 1],
@@ -306,6 +313,8 @@ try {
             }
             const dialog = document.createElement(panel.tag);
             dialog.className = panel.classes;
+            // A composited panel clips its fixed descendants to the padding box.
+            if (file.includes("metrology-manager") || file.includes("metrology-asset-manager")) dialog.style.filter = "opacity(1)";
             if (panel.role) dialog.setAttribute("role", panel.role);
             host.append(dialog);
             const close = document.createElement("button");
@@ -322,6 +331,7 @@ try {
             const toolbar = dialog.querySelector(".iq-window-bar");
             if (!toolbar) throw Error("Sin controles");
             action.scrollIntoView({ block: "nearest" });
+            await frame();
             const rect = toolbar.getBoundingClientRect();
             if (
               rect.width < 100 ||

@@ -35,6 +35,7 @@ interface DocumentPreviewViewerProps {
   version: ControlledDocumentVersion;
   onReadyChange: (ready: boolean) => void;
   sourceUrl?: () => Promise<string | null>;
+  printSourceUrl?: () => Promise<string | null>;
   verifyBytes?: (bytes: ArrayBuffer) => Promise<void>;
   pdfLayout?: "single-page" | "continuous";
 }
@@ -66,7 +67,7 @@ export function triggerDownload(blob: Blob, fileName: string) {
 export const DocumentPreviewViewer = forwardRef<
   DocumentPreviewViewerHandle,
   DocumentPreviewViewerProps
->(function DocumentPreviewViewer({ code, version, onReadyChange, sourceUrl, verifyBytes, pdfLayout = "single-page" }, ref) {
+>(function DocumentPreviewViewer({ code, version, onReadyChange, sourceUrl, printSourceUrl, verifyBytes, pdfLayout = "single-page" }, ref) {
   const [kind, setKind] = useState<PreviewKind | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -81,7 +82,7 @@ export const DocumentPreviewViewer = forwardRef<
   const [imageUrl, setImageUrl] = useState("");
   const [pdfDocument, setPdfDocument] = useState<PDFDocumentProxy | null>(null);
   const [printLayout, setPrintLayout] = useState(false);
-  const canShowPrintLayout = !sourceUrl && isSpreadsheetFileName(version.fileName) && version.previewStatus === "ready" && Boolean(version.previewPath);
+  const canShowPrintLayout = isSpreadsheetFileName(version.fileName) && (Boolean(printSourceUrl) || (!sourceUrl && version.previewStatus === "ready" && Boolean(version.previewPath)));
   const [pdfPage, setPdfPage] = useState(1);
   const [pdfZoom, setPdfZoom] = useState(1);
   const sourceBytesRef = useRef<ArrayBuffer | null>(null);
@@ -99,9 +100,10 @@ export const DocumentPreviewViewer = forwardRef<
 
     void (async () => {
       const spreadsheetOriginal = isSpreadsheetFileName(version.fileName);
-      const normalizedPreview = (!spreadsheetOriginal || (canShowPrintLayout && printLayout)) && version.previewStatus === "ready" && Boolean(version.previewPath);
-      const signedUrl = sourceUrl
-        ? await sourceUrl()
+      const normalizedPreview = spreadsheetOriginal ? canShowPrintLayout && printLayout : version.previewStatus === "ready" && Boolean(version.previewPath);
+      const resolveSource = spreadsheetOriginal && normalizedPreview && printSourceUrl ? printSourceUrl : sourceUrl;
+      const signedUrl = resolveSource
+        ? await resolveSource()
         : await getControlledDocumentDownloadUrl(version, normalizedPreview ? "preview" : "original");
       if (!signedUrl) throw new Error("Este registro todavía no tiene un archivo consultable.");
       const response = await fetch(signedUrl, { cache: "no-store", signal: controller.signal });
@@ -163,7 +165,7 @@ export const DocumentPreviewViewer = forwardRef<
       controller.abort();
       if (pdfTask) void pdfTask.destroy().catch(() => {});
     };
-  }, [onReadyChange, sourceUrl, verifyBytes, version, pdfLayout, canShowPrintLayout, printLayout]);
+  }, [onReadyChange, sourceUrl, printSourceUrl, verifyBytes, version, pdfLayout, canShowPrintLayout, printLayout]);
 
 
 

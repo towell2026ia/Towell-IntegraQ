@@ -178,6 +178,7 @@ function WindowControls({ node }: { node: HTMLElement }) {
       );
     const close = dismissControl(node);
     setCloseLabel(close?.getAttribute("aria-label") || close?.title || "Cerrar ventana");
+    node.style.setProperty("--iq-original-padding", getComputedStyle(node).paddingTop);
     node.setAttribute("data-iq-window", "");
     function refresh() {
       if (!ui) return;
@@ -222,6 +223,7 @@ function WindowControls({ node }: { node: HTMLElement }) {
     refresh();
     const observer = observeLayout(refresh);
     observer.observe(node);
+    node.addEventListener("scroll", refresh, { passive: true });
     window.addEventListener("resize", refresh);
     window.visualViewport?.addEventListener("resize", refresh);
     window.visualViewport?.addEventListener("scroll", refresh);
@@ -233,12 +235,13 @@ function WindowControls({ node }: { node: HTMLElement }) {
     }
     return () => {
       observer.disconnect();
+      node.removeEventListener("scroll", refresh);
       window.removeEventListener("resize", refresh);
       window.visualViewport?.removeEventListener("resize", refresh);
       window.visualViewport?.removeEventListener("scroll", refresh);
       node.removeAttribute("data-iq-window");
       node.removeAttribute("data-iq-sized");
-      for (const prop of ["x", "y", "width", "height", "available-width", "available-height"])
+      for (const prop of ["x", "y", "width", "height", "available-width", "available-height", "original-padding"])
         node.style.removeProperty("--iq-" + prop);
       if (addedLabel) node.removeAttribute("aria-label");
     };
