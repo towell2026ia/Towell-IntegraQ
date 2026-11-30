@@ -73,12 +73,35 @@ export function lockWindowScroll(active: HTMLElement) {
     )
       e.preventDefault();
   }
+  // Browsers can leave only a sliver of a newly focused field visible. Reveal
+  // it in its own scroll pane, including after the virtual keyboard opens.
+  function revealFocus() {
+    const field = document.activeElement;
+    if (!(field instanceof HTMLElement) || !active.contains(field) || field === active || field.closest("[data-window-ui]")) return;
+    for (let pane = field.parentElement; pane && active.contains(pane); pane = pane.parentElement) {
+      if (!/^(auto|scroll|overlay)$/.test(getComputedStyle(pane).overflowY) || pane.scrollHeight <= pane.clientHeight) continue;
+      const r = field.getBoundingClientRect(), bounds = pane.getBoundingClientRect();
+      const top = bounds.top + pane.clientTop, bottom = top + pane.clientHeight;
+      const dy = r.top < top || r.height > pane.clientHeight ? r.top - top : Math.max(0, r.bottom - bottom);
+      if (Math.abs(dy) > 0.5) pane.scrollBy({ top: dy, behavior: "instant" });
+    }
+  }
+  let focusFrame = 0;
+  function scheduleFocus() {
+    cancelAnimationFrame(focusFrame);
+    focusFrame = requestAnimationFrame(revealFocus);
+  }
+  document.addEventListener("focusin", scheduleFocus);
+  window.visualViewport?.addEventListener("resize", scheduleFocus);
   document.addEventListener("wheel", wheel, { capture: true, passive: false });
   document.addEventListener("touchstart", touchStart, { capture: true, passive: true });
   document.addEventListener("touchmove", touchMove, { capture: true, passive: false });
   document.addEventListener("keydown", keys, true);
   return () => {
     observer.disconnect();
+    cancelAnimationFrame(focusFrame);
+    document.removeEventListener("focusin", scheduleFocus);
+    window.visualViewport?.removeEventListener("resize", scheduleFocus);
     document.removeEventListener("wheel", wheel, true);
     document.removeEventListener("touchstart", touchStart, true);
     document.removeEventListener("touchmove", touchMove, true);

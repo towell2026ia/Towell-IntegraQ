@@ -245,6 +245,7 @@ export async function testWindowScroll(chromium, origin) {
             total = await controls.count();
           await controls.first().focus();
           for (let n = 0; n < total * 5 && seen.size < total; n++) {
+            await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
             const field = await controls.evaluateAll((els) => {
               const index = els.indexOf(document.activeElement);
               if (index < 0) return null;
