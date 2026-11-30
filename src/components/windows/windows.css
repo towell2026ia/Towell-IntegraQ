@@ -1,0 +1,185 @@
+html:has([data-iq-window]) {
+  overflow: hidden;
+}
+[data-iq-window]:is(dialog, [role="dialog"], [role="alertdialog"]) {
+  box-sizing: border-box !important;
+  position: fixed !important;
+  inset: var(--iq-y, 0px) auto auto var(--iq-x, 0px) !important;
+  margin: 0 !important;
+  transform: none !important;
+  translate: none !important;
+  min-width: min(224px, var(--iq-available-width, 100vw)) !important;
+  min-height: min(100px, var(--iq-available-height, 100dvh)) !important;
+  max-width: var(--iq-available-width, 100vw) !important;
+  max-height: var(--iq-available-height, 100dvh) !important;
+  overflow: auto !important;
+  overscroll-behavior: contain;
+  border-top: 36px solid var(--surface, white) !important;
+  scroll-padding: 8px;
+}
+[data-iq-window][data-iq-sized] {
+  width: var(--iq-width) !important;
+  height: var(--iq-height) !important;
+}
+[data-iq-window] :is(input, select, textarea, fieldset) {
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+[data-iq-window]
+  button:is([title="Cerrar"], [aria-label="Cerrar"]):has(> svg.lucide-x):not([data-window-ui] *),
+[data-iq-window] [data-window-dismiss="icon"] {
+  display: none !important;
+}
+[data-iq-window] > [data-window-ui] {
+  position: fixed !important;
+  z-index: 100;
+  left: 0;
+  top: 0;
+  display: block;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  pointer-events: none;
+  box-sizing: border-box;
+}
+[data-window-ui] > .iq-window-bar {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 36px;
+  min-height: 0;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+  padding: 2px 5px;
+  background: var(--surface, white);
+  color: var(--ink);
+  border-bottom: 1px solid var(--line);
+  border-radius: 6px 6px 0 0;
+  cursor: move;
+  touch-action: none;
+  pointer-events: auto;
+  user-select: none;
+}
+[data-window-ui] .iq-window-bar > button {
+  width: 32px;
+  height: 30px;
+  min-height: 0;
+  flex: none;
+  margin: 0;
+  padding: 0;
+  display: inline-grid;
+  place-items: center;
+}
+[data-window-ui] .iq-window-bar > .iq-window-move {
+  margin-right: auto;
+  cursor: move;
+  touch-action: none;
+}
+[data-window-edge] {
+  position: absolute;
+  display: block;
+  pointer-events: auto;
+  touch-action: none;
+}
+[data-window-edge="n"],
+[data-window-edge="s"] {
+  height: 5px;
+  left: 9px;
+  right: 9px;
+  cursor: ns-resize;
+}
+[data-window-edge="n"] {
+  top: 0;
+}
+[data-window-edge="s"] {
+  bottom: 0;
+}
+[data-window-edge="e"],
+[data-window-edge="w"] {
+  width: 5px;
+  top: 9px;
+  bottom: 9px;
+  cursor: ew-resize;
+}
+[data-window-edge="e"] {
+  right: 0;
+}
+[data-window-edge="w"] {
+  left: 0;
+}
+[data-window-edge="ne"],
+[data-window-edge="se"],
+[data-window-edge="sw"],
+[data-window-edge="nw"] {
+  width: 9px;
+  height: 9px;
+}
+[data-window-edge="ne"] {
+  top: 0;
+  right: 0;
+  cursor: nesw-resize;
+}
+[data-window-edge="se"] {
+  bottom: 0;
+  right: 0;
+  cursor: nwse-resize;
+}
+[data-window-edge="sw"] {
+  bottom: 0;
+  left: 0;
+  cursor: nesw-resize;
+}
+[data-window-edge="nw"] {
+  top: 0;
+  left: 0;
+  cursor: nwse-resize;
+}
+[data-iq-window] :is(.modal-footer, .form-footer, .metrology-form-footer, footer) {
+  flex-wrap: wrap;
+}
+[data-iq-window] .metrology-manager-layout {
+  min-height: 0;
+  max-height: none;
+}
+[data-iq-window] .metrology-manager-list {
+  max-height: 55dvh;
+}
+@media (pointer: coarse) and (not (any-pointer: fine)) {
+  [data-window-edge],
+  [data-window-ui] .iq-window-move {
+    display: none !important;
+  }
+}
+@media (max-width: 650px) {
+  [data-iq-window] :is(.metrology-manager-layout, .form-grid) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  [data-iq-window] .metrology-manager-layout {
+    grid-template-rows: auto auto;
+  }
+  [data-iq-window] .metrology-manager-list {
+    max-height: 25dvh;
+  }
+}
+@media print {
+  [data-window-ui] {
+    display: none !important;
+  }
+  [data-iq-window] {
+    position: static !important;
+    max-height: none !important;
+    border-top: 0 !important;
+    overflow: visible !important;
+  }
+}
+
+.iq-question form > label {
+  display: grid;
+  gap: 8px;
+  padding: 16px;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}

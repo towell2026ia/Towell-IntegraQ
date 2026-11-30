@@ -1,3 +1,4 @@
+import { confirmAction } from "@/lib/window-questions";
 import type { ActiveSession } from "@/lib/session-data";
 
 const prefix = "integraq.continuity.v1:";
@@ -64,7 +65,7 @@ export function ensureContinuityIdentity(identity:string|null,access:string) {
 }
 export function markDirty(key:string,dirty:boolean) { if(dirty)dirtyForms.add(key);else dirtyForms.delete(key); }
 export function hasUnsavedChanges() { return dirtyForms.size>0; }
-export function confirmLeaving() { return !hasUnsavedChanges() || window.confirm("Hay cambios sin guardar. Se conservará un borrador en esta pestaña. ¿Deseas salir de esta vista?"); }
+export async function confirmLeaving() { return !hasUnsavedChanges() || (await confirmAction("Hay cambios sin guardar. Se conservará un borrador en esta pestaña. ¿Deseas salir de esta vista?")); }
 
 // Focus and visibility often fire together. Coalesce both, with no polling or auth changes.
 export function listenForBackgroundRefresh(source:string,refresh:()=>Promise<unknown>,minimumAge=60000) {

@@ -133,7 +133,7 @@ export function Dialog(
     >
       <header>
         <h3>{title}</h3>
-        <button aria-label="Cerrar" onClick={onClose}>
+        <button data-window-dismiss="icon" aria-label="Cerrar" onClick={onClose}>
           <X size={18} />
         </button>
       </header>

@@ -1,5 +1,7 @@
 "use client";
 
+import { confirmAction, promptForValue } from "@/lib/window-questions";
+
 import {
   CheckCircle2,
   ClipboardCheck,
@@ -41,7 +43,7 @@ export function CustomersModule({ fromReview = false, demoMode, session, onCreat
   const companyDirectory = useExternalCompanies();
   const claimsDirectory = useClaimsCatalog(!demoMode);
   const administrator = isAdministrator(session);
-  const navigateView=(next:CustomerView)=>{if(confirmLeaving())setView(next);};
+  const navigateView=async (next:CustomerView)=>{if(await confirmLeaving())setView(next);};
   const customers = demoMode
     ? demoCustomers
     : companyDirectory.companies
@@ -96,8 +98,8 @@ export function CustomersModule({ fromReview = false, demoMode, session, onCreat
 
   const deactivateCustomer = async () => {
     if (!administrator || demoMode || !selected) return;
-    if (!window.confirm(`Se desactivará ${selected.code} · ${selected.name}. Sus reclamaciones y relaciones históricas se conservarán. ¿Continuar?`)) return;
-    const reason = window.prompt("Motivo obligatorio para desactivar el cliente:")?.trim() ?? "";
+    if (!(await confirmAction(`Se desactivará ${selected.code} · ${selected.name}. Sus reclamaciones y relaciones históricas se conservarán. ¿Continuar?`))) return;
+    const reason = (await promptForValue("Motivo obligatorio para desactivar el cliente:"))?.trim() ?? "";
     if (!reason) {
       setOperationError("La desactivación se canceló: debes indicar un motivo.");
       return;
@@ -171,7 +173,7 @@ export function CustomersModule({ fromReview = false, demoMode, session, onCreat
             <div className="configuration-count">{filteredCustomers.length} clientes</div>
             <div className="party-list">
               {filteredCustomers.map((customer) => (
-                <button className={customer.id === selected?.id ? "selected" : ""} key={customer.id} type="button" onClick={() => {if(confirmLeaving())setSelectedId(customer.id);}}>
+                <button className={customer.id === selected?.id ? "selected" : ""} key={customer.id} type="button" onClick={async () => {if(await confirmLeaving())setSelectedId(customer.id);}}>
                   <span><strong>{customer.name}</strong><small>{customer.code}</small></span>
                   <span className={customer.openActions > 0 ? "quality-state warning" : "quality-state success"}>
                     {customer.openActions > 0 ? `${customer.openActions} abiertas` : "Sin pendientes"}
@@ -229,7 +231,7 @@ function EditCustomerModal({ customer, onClose, onSave }: { customer: Pick<Custo
       if(confirmed)clearRecovery();
     } finally { setSaving(false); }
   }
-  return <div className="modal-backdrop" role="presentation"><div className="modal modal-compact" role="dialog" aria-modal="true" aria-labelledby="edit-customer-title"><div className="modal-header"><div><p className="module-kicker">Directorio</p><h3 id="edit-customer-title">Editar cliente</h3></div><button className="icon-button" type="button" title="Cerrar" onClick={()=>{if(confirmLeaving())onClose();}}><X size={18} /></button></div><form ref={recoveryRef} onSubmit={(event) => void submit(event)}><div className="form-grid single-column"><label><span>Abreviatura</span><input name="code" required defaultValue={customer.code} /></label><label><span>Nombre comercial</span><input name="name" required defaultValue={customer.name} /></label><label><span>Razón social (opcional)</span><input name="legalName" defaultValue={customer.legalName ?? ""} /></label><label><span>RFC (opcional)</span><input name="taxId" defaultValue={customer.taxId ?? ""} /></label><label><span>Domicilio (opcional)</span><textarea name="address" rows={2} defaultValue={customer.address ?? ""} /></label><label><span>Contacto (opcional)</span><input name="contactName" defaultValue={customer.contactName ?? ""} /></label><label><span>Correo (opcional)</span><input name="contactEmail" type="email" defaultValue={customer.contactEmail ?? ""} /></label></div>{recoveryNotice?<p role="status">{recoveryNotice}</p>:null}<div className="modal-footer"><button className="button button-secondary" type="button" onClick={()=>{if(confirmLeaving())onClose();}}>Cancelar</button><button className="button button-primary" type="submit" disabled={saving}>{saving ? "Guardando…" : "Guardar cambios"}</button></div></form></div></div>;
+  return <div className="modal-backdrop" role="presentation"><div className="modal modal-compact" role="dialog" aria-modal="true" aria-labelledby="edit-customer-title"><div className="modal-header"><div><p className="module-kicker">Directorio</p><h3 id="edit-customer-title">Editar cliente</h3></div><button data-window-dismiss="icon" className="icon-button" type="button" title="Cerrar" onClick={async ()=>{if(await confirmLeaving())onClose();}}><X size={18} /></button></div><form ref={recoveryRef} onSubmit={(event) => void submit(event)}><div className="form-grid single-column"><label><span>Abreviatura</span><input name="code" required defaultValue={customer.code} /></label><label><span>Nombre comercial</span><input name="name" required defaultValue={customer.name} /></label><label><span>Razón social (opcional)</span><input name="legalName" defaultValue={customer.legalName ?? ""} /></label><label><span>RFC (opcional)</span><input name="taxId" defaultValue={customer.taxId ?? ""} /></label><label><span>Domicilio (opcional)</span><textarea name="address" rows={2} defaultValue={customer.address ?? ""} /></label><label><span>Contacto (opcional)</span><input name="contactName" defaultValue={customer.contactName ?? ""} /></label><label><span>Correo (opcional)</span><input name="contactEmail" type="email" defaultValue={customer.contactEmail ?? ""} /></label></div>{recoveryNotice?<p role="status">{recoveryNotice}</p>:null}<div className="modal-footer"><button className="button button-secondary" type="button" onClick={async ()=>{if(await confirmLeaving())onClose();}}>Cancelar</button><button className="button button-primary" type="submit" disabled={saving}>{saving ? "Guardando…" : "Guardar cambios"}</button></div></form></div></div>;
 }
 
 function QualityMetric({ icon, label, value, tone }: { icon: React.ReactNode; label: string; value: number|string; tone: "neutral" | "success" | "warning" | "danger" }) {
@@ -247,13 +249,13 @@ function CreateCustomerModal({ onClose, onCreate }: { onClose: () => void; onCre
   return (
     <div className="modal-backdrop" role="presentation">
       <div className="modal modal-compact" role="dialog" aria-modal="true" aria-labelledby="new-customer-title">
-        <div className="modal-header"><div><p className="module-kicker">Directorio</p><h3 id="new-customer-title">Agregar cliente</h3></div><button className="icon-button" type="button" title="Cerrar" onClick={()=>{if(confirmLeaving())onClose();}}><X size={18} /></button></div>
+        <div className="modal-header"><div><p className="module-kicker">Directorio</p><h3 id="new-customer-title">Agregar cliente</h3></div><button data-window-dismiss="icon" className="icon-button" type="button" title="Cerrar" onClick={async ()=>{if(await confirmLeaving())onClose();}}><X size={18} /></button></div>
         <form ref={recoveryRef} onSubmit={submit}>
           <div className="form-grid single-column">
             <label><span>Código</span><input name="code" required value={code} onChange={(event) => setCode(event.target.value)} placeholder="CLI-004" /></label>
             <label><span>Nombre del cliente</span><input name="name" required value={name} onChange={(event) => setName(event.target.value)} /></label>
           </div>
-          {recoveryNotice?<p role="status">{recoveryNotice}</p>:null}<div className="modal-footer"><button className="button button-secondary" type="button" onClick={()=>{if(confirmLeaving())onClose();}}>Cancelar</button><button className="button button-primary" type="submit">Agregar cliente</button></div>
+          {recoveryNotice?<p role="status">{recoveryNotice}</p>:null}<div className="modal-footer"><button className="button button-secondary" type="button" onClick={async ()=>{if(await confirmLeaving())onClose();}}>Cancelar</button><button className="button button-primary" type="submit">Agregar cliente</button></div>
         </form>
       </div>
     </div>

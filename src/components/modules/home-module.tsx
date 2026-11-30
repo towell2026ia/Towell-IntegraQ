@@ -443,7 +443,7 @@ export function HomeModule({ onNavigate, sources, loading = false, baseDashboard
           <div role="dialog" aria-modal="true" aria-labelledby="home-policy-viewer-title">
             <header>
               <h2 id="home-policy-viewer-title">{selectedInstitutionalText.title}</h2>
-              <button type="button" autoFocus aria-label="Cerrar" title="Cerrar" onClick={() => setSelectedInstitutionalText(null)}>
+              <button data-window-dismiss="icon" type="button" autoFocus aria-label="Cerrar" title="Cerrar" onClick={() => setSelectedInstitutionalText(null)}>
                 <X size={20} />
               </button>
             </header>

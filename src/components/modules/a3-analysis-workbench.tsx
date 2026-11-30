@@ -1,5 +1,7 @@
 "use client";
 
+import { confirmAction } from "@/lib/window-questions";
+
 import {
   AlertTriangle,
   Brain,
@@ -306,7 +308,7 @@ function DraftEditor({onCancel,onComplete,session,initialClaim,onCustomerCatalog
 
   const resumeSavedDraft = async (id: string) => {
     if (operation.current) return;
-    if (id === draft.evidenceId && !draftSaved && !window.confirm("¿Reemplazar los cambios de este editor por la revisión guardada en Supabase?")) return;
+    if (id === draft.evidenceId && !draftSaved && !(await confirmAction("¿Reemplazar los cambios de este editor por la revisión guardada en Supabase?"))) return;
     operation.current = true;
     setSaving(true); setSaveError(""); setSyncError(false);
     setOpening(true);
@@ -464,8 +466,8 @@ function DraftEditor({onCancel,onComplete,session,initialClaim,onCustomerCatalog
     setDraft((current) => ({ ...current, plans: current.plans.map((plan) => plan.id === id ? { ...plan, ...changes } : plan) }));
   };
 
-  const resetDraft = () => {
-    if (!window.confirm("Reiniciar vaciará el análisis no aprobado. Se conservarán los vínculos de evidencias del expediente.")) return;
+  const resetDraft = async () => {
+    if (!(await confirmAction("Reiniciar vaciará el análisis no aprobado. Se conservarán los vínculos de evidencias del expediente."))) return;
     persistence.discard(draft.evidenceId);
     setProposal(undefined);
     setDraft(current => ({...createInitialDraft(initialClaim),evidenceId:current.evidenceId,plans:current.plans,processId:current.processId}));
@@ -489,9 +491,9 @@ function DraftEditor({onCancel,onComplete,session,initialClaim,onCustomerCatalog
       if (!controller.signal.aborted) setProposal(payload);
     }catch(error){setAiError(controller.signal.aborted ? "Espera cancelada." : error instanceof Error ? error.message : "No fue posible consultar la IA.");}finally{aiController.current=null;setAiLoading(false);}
   };
-  const acceptSuggestion=(suggestion:StageSuggestion)=>{
+  const acceptSuggestion=async (suggestion:StageSuggestion)=>{
     if (finalizing) return false;
-    if(!window.confirm("¿Incorporar esta propuesta revisada como borrador de la etapa? No confirma la causa ni aprueba acciones."))return false;
+    if(!(await confirmAction("¿Incorporar esta propuesta revisada como borrador de la etapa? No confirma la causa ni aprueba acciones.")))return false;
     try{assertProposalContext(requestContext.current,draft.problem,draft.processId,draft.evidenceId,draft.origin,draft.relatedPartyId,draft.area,draft.qualityCaseId,draft.externalClaimReference);const currentAnalysis=toA3Analysis(draft);assertProposalSnapshots(currentAnalysis,requestSnapshots.current);const next=applyStageSuggestion(currentAnalysis,suggestion,requestSnapshots.current[suggestion.step]);
       const current = draft;
       let updated: A3Draft = {...current,...next,brainstormIds:current.brainstormIds,causeItems:current.causeItems};
@@ -614,7 +616,7 @@ function DraftEditor({onCancel,onComplete,session,initialClaim,onCustomerCatalog
       {proposal && <A3ProposalReview key={JSON.stringify(proposal)} proposal={proposal} reviewed={[]} onAccept={acceptSuggestion} onReject={()=>setProposal(undefined)}/>}
 
       <footer className="a3-footer">
-        <button className="button button-ghost" type="button" disabled={isSaving} onClick={()=>{if(confirmLeaving())onCancel();}}>Salir al listado</button>
+        <button className="button button-ghost" type="button" disabled={isSaving} onClick={async ()=>{if(await confirmLeaving())onCancel();}}>Salir al listado</button>
         <span role="status">{syncError ? (cacheError ? "Error de sincronización; cambios en el editor" : "Error de sincronización; cambios conservados en este dispositivo") : draftSaved ? "Guardado confirmado en Supabase · revisión " + draftRevision : "Cambios pendientes de guardar"}</span>
         <div>
           <button className="button button-secondary" type="button" disabled={isSaving} onClick={()=>void saveChanges()}><Save size={15}/> {isSaving ? "Guardando…" : "Guardar borrador"}</button>

@@ -1,4 +1,8 @@
 "use client";
+import { useFilePreview } from "./file-preview-dialog";
+
+
+import { confirmAction, promptForValue } from "@/lib/window-questions";
 import { CustomerA3Detail } from "./customer-a3-detail";
 import { readCustomerLink } from "@/lib/customer-portal-link-client";
 import { SupplierEvidenceList } from "./supplier-evidence-list";
@@ -61,6 +65,7 @@ function CustomerPortalAdmin({ initialCustomerId = "" }: { initialCustomerId?: s
 }
 
 function PublicationLibrary({general, initialCustomerId}: {general: boolean; initialCustomerId: string}) {
+  const preview = useFilePreview();
   const [customers, setCustomers] = useState<Array<{ id: string; name: string; code: string }>>([]);
   const [customerId, setCustomerId] = useState(initialCustomerId);
   const [search, setSearch] = useState("");
@@ -106,9 +111,9 @@ function PublicationLibrary({general, initialCustomerId}: {general: boolean; ini
   };
   const transition = async (item: CustomerPublication, action: "publish" | "withdraw") => {
     if (!recipient || loadedCustomer !== customerId || item.customer_id !== (general ? null : customerId)) return;
-    const reason = action === "withdraw" ? window.prompt("Motivo obligatorio del retiro:")?.trim() : undefined;
+    const reason = action === "withdraw" ? (await promptForValue("Motivo obligatorio del retiro:"))?.trim() : undefined;
     if (action === "withdraw" && !reason) return;
-    if (action === "publish" && !window.confirm(`¿Publicar «${item.display_name}» para ${recipient.name}?`)) return;
+    if (action === "publish" && !(await confirmAction(`¿Publicar «${item.display_name}» para ${recipient.name}?`))) return;
     setBusy(true); setError("");
     try { const response = await fetch("/api/customer-portal/admin/documents", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: item.id, scope: general ? "general" : "individual", action, reason, revision: item.revision }) }); const body = await response.json() as { error?: string };
       if (!response.ok) { if ([403,503].includes(response.status)) reload(); throw new Error(body.error || "No fue posible cambiar la publicación."); } reload(); setMessage(action === "publish" ? `Publicado para ${recipient.name}.` : "Publicación retirada; el original se conserva.");
@@ -133,7 +138,7 @@ function PublicationLibrary({general, initialCustomerId}: {general: boolean; ini
         <label><span>PDF original</span><input name="file" type="file" accept="application/pdf,.pdf" required/></label>
         <button className="button button-primary" type="submit" disabled={busy}>{busy ? "Procesando…" : "Cargar privado como borrador"}</button>
       </form>
-      <h4>Publicaciones e historial</h4>{publications.map(item => <article key={item.id}><div><code>Versión {item.version} · {item.status === "published" ? `Publicado para ${recipient.name}` : item.status === "draft" ? "Privado / borrador" : item.status === "withdrawn" ? "Retirado" : "Sustituido"}</code><h4>{item.display_name}</h4>{item.description ? <p>{item.description}</p> : null}<small>{item.original_name ?? item.file_id} · {item.size_bytes ? formatFileSize(item.size_bytes) : ""}<br/>Cargado {formatTimestamp(item.created_at)} · {item.created_by_name ?? "Administrador"}{item.published_at ? <><br/>Publicado {formatTimestamp(item.published_at)} · {item.published_by_name ?? "Administrador"}</> : null}{item.withdrawn_at ? <><br/>Retirado {formatTimestamp(item.withdrawn_at)} · {item.withdrawn_by_name ?? "Administrador"}</> : null}{item.withdrawal_reason ? ` · Motivo: ${item.withdrawal_reason}` : ""}</small></div><div className={portalStyles.documentLinks}><a className="button button-secondary" href={`/api/customer-portal/documents/${item.id}/file?admin=1&${general ? "scope=general" : "customerId=" + encodeURIComponent(customerId)}`} target="_blank" rel="noreferrer">Vista previa</a><a className="button button-secondary" href={`/api/customer-portal/documents/${item.id}/file?admin=1&${general ? "scope=general" : "customerId=" + encodeURIComponent(customerId)}&disposition=download`}>Descargar</a>{item.status === "draft" ? <button className="button button-primary" disabled={busy} onClick={() => void transition(item,"publish")}>Publicar para {recipient.name}</button> : item.status === "published" ? <><button className="button button-ghost" disabled={busy} onClick={() => void transition(item,"withdraw")}>Retirar publicación</button><button className="button button-ghost" type="button" disabled={busy} onClick={() => setVersionParent(item)}>Cargar nueva versión</button></> : null}</div></article>)}{publications.length===0 ? <PortalEmpty message={general ? "No hay documentos generales cargados." : "Este cliente aún no tiene documentos cargados."}/> : null}</> : null}
+      {preview.dialog}<h4>Publicaciones e historial</h4>{publications.map(item => <article key={item.id}><div><code>Versión {item.version} · {item.status === "published" ? `Publicado para ${recipient.name}` : item.status === "draft" ? "Privado / borrador" : item.status === "withdrawn" ? "Retirado" : "Sustituido"}</code><h4>{item.display_name}</h4>{item.description ? <p>{item.description}</p> : null}<small>{item.original_name ?? item.file_id} · {item.size_bytes ? formatFileSize(item.size_bytes) : ""}<br/>Cargado {formatTimestamp(item.created_at)} · {item.created_by_name ?? "Administrador"}{item.published_at ? <><br/>Publicado {formatTimestamp(item.published_at)} · {item.published_by_name ?? "Administrador"}</> : null}{item.withdrawn_at ? <><br/>Retirado {formatTimestamp(item.withdrawn_at)} · {item.withdrawn_by_name ?? "Administrador"}</> : null}{item.withdrawal_reason ? ` · Motivo: ${item.withdrawal_reason}` : ""}</small></div><div className={portalStyles.documentLinks}><button type="button" className="button button-secondary" onClick={() => preview.show({ name: item.original_name ?? item.file_id, url: `/api/customer-portal/documents/${item.id}/file?admin=1&${general ? "scope=general" : "customerId=" + encodeURIComponent(customerId)}` })}>Vista previa</button><a className="button button-secondary" href={`/api/customer-portal/documents/${item.id}/file?admin=1&${general ? "scope=general" : "customerId=" + encodeURIComponent(customerId)}&disposition=download`}>Descargar</a>{item.status === "draft" ? <button className="button button-primary" disabled={busy} onClick={() => void transition(item,"publish")}>Publicar para {recipient.name}</button> : item.status === "published" ? <><button className="button button-ghost" disabled={busy} onClick={() => void transition(item,"withdraw")}>Retirar publicación</button><button className="button button-ghost" type="button" disabled={busy} onClick={() => setVersionParent(item)}>Cargar nueva versión</button></> : null}</div></article>)}{publications.length===0 ? <PortalEmpty message={general ? "No hay documentos generales cargados." : "Este cliente aún no tiene documentos cargados."}/> : null}</> : null}
       {message ? <p role="status">{message}</p> : null}{error ? <div className="form-error" role="alert">{error}</div> : null}
     </section></>;
 }
@@ -213,11 +218,12 @@ export function CustomerPortal({ company, isAdministrator = false, accessKey, in
     }).finally(() => { if (active) setActionsLoading(false); });
     return () => { active = false; };
   }, [isAdministrator, actionRetry, accessKey]);
+  const preview = useFilePreview();
   async function openFile(item: CustomerPortalDocument, download: boolean) {
     if (!accessKey) return;
-    const tab = window.open("about:blank", "_blank");
-    if (!tab) { setError("Permite abrir una pestaña para consultar el archivo."); return; }
-    tab.opener = null;
+    const tab = download ? window.open("about:blank", "_blank") : null;
+    if (download && !tab) { setError("Permite abrir una pestaña para descargar el archivo."); return; }
+    if (tab) tab.opener = null;
     try {
       const id = encodeURIComponent(item.id);
       const path = item.managedInCertifications ? "/certifications/" + id : "/documents/" + id + "/file";
@@ -225,15 +231,17 @@ export function CustomerPortal({ company, isAdministrator = false, accessKey, in
       if (!response.ok) throw new Error();
       const { url } = await response.json();
       if (typeof url !== "string" || new URL(url).protocol !== "https:") throw new Error();
-      tab.location.replace(url);
+      if (tab) tab.location.replace(url);
+      else preview.show({ name: item.originalName, url });
     } catch {
-      tab.close();
+      tab?.close();
       setError("El servidor no autorizó la apertura del archivo o el archivo no está disponible.");
     }
   }
   const selectedAction = actions.find((action) => action.id === selectedActionId);
   return (
     <>
+      {preview.dialog}
       <PortalHeading title="Portal del cliente" account={isAdministrator ? "Administración por cliente" : company?.companyName ?? "Cliente"} description="Documentos, certificaciones y análisis A3 autorizados." />
       <div className="quality-view-tabs portal-tabs" style={{ gridTemplateColumns: "repeat(2, minmax(0, 1fr))" }} aria-label="Secciones del Portal de Clientes">
         <button className={view === "documents" ? "active" : ""} type="button" onClick={() => setView("documents")}>Documentos</button>
@@ -247,7 +255,7 @@ export function CustomerPortal({ company, isAdministrator = false, accessKey, in
         {error ? <div role="alert">{error} <button type="button" onClick={() => { setLoading(true); setRetry(value => value + 1); }}>Reintentar</button></div> : null}
         {!loading ? documents.map(document => <article key={document.id}>
           <div><code>Versión {document.version}</code><h4>{document.name}</h4>{document.description ? <p>{document.description}</p> : null}<small>{document.originalName} · {formatFileSize(document.sizeBytes)}</small></div>
-          <div className={portalStyles.documentLinks}>{accessKey ? <><button type="button" className="button button-secondary" onClick={() => void openFile(document, false)}>Ver documento</button><button type="button" className="button button-secondary" onClick={() => void openFile(document, true)}>Descargar</button></> : <><a className="button button-secondary" href={document.fileHref ?? `/api/customer-portal/documents/${document.id}/file${document.general ? "?scope=general" : ""}`} target="_blank" rel="noreferrer">Ver documento</a><a className="button button-secondary" href={`${document.fileHref ?? `/api/customer-portal/documents/${document.id}/file`}?${document.general ? "scope=general&" : ""}disposition=download`}>Descargar</a></>}
+          <div className={portalStyles.documentLinks}>{accessKey ? <><button type="button" className="button button-secondary" onClick={() => void openFile(document, false)}>Ver documento</button><button type="button" className="button button-secondary" onClick={() => void openFile(document, true)}>Descargar</button></> : <><button type="button" className="button button-secondary" onClick={() => preview.show({ name: document.originalName, url: document.fileHref ?? `/api/customer-portal/documents/${document.id}/file${document.general ? "?scope=general" : ""}` })}>Ver documento</button><a className="button button-secondary" href={`${document.fileHref ?? `/api/customer-portal/documents/${document.id}/file`}?${document.general ? "scope=general&" : ""}disposition=download`}>Descargar</a></>}
           </div>
         </article>) : null}
         {!loading && !error && documents.length === 0 ? <PortalEmpty message={isAdministrator ? "No hay documentos vigentes en el catálogo." : "No hay documentos publicados y vigentes para clientes."} /> : null}
@@ -552,11 +560,13 @@ function SupplierPortal({
     }
   }
 
+  const preview = useFilePreview();
   async function openAssessmentFile(assessmentId: string, download = false) {
     setError("");
     try {
       const result = await getSupplierAssessmentFileUrl(assessmentId, download);
-      window.open(result.signedUrl, "_blank", "noopener,noreferrer");
+      if (download) window.open(result.signedUrl, "_blank", "noopener,noreferrer");
+      else preview.show({ name: assessments.find(item => item.id === assessmentId)?.sourceFile?.name || "Documento", url: result.signedUrl });
     } catch (cause) {
       setError(
         cause instanceof Error
@@ -577,12 +587,10 @@ function SupplierPortal({
       sub={company.siteName}
       years={years}
       year={year}
-      onYear={(y) => {
+      onYear={async (y) => {
         if (
           files.length &&
-          !window.confirm(
-            "¿Descartar los archivos seleccionados al cambiar de año?",
-          )
+          !(await confirmAction("¿Descartar los archivos seleccionados al cambiar de año?"))
         ) return;
         setYear(y);
         setFiles([]);
@@ -602,6 +610,7 @@ function SupplierPortal({
         setProfileDoc(null);
       }}
     >
+      {preview.dialog}
       {rncpDirectory.error && (
         <p role="alert">
           No se pudieron consultar los RNCP.{" "}
@@ -988,12 +997,10 @@ function SupplierPortal({
                 files={files}
                 onAddFiles={addFiles}
                 setFiles={setFiles}
-                onSelectReport={(id) => {
+                onSelectReport={async (id) => {
                   if (
                     files.length &&
-                    !window.confirm(
-                      "Hay archivos pendientes. Cambiar de RNCP descarta sólo esta selección local. ¿Continuar?",
-                    )
+                    !(await confirmAction("Hay archivos pendientes. Cambiar de RNCP descarta sólo esta selección local. ¿Continuar?"))
                   ) {
                     return;
                   }
@@ -1084,15 +1091,14 @@ function SupplierRncpResponse({
               RNCP
               <select
                 value={report.id}
-                onChange={(event) => {
+                onChange={async (event) => {
+                  const reportId = event.currentTarget.value;
                   if (
                     photosPending &&
-                    !window.confirm(
-                      "Hay fotografías sin confirmar. ¿Descartar esta selección local y cambiar de RNCP?",
-                    )
+                    !(await confirmAction("Hay fotografías sin confirmar. ¿Descartar esta selección local y cambiar de RNCP?"))
                   )
                     return;
-                  onSelectReport(event.target.value);
+                  onSelectReport(reportId);
                 }}
               >
                 {reports.map((item) => (

@@ -33,7 +33,7 @@ export function NewSupplierDialog({ company, onClose, onSaved }: {
 
   return <div className="quality-modal-backdrop" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) close(); }}>
     <section className="quality-modal external-company-modal" role="dialog" aria-modal="true" aria-labelledby={titleId} aria-busy={saving}>
-      <header><h3 id={titleId}>{company ? "Editar proveedor" : "Nuevo proveedor"}</h3><button className="icon-button" type="button" aria-label="Cerrar" disabled={saving} onClick={close}><X size={17} /></button></header>
+      <header><h3 id={titleId}>{company ? "Editar proveedor" : "Nuevo proveedor"}</h3><button data-window-dismiss="icon" className="icon-button" type="button" aria-label="Cerrar" disabled={saving} onClick={close}><X size={17} /></button></header>
       <form onSubmit={submit}>
         <p className="wide">{company ? "Actualiza el nombre o la categoría del proveedor." : "Registra el código oficial y el nombre del proveedor."}</p>
         <label><span>Código del proveedor</span><input required autoFocus autoComplete="off" value={code} disabled={saving || Boolean(company)} onChange={event => setCode(event.target.value)} /></label>

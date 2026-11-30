@@ -685,7 +685,7 @@ function FormStructureWindow({
             <small>Estructura y código</small>
             <h4 id="form-structure-title">{form.name}</h4>
           </div>
-          <button className="icon-button" type="button" onClick={onClose} title="Cerrar" aria-label="Cerrar estructura del formulario">
+          <button data-window-dismiss="icon" className="icon-button" type="button" onClick={onClose} title="Cerrar" aria-label="Cerrar estructura del formulario">
             <X size={17} />
           </button>
         </header>

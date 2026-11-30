@@ -1,4 +1,6 @@
 "use client";
+
+import { confirmAction, promptForValue } from "@/lib/window-questions";
 import { useRncpInitialPhotos } from "@/hooks/use-rncp-initial-photos";
 import { RncpInitialPhotos } from "./rncp-initial-photos";
 import { EffectivenessValue } from "./rncp-effectiveness-value";
@@ -28,15 +30,15 @@ export function RncpMatrixDashboard({ year, cache, session, onEdit, onChanged, i
   const [showDeleted, setShowDeleted] = useState(false);
   async function changed() { await Promise.all([matrix.refresh(), onChanged()]); }
   async function retire(report: MatrixReport) {
-    if (!admin || !window.confirm(`Retirar ${report.folio} · ${report.supplierName}. Se conservarán originales, acciones e historial. ¿Continuar?`)) return;
-    const value = window.prompt("Motivo obligatorio del retiro"); if (!value?.trim()) return;
+    if (!admin || !(await confirmAction(`Retirar ${report.folio} · ${report.supplierName}. Se conservarán originales, acciones e historial. ¿Continuar?`))) return;
+    const value = await promptForValue("Motivo obligatorio del retiro"); if (!value?.trim()) return;
     setSaving(true); setError("");
     try { await setRncpDeleted(report.id, true, value.trim()); await changed(); }
     catch (error) { setError(error instanceof Error ? error.message : "El registro no se retiró."); } finally { setSaving(false); }
   }
   async function restore(report: MatrixReport) {
-    if (!admin || !window.confirm(`Restaurar ${report.folio}. Se conservará el historial del retiro. ¿Continuar?`)) return;
-    const value = window.prompt("Motivo obligatorio de restauración"); if (!value?.trim()) return;
+    if (!admin || !(await confirmAction(`Restaurar ${report.folio}. Se conservará el historial del retiro. ¿Continuar?`))) return;
+    const value = await promptForValue("Motivo obligatorio de restauración"); if (!value?.trim()) return;
     setSaving(true); setError("");
     try { await setRncpDeleted(report.id, false, value.trim()); await changed(); }
     catch (error) { setError(error instanceof Error ? error.message : "El registro no se restauró."); } finally { setSaving(false); }
@@ -95,7 +97,7 @@ export function RncpMatrixDashboard({ year, cache, session, onEdit, onChanged, i
 }
 
 function Metric({ label, value }: { label: string; value: string | number }) { return <div><small>{label}</small><strong>{value}</strong></div>; }
-export function Modal({ title, onClose, children, wide = false }: { title: string; onClose: () => void; children: React.ReactNode; wide?: boolean }) { return <div className="quality-modal-backdrop"><section className={`quality-modal ${styles.modal} ${wide ? styles.reportModal : ""}`} role="dialog" aria-modal="true" aria-label={title}><header><h3>{title}</h3><button className="icon-button" type="button" onClick={onClose} aria-label="Cerrar"><X size={17} /></button></header><div className={styles.modalBody}>{children}</div></section></div>; }
+export function Modal({ title, onClose, children, wide = false }: { title: string; onClose: () => void; children: React.ReactNode; wide?: boolean }) { return <div className="quality-modal-backdrop"><section className={`quality-modal ${styles.modal} ${wide ? styles.reportModal : ""}`} role="dialog" aria-modal="true" aria-label={title}><header><h3>{title}</h3><button data-window-dismiss="icon" className="icon-button" type="button" onClick={onClose} aria-label="Cerrar"><X size={17} /></button></header><div className={styles.modalBody}>{children}</div></section></div>; }
 function MatrixImportModal({ onClose, onChanged }: { onClose: () => void; onChanged: () => Promise<void> }) {
   const [file, setFile] = useState<File | null>(null), [preview, setPreview] = useState<{ total: number; matched: number; pending: number; existing: number; sha256: string; rows: Array<{ folio: string; supplierName: string; supplierCode: string; targetSupplierName: string | null; targetSupplierCode: string | null; method: string; pending: boolean }> } | null>(null);
   const [confirmed, setConfirmed] = useState(false), [busy, setBusy] = useState(false), [error, setError] = useState("");
@@ -210,5 +212,5 @@ function dateTime(value: string) { return new Intl.DateTimeFormat("es-MX", { dat
 
 function ReconcileSupplier({ report, onChanged }: { report: MatrixReport; onChanged: () => Promise<void> }) {
   const [suppliers,setSuppliers]=useState<Array<{id:string;code:string;name:string;active:boolean}>>([]),[supplierId,setSupplierId]=useState(""),[reason,setReason]=useState(""),[busy,setBusy]=useState(false),[error,setError]=useState("");
-  return <section><h4>Proveedor pendiente de conciliación</h4><p>Datos originales: {report.supplierCode} · {report.supplierName}. Selecciona únicamente una identidad comprobada. No cambia la titularidad de la empresa ni publica el expediente.</p><button type="button" className="button button-secondary" onClick={()=>{void rncpRequest<{suppliers:typeof suppliers}>("/follow-up?catalog=suppliers").then(data=>setSuppliers(data.suppliers)).catch(error=>setError(error.message));}}>Consultar catálogo real</button>{suppliers.length ? <form onSubmit={event=>{event.preventDefault();if(!window.confirm("¿Confirmas la coincidencia documental con el proveedor seleccionado?"))return;setBusy(true);void followupCommand("reconcile",{reportId:report.id,payload:{supplierId,reason}}).then(onChanged).catch(error=>setError(error.message)).finally(()=>setBusy(false));}}><label>Proveedor verificado<select required value={supplierId} onChange={event=>setSupplierId(event.target.value)}><option value="">Seleccionar</option>{suppliers.map(supplier=><option key={supplier.id} value={supplier.id}>{supplier.code} · {supplier.name}{supplier.active?"":" (inactivo)"}</option>)}</select></label><label>Evidencia de la coincidencia y motivo<textarea minLength={5} required value={reason} onChange={event=>setReason(event.target.value)}/></label><button className="button button-primary" disabled={busy||!supplierId||reason.trim().length<5} type="submit">Confirmar asociación individual</button></form>:null}{error?<p role="alert">{error}</p>:null}</section>;
+  return <section><h4>Proveedor pendiente de conciliación</h4><p>Datos originales: {report.supplierCode} · {report.supplierName}. Selecciona únicamente una identidad comprobada. No cambia la titularidad de la empresa ni publica el expediente.</p><button type="button" className="button button-secondary" onClick={()=>{void rncpRequest<{suppliers:typeof suppliers}>("/follow-up?catalog=suppliers").then(data=>setSuppliers(data.suppliers)).catch(error=>setError(error.message));}}>Consultar catálogo real</button>{suppliers.length ? <form onSubmit={async event=>{event.preventDefault();if(!(await confirmAction("¿Confirmas la coincidencia documental con el proveedor seleccionado?")))return;setBusy(true);void followupCommand("reconcile",{reportId:report.id,payload:{supplierId,reason}}).then(onChanged).catch(error=>setError(error.message)).finally(()=>setBusy(false));}}><label>Proveedor verificado<select required value={supplierId} onChange={event=>setSupplierId(event.target.value)}><option value="">Seleccionar</option>{suppliers.map(supplier=><option key={supplier.id} value={supplier.id}>{supplier.code} · {supplier.name}{supplier.active?"":" (inactivo)"}</option>)}</select></label><label>Evidencia de la coincidencia y motivo<textarea minLength={5} required value={reason} onChange={event=>setReason(event.target.value)}/></label><button className="button button-primary" disabled={busy||!supplierId||reason.trim().length<5} type="submit">Confirmar asociación individual</button></form>:null}{error?<p role="alert">{error}</p>:null}</section>;
 }

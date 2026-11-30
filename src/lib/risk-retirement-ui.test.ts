@@ -23,7 +23,7 @@ describe("RiskMatrix retirement control", () => {
   });
 
   it("keeps confirmation, required reason, and persistent callback outside the visual control", () => {
-    expect(source).toContain("window.confirm(");
+    expect(source).toContain("await confirmAction(");
     expect(source).toContain("Motivo obligatorio para retirar");
     expect(source).toContain("await onDeleteRisk(id, reason, kind)");
     expect(source).toContain("serverConnected && isAdministrator(session)");

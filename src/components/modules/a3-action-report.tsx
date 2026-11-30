@@ -1,4 +1,6 @@
 "use client";
+import { useFilePreview } from "./file-preview-dialog";
+
 
 import { ArrowLeft, Download, FileText } from "lucide-react";
 import {useEffect,useState,type ReactNode} from "react";
@@ -57,6 +59,7 @@ export function A3ActionReport({
   const [officialPdfBusy,setOfficialPdfBusy]=useState(false);
   const [officialPdfMessage,setOfficialPdfMessage]=useState("");
   const [officialPdfVersions,setOfficialPdfVersions]=useState<OfficialPdfVersion[]>([]);
+  const preview = useFilePreview();
   const [selectedPdfId,setSelectedPdfId]=useState("");
 
   useEffect(() => {
@@ -82,7 +85,7 @@ export function A3ActionReport({
     : [];
 
   return (
-    <section className="a3-report-shell">
+    <section className="a3-report-shell">{preview.dialog}
       <div className="a3-report-toolbar print-hidden">
         <button className="button button-ghost" type="button" onClick={onBack}>
           <ArrowLeft size={16} /> Volver al listado
@@ -120,7 +123,7 @@ export function A3ActionReport({
               } catch (error) { setOfficialPdfMessage(error instanceof Error ? error.message : "No se pudo consultar la versión seleccionada."); }
               finally { setOfficialPdfBusy(false); }
             })()}>Descargar versión seleccionada</button>
-              {selectedPdfId && <a className="button button-secondary" target="_blank" rel="noreferrer" href={`/api/root2cause/published-actions/${encodeURIComponent(action.id)}/pdf?fileId=${encodeURIComponent(selectedPdfId)}&preview=1`}>Ver versión seleccionada</a>}
+              {selectedPdfId && <button className="button button-secondary" type="button" onClick={() => preview.show({ name: action.folio + ".pdf", url: `/api/root2cause/published-actions/${encodeURIComponent(action.id)}/pdf?fileId=${encodeURIComponent(selectedPdfId)}&preview=1` })}>Ver versión seleccionada</button>}
           </> : null}
           <button className="button button-primary" type="button" disabled={preparingEvidence} onClick={() => window.print()}>
             <Download size={16} /> Exportar PDF

@@ -141,7 +141,7 @@ export function MetroMapEditor({
               <p className="module-kicker">Editor externo</p>
               <h3 id="metromap-editor-title">Editar MetroMap Towel</h3>
             </div>
-            <button className="icon-button" type="button" title="Cerrar" onClick={onClose}>
+            <button data-window-dismiss="icon" className="icon-button" type="button" title="Cerrar" onClick={onClose}>
               <X size={18} />
             </button>
           </header>
@@ -198,7 +198,7 @@ export function MetroMapEditor({
             <Download size={18} />
           </button>
           <span className="editor-save-hint"><Save size={15} /> Guardar desde el editor</span>
-          <button className="icon-button" type="button" title="Cerrar editor" onClick={onClose}>
+          <button data-window-dismiss="icon" className="icon-button" type="button" title="Cerrar editor" onClick={onClose}>
             <X size={19} />
           </button>
         </div>

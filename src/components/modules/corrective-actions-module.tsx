@@ -353,8 +353,8 @@ export function CorrectiveActionsModule({
       <nav className="quality-view-tabs rootcause-view-tabs" aria-label="Vistas de Root2Cause">
         {views.filter(view => view.visible).map(({id, label, icon: Icon}) => (
           <button key={id} type="button" className={workspaceView === id ? "active" : ""} aria-current={workspaceView === id ? "page" : undefined}
-            onClick={() => {
-              if (workspaceView !== id && !confirmLeaving()) return;
+            onClick={async () => {
+              if (workspaceView !== id && !(await confirmLeaving())) return;
               setWorkspaceView(id);
               if (id === "lists") setRegistryView("index");
             }}>
@@ -544,7 +544,7 @@ export function CorrectiveActionsModule({
           session={session}
         />
       ) : null}
-      {deleteCandidate ? <div className="corrective-delete-backdrop" role="presentation"><section role="dialog" aria-modal="true" aria-label="Confirmar borrado de análisis"><h3>Borrar {deleteCandidate.folio}</h3><p>{deleteCandidate.title}</p><p>{deleteCandidate.problem}</p><p>Relaciones: {deleteCandidate.relatedPartyId ? "cliente vinculado; " : ""}{deleteCandidate.qualityCaseId ? "reclamación vinculada; " : ""}{deleteCandidate.a3?.plans.length ?? 0} acciones y {deleteCandidate.evidenceCount} evidencias. Se conservarán los archivos y el historial.</p><label>Motivo del borrado<input value={deleteReason} onChange={event => setDeleteReason(event.target.value)} required /></label>{deleteError ? <p role="alert">{deleteError}</p> : null}<div><button className="button button-secondary" type="button" onClick={() => setDeleteCandidateId("")}>Cancelar</button><button className="button button-primary" type="button" disabled={!deleteReason.trim() || deleting} onClick={() => void confirmDelete()}>{deleting ? "Guardando…" : "Confirmar borrado lógico"}</button></div></section></div> : null}
+      {deleteCandidate ? <div className="corrective-delete-backdrop" role="presentation"><section role="dialog" aria-modal="true" aria-label="Confirmar borrado de análisis"><h3>Borrar {deleteCandidate.folio}</h3><p>{deleteCandidate.title}</p><p>{deleteCandidate.problem}</p><p>Relaciones: {deleteCandidate.relatedPartyId ? "cliente vinculado; " : ""}{deleteCandidate.qualityCaseId ? "reclamación vinculada; " : ""}{deleteCandidate.a3?.plans.length ?? 0} acciones y {deleteCandidate.evidenceCount} evidencias. Se conservarán los archivos y el historial.</p><label>Motivo del borrado<input value={deleteReason} onChange={event => setDeleteReason(event.target.value)} required /></label>{deleteError ? <p role="alert">{deleteError}</p> : null}<div><button data-window-dismiss="action" className="button button-secondary" type="button" onClick={() => setDeleteCandidateId("")}>Cancelar</button><button className="button button-primary" type="button" disabled={!deleteReason.trim() || deleting} onClick={() => void confirmDelete()}>{deleting ? "Guardando…" : "Confirmar borrado lógico"}</button></div></section></div> : null}
       {hardDeleteCandidate ? <div className="modal-backdrop" role="presentation"><section className="modal modal-compact" role="dialog" aria-modal="true" aria-labelledby="root2cause-hard-delete-title">
         <h3 id="root2cause-hard-delete-title">Eliminar acción correctiva definitivamente</h3>
         <dl><div><dt>Código AC</dt><dd>{hardDeleteCandidate.folio}</dd></div><div><dt>Tipo</dt><dd>{hardDeleteCandidate.source === "customer" ? "Externa" : hardDeleteCandidate.source === "audit" || hardDeleteCandidate.source === "sgc" ? "SGC" : "Interna"}</dd></div><div><dt>Cliente o proceso</dt><dd>{hardDeleteCandidate.relatedParty || hardDeleteCandidate.relatedPartyId || hardDeleteCandidate.processId || hardDeleteCandidate.area || "No especificado"}</dd></div></dl>
@@ -552,7 +552,7 @@ export function CorrectiveActionsModule({
         <label><span>Motivo de eliminación</span><textarea rows={3} maxLength={1000} value={deleteReason} onChange={(event) => setDeleteReason(event.target.value)} disabled={deleting} required /></label>
         <label><span>Escribe exactamente {hardDeleteCandidate.folio} para confirmar</span><input value={deleteFolioConfirmation} onChange={(event) => setDeleteFolioConfirmation(event.target.value)} disabled={deleting} autoComplete="off" /></label>
         {deleteError ? <p role="alert" className="inline-error"><ShieldAlert size={16} />{deleteError}</p> : null}
-        <div className="modal-actions"><button className="button button-secondary" type="button" disabled={deleting} onClick={() => setHardDeleteCandidateId("")}>Cancelar</button><button className="button button-danger" type="button" disabled={deleting || !deleteReason.trim() || deleteFolioConfirmation !== hardDeleteCandidate.folio || !hardDeleteEnabled || !hasHardDeletePermission} onClick={() => void confirmHardDelete()}>{deleting ? <LoaderCircle className="spin" size={16} /> : <Trash2 size={16} />}Eliminar definitivamente</button></div>
+        <div className="modal-actions"><button data-window-dismiss="action" className="button button-secondary" type="button" disabled={deleting} onClick={() => setHardDeleteCandidateId("")}>Cancelar</button><button className="button button-danger" type="button" disabled={deleting || !deleteReason.trim() || deleteFolioConfirmation !== hardDeleteCandidate.folio || !hardDeleteEnabled || !hasHardDeletePermission} onClick={() => void confirmHardDelete()}>{deleting ? <LoaderCircle className="spin" size={16} /> : <Trash2 size={16} />}Eliminar definitivamente</button></div>
       </section></div> : null}
     </>
   );

@@ -1,4 +1,6 @@
 "use client";
+
+import { confirmAction } from "@/lib/window-questions";
 import { useEffect, useState } from "react";
 import { SupplierActionEvidence } from "./supplier-action-evidence";
 import { invitationStatus, SupplierInvitationDialog, type PortalContact, type PortalInvitation } from "./supplier-invitation-dialog";
@@ -196,9 +198,9 @@ function CompanyPortal({
   async function issue(emails: string[], site: string, replaceId?: string): Promise<string[]> {
     if (
       !emails.length || busy || !data?.accessReady ||
-      !window.confirm(replaceId
+      !(await confirmAction(replaceId
         ? `¿Reemitir la invitación de ${emails[0]} e invalidar su enlace anterior?`
-        : "¿Crear invitaciones individuales para los contactos seleccionados?")
+        : "¿Crear invitaciones individuales para los contactos seleccionados?"))
     ) {
       return [];
     }
@@ -240,7 +242,7 @@ function CompanyPortal({
   }
   async function change(action: string, id: string) {
     if (
-      !window.confirm("¿Confirmar el cambio de acceso para este proveedor?")
+      !(await confirmAction("¿Confirmar el cambio de acceso para este proveedor?"))
     ) {
       return;
     }

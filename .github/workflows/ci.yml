@@ -140,6 +140,16 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Responsive windows, modules and external portals in isolated Chromium
+        run: |
+          npm install --prefix "$RUNNER_TEMP/iq-ux-tools" --no-audit --no-fund playwright@1.65.1
+          IQ_UX_TEST_TOOLS="$RUNNER_TEMP/iq-ux-tools" IQ_UX_CHROME=/usr/bin/google-chrome node scripts/test-responsive-windows.mjs
+
+      - name: Responsive windows and documents in WebKit
+        run: |
+          "$RUNNER_TEMP/iq-ux-tools/node_modules/.bin/playwright" install --with-deps webkit
+          IQ_UX_TEST_TOOLS="$RUNNER_TEMP/iq-ux-tools" IQ_UX_BROWSER=webkit node scripts/test-responsive-windows.mjs
+
       - name: Typecheck
         run: pnpm typecheck
 

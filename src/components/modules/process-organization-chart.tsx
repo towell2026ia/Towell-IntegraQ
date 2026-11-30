@@ -1,4 +1,7 @@
 "use client";
+import { ResponsiveImage } from "@/components/modules/document-fit";
+
+import { confirmAction, promptForValue } from "@/lib/window-questions";
 /* eslint-disable @next/next/no-img-element */
 
 import { AlertTriangle, Check, Eye, FileSpreadsheet, ImageIcon, LoaderCircle, Network, Plus, Trash2, Upload, X } from "lucide-react";
@@ -118,8 +121,8 @@ export function ProcessOrganizationChart({
   }
 
   async function removeCurrent() {
-    if (!source || !permissions.delete || !window.confirm("¿Deseas retirar el organigrama actual?")) return;
-    const reason = window.prompt("Motivo obligatorio para retirar el archivo del organigrama:")?.trim();
+    if (!source || !permissions.delete || !(await confirmAction("¿Deseas retirar el organigrama actual?"))) return;
+    const reason = (await promptForValue("Motivo obligatorio para retirar el archivo del organigrama:"))?.trim();
     if (!reason) {
       setFeedback("Retiro cancelado: debes indicar el motivo.");
       return;
@@ -150,11 +153,11 @@ export function ProcessOrganizationChart({
       {feedback ? <p className="organization-import-feedback" role="status">{feedback}</p> : null}
     </section>
 
-    {showImage && sourceUrl && source ? <div className="organization-image-backdrop" role="presentation" onMouseDown={() => setShowImage(false)}><section role="dialog" aria-modal="true" aria-label={`Organigrama de ${process.name}`} onMouseDown={(event) => event.stopPropagation()}><header><div><strong>{source.fileName}</strong><small>{process.name}</small></div><button className="icon-button" type="button" title="Cerrar" onClick={() => setShowImage(false)}><X size={18} /></button></header><div><img alt={`Organigrama completo de ${process.name}`} src={sourceUrl} /></div></section></div> : null}
+    {showImage && sourceUrl && source ? <div className="organization-image-backdrop" role="presentation" onMouseDown={() => setShowImage(false)}><section role="dialog" aria-modal="true" aria-label={`Organigrama de ${process.name}`} onMouseDown={(event) => event.stopPropagation()}><header><div><strong>{source.fileName}</strong><small>{process.name}</small></div><button data-window-dismiss="icon" className="icon-button" type="button" title="Cerrar" onClick={() => setShowImage(false)}><X size={18} /></button></header><div><ResponsiveImage alt={`Organigrama completo de ${process.name}`} src={sourceUrl} /></div></section></div> : null}
 
     {draft && file ? <div className="organization-modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget && !saving) setDraft(null); }}>
       <section className="organization-import-dialog" role="dialog" aria-modal="true" aria-labelledby="organization-import-title">
-        <header><span className="organization-import-icon">{file.type.startsWith("image/") ? <ImageIcon size={20} /> : <FileSpreadsheet size={20} />}</span><div><small>Interpretación previa</small><h3 id="organization-import-title">{file.name}</h3><p>{process.id} · {process.name} · Confianza {Math.round(draft.confidence * 100)}%</p></div><button type="button" disabled={saving} onClick={() => setDraft(null)} aria-label="Cerrar"><X size={18} /></button></header>
+        <header><span className="organization-import-icon">{file.type.startsWith("image/") ? <ImageIcon size={20} /> : <FileSpreadsheet size={20} />}</span><div><small>Interpretación previa</small><h3 id="organization-import-title">{file.name}</h3><p>{process.id} · {process.name} · Confianza {Math.round(draft.confidence * 100)}%</p></div><button data-window-dismiss="icon" type="button" disabled={saving} onClick={() => setDraft(null)} aria-label="Cerrar"><X size={18} /></button></header>
         <div className="organization-import-warnings">{draft.warnings.map((warning) => <span key={warning}><AlertTriangle size={14} />{warning}</span>)}</div>
         <div className="organization-import-summary"><span><Network size={16} /><strong>{rows.filter((row) => row.include).length}</strong> puestos por integrar</span><button className="button button-secondary" type="button" onClick={() => { const parent = positions.find((position) => position.id === ownerPositionId); setRows((current) => [...current, emptyReviewRow(process.name, ownerPositionId, parent?.level ?? 4)]); }}><Plus size={15} /> Agregar puesto</button></div>
         <div className="organization-import-table-wrap"><table className="organization-import-table"><thead><tr><th>Agregar</th><th>Puesto</th><th>Área</th><th>Nivel calculado</th><th>Reporta a</th><th /></tr></thead><tbody>{rows.map((row) => <tr key={row.clientId} className={row.include ? "selected" : ""}><td><input checked={row.include} onChange={(event) => updateRow(row.clientId, { include: event.target.checked })} type="checkbox" aria-label={`Integrar ${row.name || "puesto"}`} /></td><td><input value={row.name} onChange={(event) => updateRow(row.clientId, { name: event.target.value })} placeholder="Nombre del puesto" /></td><td><input value={row.branch} onChange={(event) => updateRow(row.clientId, { branch: event.target.value })} placeholder="Área" /></td><td><span className="organization-import-level">Nivel {row.level}</span></td><td><select value={row.parentRef} onChange={(event) => { const parentRef = event.target.value; const parent = parentRef.startsWith("draft:") ? rows.find((candidate) => candidate.clientId === parentRef.slice(6)) : positions.find((position) => position.id === parentRef); updateRow(row.clientId, { parentRef, level: parent ? parent.level + 1 : 1 }); }}><option value="">Máxima autoridad</option>{parentOptions.map((position) => <option key={position.id} value={position.id}>N{position.level} · {position.id} · {position.name}</option>)}{rows.filter((candidate) => candidate.clientId !== row.clientId && candidate.level < row.level && candidate.name.trim()).map((candidate) => <option key={candidate.clientId} value={`draft:${candidate.clientId}`}>Detectado · {candidate.name}</option>)}</select></td><td><button className="icon-button" type="button" onClick={() => setRows((current) => current.filter((candidate) => candidate.clientId !== row.clientId))} aria-label="Quitar puesto"><Trash2 size={15} /></button></td></tr>)}</tbody></table></div>
