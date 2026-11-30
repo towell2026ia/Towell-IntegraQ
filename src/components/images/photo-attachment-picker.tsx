@@ -1,4 +1,5 @@
 "use client";
+import { ResponsiveImage } from "@/components/modules/document-fit";
 /* eslint-disable @next/next/no-img-element -- Local blob previews; no external/public image optimizer. */
 import {useEffect,useRef,useState} from "react";
 import {preparePhoto,type PhotoPreparation} from "@/lib/images/prepare-photo";
@@ -117,6 +118,6 @@ export function PhotoAttachmentPicker({scope,disabled=false,onAccept,onPendingCh
  </>}
  <small>{Math.round(p.source.size/1024)} a {Math.round(p.file.size/1024)} KB · reducción {((1-p.file.size/p.source.size)*100).toFixed(1)} %</small><button type="button" disabled={blocked||p.file===p.source} onClick={()=>original(p)}>Conservar original de {p.source.name}</button><button type="button" disabled={blocked} onClick={()=>remove(p.key)}>Quitar {p.source.name}</button></li>)}</ul>
  {items.length?<><p>Revisa letras y defectos en «Comparar». Confirma las fotos antes de guardar el formulario; hasta entonces sólo están en este navegador.</p><button className="button button-secondary" type="button" disabled={blocked} onClick={()=>void accept()}>{confirmLabel} ({items.length})</button></>:null}
- {view?<dialog ref={dialog} className={styles.viewer} onClose={()=>setView(null)}><header><strong>{view.name}</strong><button type="button" onClick={()=>dialog.current?.close()}>Cerrar comparación</button></header><figure><figcaption>Archivo seleccionado para cargar</figcaption><img src={view.url} alt="Fotografía preparada completa"/></figure><figure><figcaption>Original local sin modificar</figcaption><img src={view.original} alt="Fotografía original completa"/></figure></dialog>:null}
+ {view?<dialog ref={dialog} className={styles.viewer} onClose={()=>setView(null)}><header><strong>{view.name}</strong><button data-window-dismiss="action" type="button" onClick={()=>dialog.current?.close()}>Cerrar comparación</button></header><figure><figcaption>Archivo seleccionado para cargar</figcaption><ResponsiveImage src={view.url} alt="Fotografía preparada completa"/></figure><figure><figcaption>Original local sin modificar</figcaption><ResponsiveImage src={view.original} alt="Fotografía original completa"/></figure></dialog>:null}
  </section>;
 }

@@ -5,9 +5,6 @@ import {
   ChevronRight,
   FileWarning,
   LoaderCircle,
-  Maximize2,
-  ZoomIn,
-  ZoomOut,
 } from "lucide-react";
 import {
   forwardRef,
@@ -16,8 +13,11 @@ import {
   useRef,
   useState,
 } from "react";
-import type { PDFDocumentProxy } from "pdfjs-dist";
+import type { PDFDocumentLoadingTask, PDFDocumentProxy } from "pdfjs-dist";
 import { ContinuousPdfPages } from "./continuous-pdf-pages";
+import { FitSurface, ZoomControls, type FitMode } from "./document-fit";
+import { WordPages } from "./word-pages";
+import "./document-fit.css";
 import continuousStyles from "./continuous-pdf-pages.module.css";
 
 import type { ControlledDocumentVersion } from "@/lib/document-control-data";
@@ -35,6 +35,7 @@ interface DocumentPreviewViewerProps {
   version: ControlledDocumentVersion;
   onReadyChange: (ready: boolean) => void;
   sourceUrl?: () => Promise<string | null>;
+  printSourceUrl?: () => Promise<string | null>;
   verifyBytes?: (bytes: ArrayBuffer) => Promise<void>;
   pdfLayout?: "single-page" | "continuous";
 }
@@ -42,7 +43,7 @@ interface DocumentPreviewViewerProps {
 type PreviewKind = "pdf" | "document" | "spreadsheet" | "image";
 
 const spreadsheetExtensions = new Set(["xlsx", "xls", "xlsm", "xlsb"]);
-const imageExtensions = new Set(["png", "jpg", "jpeg", "webp"]);
+const imageExtensions = new Set(["png", "jpg", "jpeg", "webp", "gif", "avif", "bmp", "ico", "svg"]);
 
 function fileExtension(fileName: string) {
   return fileName.split(".").at(-1)?.toLocaleLowerCase("en-US") ?? "";
@@ -66,11 +67,13 @@ export function triggerDownload(blob: Blob, fileName: string) {
 export const DocumentPreviewViewer = forwardRef<
   DocumentPreviewViewerHandle,
   DocumentPreviewViewerProps
->(function DocumentPreviewViewer({ code, version, onReadyChange, sourceUrl, verifyBytes, pdfLayout = "single-page" }, ref) {
+>(function DocumentPreviewViewer({ code, version, onReadyChange, sourceUrl, printSourceUrl, verifyBytes, pdfLayout = "single-page" }, ref) {
   const [kind, setKind] = useState<PreviewKind | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [documentHtml, setDocumentHtml] = useState("");
+  const [wordBytes, setWordBytes] = useState<ArrayBuffer | null>(null);
+  const [wordPageHeight, setWordPageHeight] = useState(0);
+  const [fit, setFit] = useState<FitMode>(pdfLayout === "continuous" ? "width" : "page");
   const [sheets, setSheets] = useState<SpreadsheetSheet[]>([]);
   const [spreadsheetUtils, setSpreadsheetUtils] = useState<typeof XLSXType.utils | null>(null);
   const [activeSheet, setActiveSheet] = useState("");
@@ -78,53 +81,54 @@ export const DocumentPreviewViewer = forwardRef<
   const [sheetColumnStart, setSheetColumnStart] = useState(0);
   const [imageUrl, setImageUrl] = useState("");
   const [pdfDocument, setPdfDocument] = useState<PDFDocumentProxy | null>(null);
+  const [printLayout, setPrintLayout] = useState(false);
+  const canShowPrintLayout = isSpreadsheetFileName(version.fileName) && (Boolean(printSourceUrl) || (!sourceUrl && version.previewStatus === "ready" && Boolean(version.previewPath)));
   const [pdfPage, setPdfPage] = useState(1);
-  const [pdfRendering, setPdfRendering] = useState(false);
   const [pdfZoom, setPdfZoom] = useState(1);
   const sourceBytesRef = useRef<ArrayBuffer | null>(null);
   const previewSurfaceRef = useRef<HTMLDivElement>(null);
-  const pdfCanvasRef = useRef<HTMLCanvasElement>(null);
+
 
   useEffect(() => {
     let active = true;
     let localImageUrl = "";
-    let loadedPdf: PDFDocumentProxy | null = null;
+    let pdfTask: PDFDocumentLoadingTask | undefined;
+    const controller = new AbortController();
     onReadyChange(false);
-    setLoading(true);
+    setLoading(true); setPdfZoom(1); setFit(pdfLayout === "continuous" ? "width" : "page"); setWordPageHeight(0); setWordBytes(null);
     setError("");
 
     void (async () => {
       const spreadsheetOriginal = isSpreadsheetFileName(version.fileName);
-      const normalizedPreview = !spreadsheetOriginal && version.previewStatus === "ready" && Boolean(version.previewPath);
-      const signedUrl = sourceUrl
-        ? await sourceUrl()
+      const normalizedPreview = spreadsheetOriginal ? canShowPrintLayout && printLayout : version.previewStatus === "ready" && Boolean(version.previewPath);
+      const resolveSource = spreadsheetOriginal && normalizedPreview && printSourceUrl ? printSourceUrl : sourceUrl;
+      const signedUrl = resolveSource
+        ? await resolveSource()
         : await getControlledDocumentDownloadUrl(version, normalizedPreview ? "preview" : "original");
       if (!signedUrl) throw new Error("Este registro todavía no tiene un archivo consultable.");
-      const response = await fetch(signedUrl, { cache: "no-store" });
+      const response = await fetch(signedUrl, { cache: "no-store", signal: controller.signal });
       if (!response.ok) throw new Error("No fue posible abrir el archivo privado.");
       const bytes = await response.arrayBuffer();
       if (!active) return;
       if (verifyBytes) await verifyBytes(bytes);
       if (!active) return;
       sourceBytesRef.current = bytes;
-      const extension = normalizedPreview ? "pdf" : fileExtension(version.fileName);
+      // Some authorized preview endpoints return a normalized PDF for an Office file.
+      const hasPdfHeader = new TextDecoder().decode(bytes.slice(0, 5)) === "%PDF-";
+      const extension = normalizedPreview || hasPdfHeader ? "pdf" : fileExtension(version.fileName);
 
       if (extension === "pdf") {
         const pdfjs = await import("pdfjs-dist");
         pdfjs.GlobalWorkerOptions.workerSrc = "/pdf.worker.min.mjs";
-        loadedPdf = await pdfjs.getDocument({ data: bytes.slice(0) }).promise;
+        if (!active) return;
+        pdfTask = pdfjs.getDocument({ data: bytes.slice(0) });
+        const loadedPdf = await pdfTask.promise;
         if (!active) return;
         setPdfDocument(loadedPdf);
         setPdfPage(1);
         setKind("pdf");
       } else if (extension === "docx") {
-        const [{ default: mammoth }, { default: DOMPurify }] = await Promise.all([
-          import("mammoth"),
-          import("dompurify"),
-        ]);
-        const result = await mammoth.convertToHtml({ arrayBuffer: bytes.slice(0) });
-        if (!active) return;
-        setDocumentHtml(DOMPurify.sanitize(result.value));
+        setWordBytes(bytes);
         setKind("document");
       } else if (spreadsheetExtensions.has(extension)) {
         const XLSX = await import("xlsx");
@@ -138,7 +142,7 @@ export const DocumentPreviewViewer = forwardRef<
         setKind("spreadsheet");
       } else if (imageExtensions.has(extension)) {
         localImageUrl = URL.createObjectURL(new Blob([bytes], {
-          type: version.mimeType || `image/${extension === "jpg" ? "jpeg" : extension}`,
+          type: response.headers.get("content-type")?.startsWith("image/") ? response.headers.get("content-type")! : version.mimeType || `image/${extension === "jpg" ? "jpeg" : extension === "svg" ? "svg+xml" : extension}`,
         }));
         setImageUrl(localImageUrl);
         setKind("image");
@@ -158,48 +162,28 @@ export const DocumentPreviewViewer = forwardRef<
       active = false;
       sourceBytesRef.current = null;
       if (localImageUrl) URL.revokeObjectURL(localImageUrl);
-      if (loadedPdf) void loadedPdf.cleanup();
+      controller.abort();
+      if (pdfTask) void pdfTask.destroy().catch(() => {});
     };
-  }, [onReadyChange, sourceUrl, verifyBytes, version]);
+  }, [onReadyChange, sourceUrl, printSourceUrl, verifyBytes, version, pdfLayout, canShowPrintLayout, printLayout]);
 
-  useEffect(() => {
-    if (pdfLayout !== "single-page" || !pdfDocument || !pdfCanvasRef.current) return;
-    let active = true;
-    setPdfRendering(true);
-    void pdfDocument.getPage(pdfPage).then(async (page) => {
-      if (!active || !pdfCanvasRef.current) return;
-      const viewport = page.getViewport({ scale: 1.35 * pdfZoom });
-      const canvas = pdfCanvasRef.current;
-      const context = canvas.getContext("2d");
-      if (!context) return;
-      canvas.width = viewport.width;
-      canvas.height = viewport.height;
-      await page.render({ canvas, canvasContext: context, viewport }).promise;
-      if (active) setPdfRendering(false);
-    }).catch((renderError) => {
-      if (active) {
-        setPdfRendering(false);
-        setError(renderError instanceof Error ? renderError.message : "No fue posible mostrar esta página.");
-      }
-    });
-    return () => {
-      active = false;
-    };
-  }, [pdfDocument, pdfPage, pdfZoom, pdfLayout]);
+
 
   async function capturePreview() {
     const surface = previewSurfaceRef.current;
     if (!surface) throw new Error("La vista todavía no está lista.");
     const { default: html2canvas } = await import("html2canvas");
-    return html2canvas(surface, {
+    const original = surface.querySelector("iframe")?.contentDocument?.querySelector("main") ?? surface;
+    return html2canvas(original, {
       backgroundColor: "#ffffff",
       logging: false,
       scale: 1.5,
       useCORS: true,
-      width: surface.scrollWidth,
-      height: surface.scrollHeight,
-      windowWidth: surface.scrollWidth,
-      windowHeight: surface.scrollHeight,
+      onclone: (_doc, cloned) => { cloned.style.transform = "none"; },
+      width: original.scrollWidth,
+      height: original.scrollHeight,
+      windowWidth: original.scrollWidth,
+      windowHeight: original.scrollHeight,
     });
   }
 
@@ -249,6 +233,7 @@ export const DocumentPreviewViewer = forwardRef<
 
   return (
     <section className={`secure-document-viewer ${pdfLayout === "continuous" ? continuousStyles.continuousViewer : ""}`} aria-busy={loading}>
+      {canShowPrintLayout && <nav className="secure-preview-navigation" aria-label="Vista del libro"><button type="button" aria-pressed={!printLayout} onClick={() => setPrintLayout(false)}>Hojas del libro</button><button type="button" aria-pressed={printLayout} onClick={() => setPrintLayout(true)}>Páginas de impresión</button></nav>}
       {loading ? (
         <div className="secure-document-state"><LoaderCircle className="spin" size={28} /><strong>Generando vista de solo lectura</strong><span>El archivo original permanece protegido.</span></div>
       ) : null}
@@ -263,13 +248,10 @@ export const DocumentPreviewViewer = forwardRef<
               <button type="button" disabled={pdfPage <= 1} onClick={() => setPdfPage((page) => Math.max(1, page - 1))}><ChevronLeft size={15} /> Anterior</button>
               <span>Página {pdfPage} de {pdfDocument.numPages}</span>
               <button type="button" disabled={pdfPage >= pdfDocument.numPages} onClick={() => setPdfPage((page) => Math.min(pdfDocument.numPages, page + 1))}>Siguiente <ChevronRight size={15} /></button></>}
-              <button type="button" onClick={() => setPdfZoom((value) => Math.max(.5, value - .25))}><ZoomOut size={15} /> Zoom -</button>
-              <span>{Math.round(pdfZoom * 100)}%</span>
-              <button type="button" onClick={() => setPdfZoom((value) => Math.min(3, value + .25))}><ZoomIn size={15} /> Zoom +</button>
-              <button type="button" onClick={() => setPdfZoom(pdfLayout === "continuous" ? 1 : 1.45)}><Maximize2 size={15} /> Ajustar ancho</button>
-              {pdfLayout === "single-page" ? <button type="button" onClick={() => setPdfZoom(.85)}><Maximize2 size={15} /> Ajustar página</button> : null}
+
             </nav>
           ) : null}
+          <ZoomControls zoom={pdfZoom} changeZoom={setPdfZoom} fit={mode => { setFit(mode); setPdfZoom(1); }} />
           {kind !== "spreadsheet" && version.previewStatus && version.previewStatus !== "not_required" ? <div className={`document-preview-processing ${version.previewStatus}`}><strong>{version.previewStatus === "ready" ? "Preview PDF normalizado" : version.previewStatus === "processing" ? "Procesando preview" : version.previewStatus === "error" ? "Error de conversión" : "Sin procesar"}</strong><span>{version.previewStatus === "ready" ? "La orientación y paginación provienen del motor documental." : version.previewError || "Se muestra una vista provisional. El original permanece disponible."}</span></div> : null}
           {kind === "spreadsheet" ? (
             <nav className="secure-preview-navigation secure-sheet-tabs" aria-label="Hojas del libro">
@@ -284,10 +266,10 @@ export const DocumentPreviewViewer = forwardRef<
             <span>Columnas {sheetColumnStart + 1}–{Math.min(selectedSheet.columnCount, sheetColumnStart + SPREADSHEET_PAGE_COLUMNS)} de {selectedSheet.columnCount}</span>
             <button type="button" disabled={sheetColumnStart + SPREADSHEET_PAGE_COLUMNS >= selectedSheet.columnCount} onClick={() => setSheetColumnStart(value => value + SPREADSHEET_PAGE_COLUMNS)}>Columnas siguientes</button>
           </nav> : null}
-          <div className={`secure-preview-viewport secure-preview-${kind}`}>
-            <div className="secure-preview-surface" ref={previewSurfaceRef}>
-              {kind === "pdf" && pdfDocument ? pdfLayout === "continuous" ? <ContinuousPdfPages document={pdfDocument} zoom={pdfZoom} /> : <canvas aria-label={`Página ${pdfPage}`} className={pdfRendering ? "rendering" : ""} ref={pdfCanvasRef} /> : null}
-              {kind === "document" ? <article className="secure-docx-content" dangerouslySetInnerHTML={{ __html: documentHtml }} /> : null}
+          {kind === "pdf" && pdfDocument ? <div className="iq-pdf-viewport" role="region" aria-label="Contenido del PDF" tabIndex={0}><div className="secure-preview-surface" ref={previewSurfaceRef}>
+            <ContinuousPdfPages document={pdfDocument} zoom={pdfZoom} fit={fit} pageNumber={pdfLayout === "single-page" ? pdfPage : undefined}/>
+          </div></div> : <FitSurface mode={fit} zoom={pdfZoom} surface={previewSurfaceRef} pageHeight={kind === "document" ? wordPageHeight : undefined}>
+              {kind === "document" && wordBytes && <WordPages bytes={wordBytes} onHeight={setWordPageHeight} onError={setError} />}
               {kind === "spreadsheet" && sheetPage ? (
                 <div className="secure-sheet-content">
                   <table>
@@ -308,8 +290,7 @@ export const DocumentPreviewViewer = forwardRef<
               {/* La fuente es un blob privado generado en memoria; next/image no puede optimizarlo. */}
               {/* eslint-disable-next-line @next/next/no-img-element */}
               {kind === "image" ? <img alt={`Vista de ${version.fileName}`} src={imageUrl} /> : null}
-            </div>
-          </div>
+          </FitSurface>}
         </>
       ) : null}
     </section>

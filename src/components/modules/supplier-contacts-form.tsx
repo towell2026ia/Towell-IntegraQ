@@ -1,5 +1,7 @@
 "use client";
 
+import { confirmAction } from "@/lib/window-questions";
+
 import { useEffect, useState, type FormEvent } from "react";
 import { X } from "lucide-react";
 import { auditCommand } from "@/lib/supplier-audits/client";
@@ -42,7 +44,7 @@ export function SupplierContactsForm({ supplier, contacts, canPublish, onClose, 
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false), [error, setError] = useState(""), [dirty, setDirty] = useState(false);
   useEffect(() => { if (!dirty) return; const warn = (event: BeforeUnloadEvent) => event.preventDefault(); window.addEventListener("beforeunload", warn); return () => window.removeEventListener("beforeunload", warn); }, [dirty]);
-  const close = () => { if (!busy && (!dirty || window.confirm("¿Cerrar sin guardar los contactos?"))) onClose(); };
+  const close = async () => { if (!busy && (!dirty || (await confirmAction("¿Cerrar sin guardar los contactos?")))) onClose(); };
   function update(id: string, patch: Partial<SupplierContactEntry>) {
     setEntries(current => current.map(entry => entry.id === id ? { ...entry, ...patch } : entry));
     if (canPublish && visibility(id) && Object.keys(patch).some(key => key !== "notifyRncp")) changeVisibility(id, null);
@@ -67,7 +69,7 @@ export function SupplierContactsForm({ supplier, contacts, canPublish, onClose, 
     finally { setBusy(false); }
   }
   return <div className={styles.backdrop} role="presentation"><section role="dialog" aria-modal="true" aria-label={`Contactos · ${supplier.code}`} className={styles.dialog}>
-    <header><h3>Contactos · {supplier.code}</h3><button className="icon-button" type="button" aria-label="Cerrar" disabled={busy} onClick={close}><X size={18} /></button></header>
+    <header><h3>Contactos · {supplier.code}</h3><button data-window-dismiss="icon" className="icon-button" type="button" aria-label="Cerrar" disabled={busy} onClick={close}><X size={18} /></button></header>
     <div className={styles.body}><form onSubmit={submit} data-dirty={dirty}>
       <p>{supplier.name} · Los datos históricos se conservan. Seleccionar un destinatario no verifica su correo ni envía notificaciones.</p>
       {contacts.notes ? <p>Observaciones históricas: {contacts.notes}</p> : null}

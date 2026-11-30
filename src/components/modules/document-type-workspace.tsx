@@ -1,5 +1,7 @@
 "use client";
 
+import { showNotice } from "@/lib/window-questions";
+
 import {
   ArrowLeft, Check, Clock3, Download, Eye, FileImage, FileText,
   History, LayoutDashboard, MoreVertical, Pencil, RotateCcw, Send, ShieldCheck,
@@ -96,7 +98,7 @@ export function DocumentTypeWorkspace({
       onChangeDocument(await loadStoredControlledDocument(document.id));
       announce("Versión aprobada y publicada correctamente.");
     } catch (error) {
-      window.alert(error instanceof Error ? error.message : "No fue posible autorizar el documento.");
+      await showNotice(error instanceof Error ? error.message : "No fue posible autorizar el documento.");
     } finally { setReviewingId(null); }
   }
 
@@ -117,7 +119,7 @@ export function DocumentTypeWorkspace({
       onChangeDocument(submitDocumentVersion(document, now()));
       announce("Versión enviada a validación.");
     } catch (error) {
-      window.alert(error instanceof Error ? error.message : "No fue posible enviar la versión.");
+      await showNotice(error instanceof Error ? error.message : "No fue posible enviar la versión.");
     }
   }
 
@@ -247,7 +249,7 @@ function LifecycleReasonModal({ mode, document, documents, onClose, onConfirm }:
 function DocumentPreviewModal({ document, canDownload, onClose }: { document: ControlledDocument; canDownload: boolean; onClose: () => void }) {
   const version = getWorkingVersion(document); const viewerRef = useRef<DocumentPreviewViewerHandle>(null); const [previewReady, setPreviewReady] = useState(false); const [exporting, setExporting] = useState<"image" | "pdf" | "original" | null>(null); const [downloadError, setDownloadError] = useState(""); if (!version) return null;
   const spreadsheet = isSpreadsheetFileName(version.fileName);
-  async function exportPreview(format: "image" | "pdf") { if (!viewerRef.current || exporting) return; setExporting(format); try { if (format === "image") await viewerRef.current.downloadImage(); if (format === "pdf") await viewerRef.current.downloadPdf(); } catch (error) { window.alert(error instanceof Error ? error.message : "No fue posible exportar la vista."); } finally { setExporting(null); } }
+  async function exportPreview(format: "image" | "pdf") { if (!viewerRef.current || exporting) return; setExporting(format); try { if (format === "image") await viewerRef.current.downloadImage(); if (format === "pdf") await viewerRef.current.downloadPdf(); } catch (error) { await showNotice(error instanceof Error ? error.message : "No fue posible exportar la vista."); } finally { setExporting(null); } }
   async function downloadOriginal() {
     if (exporting) return;
     setExporting("original");
@@ -325,7 +327,7 @@ function RejectDocumentModal({ document, onClose, onReject }: { document: Contro
   return <ModalShell title="Rechazar revisión" eyebrow={document.code} onClose={onClose} className="document-reject-modal"><form onSubmit={(event) => { event.preventDefault(); if (!reason.trim() || submitting) return; setSubmitting(true); setRejectError(""); void onReject(reason).catch((error) => { setRejectError(error instanceof Error ? error.message : "No fue posible rechazar el documento."); setSubmitting(false); }); }}><div className="document-reject-copy"><ShieldCheck size={21} /><p>La revisión regresará al responsable de carga. La versión vigente, si existe, no cambia.</p></div><label>Observación obligatoria<textarea required value={reason} onChange={(event) => setReason(event.target.value)} placeholder="Indica qué debe corregirse antes de volver a validar" /></label>{rejectError ? <p className="document-upload-error" role="alert">{rejectError}</p> : null}<footer><button className="button button-secondary" type="button" onClick={onClose} disabled={submitting}>Cancelar</button><button className="button document-reject-button" type="submit" disabled={!reason.trim() || submitting}><XCircle size={16} /> {submitting ? "Rechazando…" : "Rechazar"}</button></footer></form></ModalShell>;
 }
 
-function ModalShell({ title, eyebrow, onClose, className, children }: { title: string; eyebrow: string; onClose: () => void; className: string; children: React.ReactNode }) { return <div className="quality-modal-backdrop" role="presentation" onMouseDown={onClose}><section className={`quality-modal ${className}`} role="dialog" aria-modal="true" aria-label={title} onMouseDown={(event) => event.stopPropagation()}><header><div><span>{eyebrow}</span><h3>{title}</h3></div><button className="icon-button" type="button" title="Cerrar" aria-label="Cerrar" onClick={onClose}><X size={17} /></button></header>{children}</section></div>; }
+function ModalShell({ title, eyebrow, onClose, className, children }: { title: string; eyebrow: string; onClose: () => void; className: string; children: React.ReactNode }) { return <div className="quality-modal-backdrop" role="presentation" onMouseDown={onClose}><section className={`quality-modal ${className}`} role="dialog" aria-modal="true" aria-label={title} onMouseDown={(event) => event.stopPropagation()}><header><div><span>{eyebrow}</span><h3>{title}</h3></div><button data-window-dismiss="icon" className="icon-button" type="button" title="Cerrar" aria-label="Cerrar" onClick={onClose}><X size={17} /></button></header>{children}</section></div>; }
 function ModalFooter({ onClose, submitting, submitLabel, icon, disabled, danger = false }: { onClose: () => void; submitting: boolean; submitLabel: string; icon: React.ReactNode; disabled?: boolean; danger?: boolean }) { return <footer><button className="button button-secondary" type="button" onClick={onClose} disabled={submitting}>Cancelar</button><button className={`button ${danger ? "document-reject-button" : "button-primary"}`} type="submit" disabled={submitting || disabled}>{icon} {submitLabel}</button></footer>; }
 function formatDate(value: string) { return dateFormatter.format(new Date(value)); }
 function now() { return new Date().toISOString(); }

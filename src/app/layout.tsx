@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 
 import "@/app/globals.css";
+import { ResponsiveWindows } from "@/components/windows/responsive-windows";
 
 export const metadata: Metadata = {
   title: "IntegraQ",
@@ -24,7 +25,7 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="es">
-      <body>{children}</body>
+      <body>{children}<ResponsiveWindows /></body>
     </html>
   );
 }

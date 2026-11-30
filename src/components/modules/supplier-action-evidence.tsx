@@ -1,4 +1,8 @@
 "use client";
+import { useFilePreview } from "./file-preview-dialog";
+
+
+import { confirmAction } from "@/lib/window-questions";
 import { Download, Eye, Paperclip } from "lucide-react";
 import {
   supplierFileTypes,
@@ -80,6 +84,7 @@ export function SupplierActionEvidence({
       setBusy(false);
     }
   }
+  const preview = useFilePreview();
   async function file(item: Item, download: boolean) {
     try {
       const r = await checked<{ url: string }>(
@@ -94,6 +99,7 @@ export function SupplierActionEvidence({
           { cache: "no-store" },
         ),
       );
+      if (!download) { preview.show({ name: item.name, url: r.url }); return; }
       const a = document.createElement("a");
       a.href = r.url;
       a.target = "_blank";
@@ -105,18 +111,16 @@ export function SupplierActionEvidence({
     }
   }
   return (
-    <section className={css.evidenceSection}>
+    <section className={css.evidenceSection}>{preview.dialog}
       <div className={css.auditControls}>
         <button
           className="button button-secondary"
           disabled={busy}
           aria-expanded={open}
-          onClick={() => {
+          onClick={async () => {
             if (
               open && files.length &&
-              !window.confirm(
-                "¿Descartar los archivos pendientes al cerrar las evidencias?",
-              )
+              !(await confirmAction("¿Descartar los archivos pendientes al cerrar las evidencias?"))
             ) return;
             if (open) setFiles([]);
             setRows(null);

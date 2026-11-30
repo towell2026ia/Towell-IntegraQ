@@ -1,4 +1,6 @@
 "use client";
+
+import { confirmAction } from "@/lib/window-questions";
 import { useContinuityState, useNavigationScroll } from "@/components/workspace-continuity";
 import { continuityIdentity, sessionAccessKey, readContinuity, writeContinuity, confirmLeaving, hasUnsavedChanges, listenForBackgroundRefresh, traceContinuity } from "@/lib/workspace-continuity";
 
@@ -342,7 +344,7 @@ export function IntegraQWorkspace({
     };
 
     syncModuleFromHash();
-    const onHashChange=()=>{if(!confirmLeaving()){const saved=readContinuity<string>(continuityIdentity(session),sessionAccessKey(session),"navigation:module");window.history.replaceState(null,"",`#${saved??getDefaultModuleForSession(session)}`);return;}syncModuleFromHash();};
+    const onHashChange=async ()=>{if(!(await confirmLeaving())){const saved=readContinuity<string>(continuityIdentity(session),sessionAccessKey(session),"navigation:module");window.history.replaceState(null,"",`#${saved??getDefaultModuleForSession(session)}`);return;}syncModuleFromHash();};
     window.addEventListener("hashchange", onHashChange);
     return () => window.removeEventListener("hashchange", onHashChange);
   }, [session,setActiveModule,setReviewVisit]);
@@ -593,8 +595,8 @@ export function IntegraQWorkspace({
 
   const changeModule = async (module: WorkspaceModuleId, targetId?: string, origin?: ReviewSection | "menu", year?: number, beforeOpen?: () => void) => {
     if (visit && !hasUnsavedChanges() && editedForm.current?.isConnected
-      && !window.confirm("Hay cambios sin guardar. ¿Deseas salir de esta vista?")) return;
-    if (!confirmLeaving()) return;
+      && !(await confirmAction("Hay cambios sin guardar. ¿Deseas salir de esta vista?"))) return;
+    if (!(await confirmLeaving())) return;
     const sequence = ++navigationSequence.current;
     const hash = window.location.hash;
     setReviewNotice("");
@@ -733,7 +735,8 @@ export function IntegraQWorkspace({
                 <Bell size={19} />{homeDashboard.alerts.length ? <span aria-label={`${homeDashboard.alerts.length} notificaciones`}>{homeDashboard.alerts.length}</span> : null}
               </button>
               {notificationsOpen ? (
-                <div className="notification-popover">
+                <div className="notification-popover" role="dialog" aria-label="Notificaciones">
+                  <button data-window-dismiss="icon" type="button" aria-label="Cerrar" onClick={() => setNotificationsOpen(false)}><X size={18}/></button>
                   <div className="popover-heading"><strong>Notificaciones</strong><small>{homeDashboard.alerts.length} pendientes</small></div>
                   {homeDashboard.alerts.slice(0, 5).map((alert) => (
                     <button key={alert.id} type="button" onClick={() => changeModule(alert.module, alert.targetId, "menu")}><AlertTriangle size={16} /><span><strong>{alert.title}</strong><small>{alert.alertType} · {alert.moduleLabel}</small></span></button>

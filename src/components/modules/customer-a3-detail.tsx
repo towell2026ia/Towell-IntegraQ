@@ -1,4 +1,6 @@
 "use client";
+import { useFilePreview } from "./file-preview-dialog";
+
 import {useEffect,useState} from "react";
 import {readCustomerLink} from "@/lib/customer-portal-link-client";
 
@@ -18,18 +20,16 @@ export function CustomerA3Detail({id,accessKey,back}:{id:string;accessKey?:strin
     }).catch(()=>{if(!controller.signal.aborted)setError("Expediente no disponible.");});
     return ()=>controller.abort();
   },[path,accessKey]);
+  const preview = useFilePreview();
   async function openEvidence(fileId:string) {
-    const tab=window.open("about:blank","_blank");
-    if(!tab){setError("Permite abrir una pestaña para consultar el archivo.");return;}
-    tab.opener=null;
     try{
       const r=await read(path+"/evidence/"+encodeURIComponent(fileId),accessKey);
       if(!r.ok)throw new Error();
       const {url}=await r.json();if(new URL(url).protocol!=="https:")throw new Error();
-      tab.location.replace(url);
-    }catch{tab.close();setError("Evidencia no disponible.");}
+      preview.show({ name: item?.evidence.find(file => file.id === fileId)?.name || "Evidencia", url });
+    }catch{setError("Evidencia no disponible.");}
   }
-  return <section className="party-detail-section"><button className="button button-secondary" type="button" onClick={back}>Volver a Mis análisis A3</button>
+  return <section className="party-detail-section">{preview.dialog}<button className="button button-secondary" type="button" onClick={back}>Volver a Mis análisis A3</button>
     {error && <p role="alert">{error}</p>}{!item && !error && <p role="status">Consultando expediente…</p>}
     {item && <><header><code>{item.folio}</code><h3>{item.title}</h3></header>
       <p>{item.problem}</p><dl>{[["Área",item.area],["Tipo de evento",item.eventType],["Causa raíz",item.rootCause],["Causa de no detección",item.nonDetection],

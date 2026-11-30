@@ -1,5 +1,7 @@
 "use client";
 
+import { promptForValue, showNotice } from "@/lib/window-questions";
+
 import {
   Archive,
   ArrowDownToLine,
@@ -88,20 +90,20 @@ export function GeneralInformationModule({ session }: { session: ActiveSession }
   }
 
   async function createFolder() {
-    const name = window.prompt(currentFolder ? `Nombre de la subcarpeta dentro de ${currentFolder.name}:` : "Nombre de la nueva carpeta:");
+    const name = await promptForValue(currentFolder ? `Nombre de la subcarpeta dentro de ${currentFolder.name}:` : "Nombre de la nueva carpeta:");
     if (!name?.trim()) return;
-    const description = window.prompt("Descripción opcional:") || undefined;
+    const description = (await promptForValue("Descripción opcional:")) || undefined;
     await mutate(() => addGeneralInformationFolder({ name, description, parentFolderId: currentFolderId }), "Carpeta creada.");
   }
 
   async function renameFolder(folder: GeneralInformationFolder) {
-    const name = window.prompt("Nuevo nombre:", folder.name);
+    const name = await promptForValue("Nuevo nombre:", folder.name);
     if (!name?.trim()) return;
     await mutate(() => patchGeneralInformation({ entity: "folder", action: "rename", id: folder.id, name, description: folder.description }), "Carpeta actualizada.");
   }
 
   async function moveFolder(folder: GeneralInformationFolder) {
-    const destination = chooseFolder(activeFolders.filter((candidate) => candidate.id !== folder.id), "Mover carpeta a (escribe el nombre; vacío = raíz):");
+    const destination = await chooseFolder(activeFolders.filter((candidate) => candidate.id !== folder.id), "Mover carpeta a (escribe el nombre; vacío = raíz):");
     if (destination === undefined) return;
     await mutate(() => patchGeneralInformation({ entity: "folder", action: "move", id: folder.id, parentFolderId: destination }), "Carpeta movida.");
   }
@@ -111,23 +113,23 @@ export function GeneralInformationModule({ session }: { session: ActiveSession }
       await mutate(() => patchGeneralInformation({ entity: "folder", action: "archive", id: folder.id }), "Carpeta archivada.");
       return;
     }
-    const reason = window.prompt("Motivo de eliminación lógica:");
+    const reason = await promptForValue("Motivo de eliminación lógica:");
     if (!reason?.trim()) return;
     await mutate(() => patchGeneralInformation({ entity: "folder", action: "delete", id: folder.id, reason }), "Carpeta enviada a Eliminados.");
   }
 
   async function editDocument(document: GeneralInformationDocument) {
-    const name = window.prompt("Nombre:", document.name);
+    const name = await promptForValue("Nombre:", document.name);
     if (!name?.trim()) return;
-    const reference = window.prompt("Referencia: internal o external", document.referenceType);
+    const reference = await promptForValue("Referencia: internal o external", document.referenceType);
     if (reference !== "internal" && reference !== "external") return;
-    const validity = window.prompt("Vigencia: current o not_current", document.validityStatus);
+    const validity = await promptForValue("Vigencia: current o not_current", document.validityStatus);
     if (validity !== "current" && validity !== "not_current") return;
-    const externalOrigin = reference === "external" ? window.prompt("Origen externo (opcional):", document.externalOrigin || "") || "" : "";
-    const description = window.prompt("Descripción (opcional):", document.description || "") || "";
-    const observations = window.prompt("Observaciones (opcional):", document.observations || "") || "";
-    const validFrom = window.prompt("Vigente desde (AAAA-MM-DD, opcional):", document.validFrom || "") || "";
-    const validUntil = window.prompt("Vigente hasta (AAAA-MM-DD, opcional):", document.validUntil || "") || "";
+    const externalOrigin = reference === "external" ? (await promptForValue("Origen externo (opcional):", document.externalOrigin || "")) || "" : "";
+    const description = (await promptForValue("Descripción (opcional):", document.description || "")) || "";
+    const observations = (await promptForValue("Observaciones (opcional):", document.observations || "")) || "";
+    const validFrom = (await promptForValue("Vigente desde (AAAA-MM-DD, opcional):", document.validFrom || "")) || "";
+    const validUntil = (await promptForValue("Vigente hasta (AAAA-MM-DD, opcional):", document.validUntil || "")) || "";
     await mutate(() => patchGeneralInformation({
       entity: "document",
       action: "update",
@@ -144,13 +146,13 @@ export function GeneralInformationModule({ session }: { session: ActiveSession }
   }
 
   async function moveDocument(document: GeneralInformationDocument) {
-    const folderId = chooseFolder(activeFolders, "Mover documento a la carpeta (escribe el nombre):");
+    const folderId = await chooseFolder(activeFolders, "Mover documento a la carpeta (escribe el nombre):");
     if (!folderId) return;
     await mutate(() => patchGeneralInformation({ entity: "document", action: "move", id: document.id, folderId }), "Documento movido.");
   }
 
   async function removeDocument(document: GeneralInformationDocument) {
-    const reason = window.prompt("Motivo de eliminación lógica:");
+    const reason = await promptForValue("Motivo de eliminación lógica:");
     if (!reason?.trim()) return;
     await mutate(() => patchGeneralInformation({ entity: "document", action: "delete", id: document.id, reason }), "Documento enviado a Eliminados.");
   }
@@ -280,16 +282,16 @@ function UploadDialog({ currentFolderId, folders, mode, replace, onClose, onComp
     setMetadata((rows) => rows.map((row) => ({ ...row, ...changes })));
   }
 
-  function editOptionalMetadata(index: number) {
+  async function editOptionalMetadata(index: number) {
     const row = metadata[index];
     if (!row) return;
-    const description = window.prompt("Descripción (opcional):", row.description || "");
+    const description = await promptForValue("Descripción (opcional):", row.description || "");
     if (description === null) return;
-    const observations = window.prompt("Observaciones (opcional):", row.observations || "");
+    const observations = await promptForValue("Observaciones (opcional):", row.observations || "");
     if (observations === null) return;
-    const validFrom = window.prompt("Vigente desde (AAAA-MM-DD, opcional):", row.validFrom || "");
+    const validFrom = await promptForValue("Vigente desde (AAAA-MM-DD, opcional):", row.validFrom || "");
     if (validFrom === null) return;
-    const validUntil = window.prompt("Vigente hasta (AAAA-MM-DD, opcional):", row.validUntil || "");
+    const validUntil = await promptForValue("Vigente hasta (AAAA-MM-DD, opcional):", row.validUntil || "");
     if (validUntil === null) return;
     changeRow(index, { description, observations, validFrom, validUntil });
   }
@@ -311,7 +313,7 @@ function UploadDialog({ currentFolderId, folders, mode, replace, onClose, onComp
     } finally { setBusy(false); }
   }
 
-  return <div className={styles.backdrop} role="presentation" onMouseDown={onClose}><section className={styles.dialog} role="dialog" aria-modal="true" aria-label="Carga documental" onMouseDown={(event) => event.stopPropagation()}><header><div><UploadCloud size={19} /><span><strong>{mode === "bulk" ? "Carga masiva" : mode === "replace" ? `Reemplazar ${replace?.name}` : "Cargar documento"}</strong><small>Revisa metadata y destino antes de cargar.</small></span></div><button type="button" onClick={onClose}><X size={18} /></button></header>
+  return <div className={styles.backdrop} role="presentation" onMouseDown={onClose}><section className={styles.dialog} role="dialog" aria-modal="true" aria-label="Carga documental" onMouseDown={(event) => event.stopPropagation()}><header><div><UploadCloud size={19} /><span><strong>{mode === "bulk" ? "Carga masiva" : mode === "replace" ? `Reemplazar ${replace?.name}` : "Cargar documento"}</strong><small>Revisa metadata y destino antes de cargar.</small></span></div><button data-window-dismiss="icon" type="button" onClick={onClose}><X size={18} /></button></header>
     <label className={styles.dropZone} onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); chooseFiles(Array.from(event.dataTransfer.files)); }}><UploadCloud size={28} /><strong>Selecciona o arrastra {mode === "bulk" ? "varios archivos" : "un archivo"}</strong><span>PDF, Office, imágenes o TXT · máximo 50 MB por archivo</span><input multiple={mode === "bulk"} type="file" onChange={(event) => chooseFiles(Array.from(event.target.files || []))} /></label>
     {mode === "bulk" && files.length ? <div className={styles.bulkTools}><select aria-label="Aplicar carpeta a todos" defaultValue="" onChange={(event) => event.target.value && applyToAll({ folderId: event.target.value })}><option value="">Aplicar carpeta a todos</option>{folders.map((folder) => <option key={folder.id} value={folder.id}>{folder.name}</option>)}</select><button type="button" onClick={() => applyToAll({ referenceType: "internal" })}>Todos internos</button><button type="button" onClick={() => applyToAll({ referenceType: "external" })}>Todos externos</button><button type="button" onClick={() => applyToAll({ validityStatus: "current" })}>Todos vigentes</button><button type="button" onClick={() => applyToAll({ validityStatus: "not_current" })}>Todos no vigentes</button></div> : null}
     {files.length ? <div className={styles.reviewTable}>{files.map((file, index) => <div className={styles.reviewRow} key={`${file.name}-${index}`}><span title={file.name}>{file.name}</span><input aria-label={`Nombre ${file.name}`} value={metadata[index]?.name || ""} onChange={(event) => changeRow(index, { name: event.target.value })} /><select aria-label={`Referencia ${file.name}`} value={metadata[index]?.referenceType || "internal"} onChange={(event) => changeRow(index, { referenceType: event.target.value as GeneralInformationReference })}><option value="internal">Interno</option><option value="external">Externo</option></select><select aria-label={`Vigencia ${file.name}`} value={metadata[index]?.validityStatus || "current"} onChange={(event) => changeRow(index, { validityStatus: event.target.value as GeneralInformationValidity })}><option value="current">Vigente</option><option value="not_current">No vigente</option></select><select aria-label={`Carpeta ${file.name}`} value={metadata[index]?.folderId || ""} onChange={(event) => changeRow(index, { folderId: event.target.value })}><option value="">Selecciona carpeta</option>{folders.map((folder) => <option key={folder.id} value={folder.id}>{folder.name}</option>)}</select>{metadata[index]?.referenceType === "external" ? <input aria-label={`Origen ${file.name}`} placeholder="Origen externo" value={metadata[index]?.externalOrigin || ""} onChange={(event) => changeRow(index, { externalOrigin: event.target.value })} /> : <span />}
@@ -326,6 +328,7 @@ function UploadDialog({ currentFolderId, folders, mode, replace, onClose, onComp
 
 function GeneralInformationPreview({ document, onClose }: { document: GeneralInformationDocument; onClose: () => void }) {
   const sourceUrl = useCallback(async () => (await getGeneralInformationFileUrl(document.id, "preview", isSpreadsheetFileName(document.originalName))).signedUrl, [document.id, document.originalName]);
+  const printSourceUrl = useCallback(async () => (await getGeneralInformationFileUrl(document.id, "preview")).signedUrl, [document.id]);
   const version = useMemo(() => ({
     id: document.id,
     revision: document.version,
@@ -340,12 +343,12 @@ function GeneralInformationPreview({ document, onClose }: { document: GeneralInf
     previewStatus: document.previewStatus,
   } satisfies ControlledDocumentVersion), [document]);
   const onReadyChange = useCallback(() => undefined, []);
-  return <div className={styles.backdrop} role="presentation" onMouseDown={onClose}><section className={`${styles.dialog} ${styles.previewDialog}`} role="dialog" aria-modal="true" aria-label={`Vista de ${document.name}`} onMouseDown={(event) => event.stopPropagation()}><header><div><Eye size={19} /><span><strong>{document.name}</strong><small>Vista de solo lectura · URL temporal</small></span></div><button type="button" onClick={onClose}><X size={18} /></button></header><DocumentPreviewViewer code={document.name} onReadyChange={onReadyChange} sourceUrl={sourceUrl} version={version} /></section></div>;
+  return <div className={styles.backdrop} role="presentation" onMouseDown={onClose}><section className={`${styles.dialog} ${styles.previewDialog}`} role="dialog" aria-modal="true" aria-label={`Vista de ${document.name}`} onMouseDown={(event) => event.stopPropagation()}><header><div><Eye size={19} /><span><strong>{document.name}</strong><small>Vista de solo lectura · URL temporal</small></span></div><button data-window-dismiss="icon" type="button" onClick={onClose}><X size={18} /></button></header><DocumentPreviewViewer code={document.name} onReadyChange={onReadyChange} sourceUrl={sourceUrl} printSourceUrl={document.previewStatus === "ready" ? printSourceUrl : undefined} version={version} /></section></div>;
 }
 
 function MetadataDialog({ document, folders, onClose }: { document: GeneralInformationDocument; folders: GeneralInformationFolder[]; onClose: () => void }) {
   const folder = folders.find((item) => item.id === document.folderId);
-  return <div className={styles.backdrop} role="presentation" onMouseDown={onClose}><section className={`${styles.dialog} ${styles.metadataDialog}`} role="dialog" aria-modal="true" aria-label={`Información de ${document.name}`} onMouseDown={(event) => event.stopPropagation()}><header><div><Info size={19} /><span><strong>{document.name}</strong><small>Metadata documental</small></span></div><button type="button" onClick={onClose}><X size={18} /></button></header><dl><div><dt>Carpeta</dt><dd>{folder?.name || "No disponible"}</dd></div><div><dt>Referencia</dt><dd>{document.referenceType === "external" ? "Externo" : "Interno"}</dd></div><div><dt>Origen externo</dt><dd>{document.externalOrigin || "—"}</dd></div><div><dt>Vigencia</dt><dd>{document.validityStatus === "current" ? "Vigente" : "No vigente"}</dd></div><div><dt>Fecha de carga</dt><dd>{formatDate(document.createdAt)}</dd></div><div><dt>Cargado por</dt><dd>{document.uploadedByName || "IntegraQ"}</dd></div><div><dt>Última modificación</dt><dd>{formatDate(document.updatedAt)}</dd></div><div><dt>Descripción</dt><dd>{document.description || "—"}</dd></div><div><dt>Observaciones</dt><dd>{document.observations || "—"}</dd></div><div><dt>Lote</dt><dd>{document.batchCode || "—"}</dd></div></dl></section></div>;
+  return <div className={styles.backdrop} role="presentation" onMouseDown={onClose}><section className={`${styles.dialog} ${styles.metadataDialog}`} role="dialog" aria-modal="true" aria-label={`Información de ${document.name}`} onMouseDown={(event) => event.stopPropagation()}><header><div><Info size={19} /><span><strong>{document.name}</strong><small>Metadata documental</small></span></div><button data-window-dismiss="icon" type="button" onClick={onClose}><X size={18} /></button></header><dl><div><dt>Carpeta</dt><dd>{folder?.name || "No disponible"}</dd></div><div><dt>Referencia</dt><dd>{document.referenceType === "external" ? "Externo" : "Interno"}</dd></div><div><dt>Origen externo</dt><dd>{document.externalOrigin || "—"}</dd></div><div><dt>Vigencia</dt><dd>{document.validityStatus === "current" ? "Vigente" : "No vigente"}</dd></div><div><dt>Fecha de carga</dt><dd>{formatDate(document.createdAt)}</dd></div><div><dt>Cargado por</dt><dd>{document.uploadedByName || "IntegraQ"}</dd></div><div><dt>Última modificación</dt><dd>{formatDate(document.updatedAt)}</dd></div><div><dt>Descripción</dt><dd>{document.description || "—"}</dd></div><div><dt>Observaciones</dt><dd>{document.observations || "—"}</dd></div><div><dt>Lote</dt><dd>{document.batchCode || "—"}</dd></div></dl></section></div>;
 }
 
 function EmptyState({ administrator, onCreate }: { administrator: boolean; onCreate: () => void }) {
@@ -356,13 +359,13 @@ function EmptyAdministrative({ icon, title, copy }: { icon: ReactNode; title: st
   return <div className={styles.empty}>{icon}<h4>{title}</h4><p>{copy}</p></div>;
 }
 
-function chooseFolder(folders: GeneralInformationFolder[], message: string) {
-  const answer = window.prompt(`${message}\n${folders.map((folder) => `• ${folder.name}`).join("\n")}`);
+async function chooseFolder(folders: GeneralInformationFolder[], message: string) {
+  const answer = await promptForValue(`${message}\n${folders.map((folder) => `• ${folder.name}`).join("\n")}`);
   if (answer === null) return undefined;
   if (!answer.trim()) return "";
   const match = folders.find((folder) => folder.name.toLocaleLowerCase("es") === answer.trim().toLocaleLowerCase("es"));
   if (!match) {
-    window.alert("No se encontró la carpeta indicada.");
+    await showNotice("No se encontró la carpeta indicada.");
     return undefined;
   }
   return match.id;

@@ -25,6 +25,7 @@
     "@modelcontextprotocol/sdk": "1.32.2",
     "@supabase/ssr": "^0.12.4",
     "@supabase/supabase-js": "^2.112.3",
+    "docx-preview": "0.4.1",
     "dompurify": "^3.4.14",
     "exceljs": "^4.4.0",
     "html2canvas": "^1.4.1",

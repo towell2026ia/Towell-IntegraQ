@@ -1,4 +1,6 @@
 "use client";
+
+import { confirmAction } from "@/lib/window-questions";
 import QRCode from "qrcode";
 import { useRef, useState } from "react";
 
@@ -10,7 +12,7 @@ export function CustomerAccessPanel({ customerId, name }: {customerId: string; n
   const canvas = useRef<HTMLCanvasElement>(null);
   function link(key: string) { return new URL("/portal/cliente#" + key, window.location.origin).href; }
   async function manage(action: "obtain" | "issue" | "revoke") {
-    if (action !== "obtain" && !window.confirm(`¿${action === "issue" ? "Emitir" : "Revocar"} el acceso al portal de ${name}?`)) return;
+    if (action !== "obtain" && !(await confirmAction(`¿${action === "issue" ? "Emitir" : "Revocar"} el acceso al portal de ${name}?`))) return;
     setBusy(true);
     setError("");
     try {

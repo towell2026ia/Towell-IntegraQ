@@ -480,7 +480,7 @@ function CreateFormDialog({
 
   return (
     <div className="form-structure-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-      <form className="form-create-dialog" onSubmit={(event) => {
+      <form role="dialog" aria-modal="true" aria-label="Crear formato" className="form-create-dialog" onSubmit={(event) => {
         event.preventDefault();
         const createdAt = new Date().toISOString();
         onCreate(createDraftAppForm({ id: `FORM-${Date.now()}`, registrationNumber, name, processId, createdAt }));
@@ -488,7 +488,7 @@ function CreateFormDialog({
         <header className="form-structure-dialog-header">
           <span><FileInput size={18} /></span>
           <div><small>Alta</small><h4>Nuevo formulario</h4></div>
-          <button className="icon-button" type="button" onClick={onClose} title="Cerrar" aria-label="Cerrar"><X size={17} /></button>
+          <button data-window-dismiss="icon" className="icon-button" type="button" onClick={onClose} title="Cerrar" aria-label="Cerrar"><X size={17} /></button>
         </header>
         <div className="form-create-fields">
           <label><span>Número de registro</span><input autoFocus value={registrationNumber} onChange={(event) => setRegistrationNumber(event.target.value)} placeholder="F-XX-00" required /></label>
@@ -609,7 +609,7 @@ function ImportFormDialog({
         <header className="form-structure-dialog-header">
           <span><Bot size={18} /></span>
           <div><small>Agente importador</small><h4 id="form-import-title">Generar desde Excel o fotografía</h4></div>
-          <button className="icon-button" type="button" onClick={onClose} title="Cerrar" aria-label="Cerrar importación"><X size={17} /></button>
+          <button data-window-dismiss="icon" className="icon-button" type="button" onClick={onClose} title="Cerrar" aria-label="Cerrar importación"><X size={17} /></button>
         </header>
 
         <div className="form-import-body">

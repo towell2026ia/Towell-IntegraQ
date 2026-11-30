@@ -1,4 +1,6 @@
 "use client";
+
+import { confirmAction } from "@/lib/window-questions";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { auditRequest } from "@/lib/supplier-audits/client";
 import { auditActionStates, auditClassifications, emptyManualRecord, manualCommand, type AuditCorrectiveAction, type ManualAuditRecord, type ManualAuditSnapshot } from "@/lib/supplier-audits/manual";
@@ -39,7 +41,7 @@ export function SupplierAuditManual({ event, data, onChanged }: { event: Supplie
     <p className={styles.note}>Calidad selecciona la clasificación. La fuente histórica se conserva: {event.criteria || "Sin clasificación documentada en el calendario"}. Metodología y calificación se transcriben sin recalcular.</p>
     {!event.supplier_id ? <p className={styles.pending}>Proveedor pendiente de conciliación. La captura permanece interna; el portal está bloqueado.</p> : null}
     {error ? <p role="alert" className={styles.error}>{error}</p> : null}
-    <button type="button" className="button button-secondary" disabled={busy || reading} onClick={() => { if (!dirty || window.confirm("Actualizar descarta sólo esta captura sin guardar. ¿Continuar?")) { setReading(true); void onChanged().then(() => read()).catch(e => { setError(e.message); setReading(false); }); } }}>Consultar estado actualizado</button>
+    <button type="button" className="button button-secondary" disabled={busy || reading} onClick={async () => { if (!dirty || (await confirmAction("Actualizar descarta sólo esta captura sin guardar. ¿Continuar?"))) { setReading(true); void onChanged().then(() => read()).catch(e => { setError(e.message); setReading(false); }); } }}>Consultar estado actualizado</button>
     {snapshot ? <form onSubmit={save} data-dirty={dirty} aria-busy={busy}>
       <fieldset disabled={!writable || busy || reading || uncertain} style={{ border: 0, padding: 0, minWidth: 0 }}><div className={styles.grid}>
         <label>Clasificación manual<select aria-label="Clasificación manual" value={record.classification ?? ""} onChange={e => patch({ classification: e.target.value as ManualAuditRecord["classification"] || null })}><option value="">Pendiente de selección por Calidad</option>{Object.entries(auditClassifications).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>

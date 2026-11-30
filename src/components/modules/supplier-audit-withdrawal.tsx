@@ -1,4 +1,6 @@
 "use client";
+
+import { confirmAction } from "@/lib/window-questions";
 import { useState, type FormEvent } from "react";
 import { auditCommand, loadAuditData } from "@/lib/supplier-audits/client";
 import { auditStates, type AuditWorkspace, type SupplierAudit } from "@/lib/supplier-audits/model";
@@ -64,7 +66,7 @@ export function SupplierAuditWithdrawal({ event, data, disabled = false, onChang
       {error ? <p className={styles.error} role="alert">{error}</p> : null}
       {notice ? <p role="status">{notice}</p> : null}
       <footer className={styles.footer}>
-        <button type="button" className="button button-secondary" disabled={busy} onClick={() => { if (saved || !reason || window.confirm("¿Cerrar sin enviar este motivo?")) setOpen(false); }}>Cerrar</button>
+        <button type="button" className="button button-secondary" disabled={busy} onClick={async () => { if (saved || !reason || (await confirmAction("¿Cerrar sin enviar este motivo?"))) setOpen(false); }}>Cerrar</button>
         {mustRefresh || saved ? <button type="button" className="button button-secondary" disabled={busy} onClick={() => void refresh()}>Consultar estado actualizado</button> : null}
         <button type="submit" className="button button-primary" disabled={busy || disabled || !confirmed || mustRefresh || saved || reason.trim().length < 5}>{busy ? "Verificando…" : `Confirmar ${withdrawn ? "restauración" : "retiro"}`}</button>
       </footer>

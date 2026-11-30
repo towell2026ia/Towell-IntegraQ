@@ -48,7 +48,7 @@ export function HomeObjectives({ session, indicators = [], openIndicator, pendin
       if (event.target === event.currentTarget) setSelected(null);
     }}>
       <div className={styles.dialog} role="dialog" aria-modal="true" aria-labelledby="home-objective-title">
-        <header><h2 id="home-objective-title">Objetivo de Calidad {selected + 1}</h2><button type="button" autoFocus aria-label="Cerrar" onClick={() => setSelected(null)}><X size={20} /></button></header>
+        <header><h2 id="home-objective-title">Objetivo de Calidad {selected + 1}</h2><button data-window-dismiss="icon" type="button" autoFocus aria-label="Cerrar" onClick={() => setSelected(null)}><X size={20} /></button></header>
         <div className={styles.dialogBody}><p>{institutionalQualityObjectives[selected]}</p>
         {pending ? <p role="status" aria-label="Cargando indicadores"><LoaderCircle className="spin" size={16} /></p> : unavailable ? <p role="status">La consulta de indicadores no está disponible.</p> :
           members.length === 0

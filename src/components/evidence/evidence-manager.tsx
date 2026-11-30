@@ -1,29 +1,24 @@
 "use client";
-/* eslint-disable @next/next/no-img-element */
+
+import { confirmAction, promptForValue } from "@/lib/window-questions";
 
 import {
-  ChevronLeft,
-  ChevronRight,
   Download,
   ExternalLink,
   Eye,
   FileImage,
   FileText,
   History,
-  LoaderCircle,
-  Maximize2,
   Paperclip,
   Plus,
   RefreshCw,
-  RotateCcw,
   Trash2,
   Upload,
   X,
-  ZoomIn,
-  ZoomOut,
 } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
-import type { PDFDocumentProxy } from "pdfjs-dist";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { isSpreadsheetFileName } from "@/lib/spreadsheet-preview";
+import { DocumentPreviewViewer } from "@/components/modules/document-preview-viewer";
 
 import {
   getAttachmentSignedUrl,
@@ -110,8 +105,8 @@ export function EvidenceManager({
       setError("Solo el administrador puede eliminar documentos.");
       return;
     }
-    if (!window.confirm(`¿Deseas eliminar ${attachment.originalName}? El registro se conservará en el histórico.`)) return;
-    const reason = window.prompt("Motivo obligatorio para retirar la evidencia:")?.trim() ?? "";
+    if (!(await confirmAction(`¿Deseas eliminar ${attachment.originalName}? El registro se conservará en el histórico.`))) return;
+    const reason = (await promptForValue("Motivo obligatorio para retirar la evidencia:"))?.trim() ?? "";
     if (!reason) {
       setError("La eliminación se canceló: debes indicar un motivo.");
       return;
@@ -173,49 +168,22 @@ function EvidenceHistory({ attachments }: { attachments: AttachmentRecord[] }) {
 }
 
 function EvidencePreview({ attachment, onClose }: { attachment: AttachmentRecord; onClose: () => void }) {
-  const [url, setUrl] = useState("");
-  const [pdf, setPdf] = useState<PDFDocumentProxy | null>(null);
-  const [page, setPage] = useState(1);
-  const [zoom, setZoom] = useState(1);
-  const [loading, setLoading] = useState(true);
+  const printReady = attachment.previewStatus === "ready" && !!attachment.previewPath;
+  const normalized = printReady && !isSpreadsheetFileName(attachment.originalName);
+  const printSource = useCallback(() => getAttachmentSignedUrl(attachment, "preview"), [attachment]);
+  const source = useCallback(() => getAttachmentSignedUrl(attachment, normalized ? "preview" : "original"), [attachment, normalized]);
+  const version = useMemo(() => ({
+    id: attachment.id, fileName: normalized ? "vista.pdf" : attachment.originalName, revision: attachment.version,
+    status: "current" as const, mimeType: normalized ? "application/pdf" : attachment.mimeType ?? undefined,
+    uploadedBy: "", validator: "", modifiedAt: "", changeReason: "",
+  }), [attachment, normalized]);
+  const ready = useCallback(() => {}, []);
   const [error, setError] = useState("");
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-  const isImage = attachment.mimeType.startsWith("image/");
-  const isPdf = attachment.mimeType === "application/pdf" || attachment.previewStatus === "ready";
-
-  useEffect(() => {
-    let active = true; let loadedPdf: PDFDocumentProxy | null = null;
-    void (async () => {
-      const signed = await getAttachmentSignedUrl(attachment, attachment.previewStatus === "ready" ? "preview" : "original");
-      if (!signed) throw new Error("La vista previa aún no está disponible.");
-      if (!active) return;
-      setUrl(signed);
-      if (isPdf) {
-        const response = await fetch(signed, { cache: "no-store" });
-        if (!response.ok) throw new Error("No fue posible abrir el PDF privado.");
-        const pdfjs = await import("pdfjs-dist");
-        pdfjs.GlobalWorkerOptions.workerSrc = "/pdf.worker.min.mjs";
-        loadedPdf = await pdfjs.getDocument({ data: await response.arrayBuffer() }).promise;
-        if (active) setPdf(loadedPdf);
-      }
-      if (active) setLoading(false);
-    })().catch((loadError) => { if (active) { setError(loadError instanceof Error ? loadError.message : "No fue posible abrir la evidencia."); setLoading(false); } });
-    return () => { active = false; if (loadedPdf) void loadedPdf.cleanup(); };
-  }, [attachment, isPdf]);
-
-  useEffect(() => {
-    if (!pdf || !canvasRef.current) return;
-    let active = true;
-    void pdf.getPage(page).then(async (pdfPage) => {
-      if (!active || !canvasRef.current) return;
-      const viewport = pdfPage.getViewport({ scale: 1.35 * zoom });
-      const canvas = canvasRef.current; const context = canvas.getContext("2d");
-      if (!context) return;
-      canvas.width = viewport.width; canvas.height = viewport.height;
-      await pdfPage.render({ canvas, canvasContext: context, viewport }).promise;
-    });
-    return () => { active = false; };
-  }, [page, pdf, zoom]);
+  async function openSource() {
+    const url = await source();
+    if (url) window.open(url, "_blank", "noopener,noreferrer");
+    else setError("No se pudo abrir el archivo.");
+  }
 
   async function download() {
     const signed = await getAttachmentSignedUrl(attachment);
@@ -225,20 +193,11 @@ function EvidencePreview({ attachment, onClose }: { attachment: AttachmentRecord
 
   return <div className="evidence-preview-backdrop" role="presentation" onMouseDown={onClose}>
     <section className="evidence-preview-dialog" role="dialog" aria-modal="true" aria-label={`Vista de ${attachment.originalName}`} onMouseDown={(event) => event.stopPropagation()}>
-      <header><div><Paperclip size={17} /><span><strong>{attachment.originalName}</strong><small>{fileKind(attachment)} · Original privado</small></span></div><button className="icon-button" type="button" title="Cerrar" onClick={onClose}><X size={18} /></button></header>
-      <nav>
-        {pdf ? <><button disabled={page <= 1} type="button" onClick={() => setPage((current) => current - 1)}><ChevronLeft size={15} /></button><span>Página {page} de {pdf.numPages}</span><button disabled={page >= pdf.numPages} type="button" onClick={() => setPage((current) => current + 1)}><ChevronRight size={15} /></button></> : null}
-        {(pdf || isImage) ? <><button type="button" onClick={() => setZoom((current) => Math.max(.5, current - .25))}><ZoomOut size={15} /></button><span>{Math.round(zoom * 100)}%</span><button type="button" onClick={() => setZoom((current) => Math.min(3, current + .25))}><ZoomIn size={15} /></button><button type="button" onClick={() => setZoom(1)}><RotateCcw size={15} /> Restablecer</button><button type="button" onClick={() => setZoom(.85)}><Maximize2 size={15} /> Ajustar</button></> : null}
-        <button type="button" onClick={() => void download()}><Download size={15} /> Descargar original</button>
-        {url ? <a href={url} rel="noreferrer" target="_blank"><ExternalLink size={15} /> Nueva pestaña</a> : null}
-      </nav>
-      <div className="evidence-preview-viewport">
-        {loading ? <div className="evidence-preview-state"><LoaderCircle className="spin" size={26} /> Preparando vista previa…</div> : null}
-        {error ? <div className="evidence-preview-state"><FileText size={26} /><strong>No fue posible generar la vista previa</strong><span>{error} Puedes descargar el archivo original.</span></div> : null}
-        {!loading && !error && isImage ? <img alt={attachment.originalName} src={url} style={{ transform: `scale(${zoom})` }} /> : null}
-        {!loading && !error && pdf ? <canvas ref={canvasRef} /> : null}
-        {!loading && !error && !isImage && !pdf ? <div className="evidence-preview-state"><FileText size={28} /><strong>{previewStateTitle(attachment)}</strong><span>{attachment.previewError || "El original está disponible para descarga mientras se genera el PDF normalizado."}</span></div> : null}
-      </div>
+      <header><div><Paperclip size={17} /><span><strong>{attachment.originalName}</strong><small>{fileKind(attachment)} · Original privado</small></span></div><button data-window-dismiss="icon" className="icon-button" type="button" title="Cerrar" onClick={onClose}><X size={18} /></button></header>
+      <nav><button type="button" onClick={() => void download()}><Download size={15}/> Descargar original</button>
+        <button type="button" onClick={() => void openSource().catch(() => setError("No se pudo abrir el archivo."))}><ExternalLink size={15}/> Nueva pestaña</button></nav>
+      {error && <p role="alert">{error}</p>}
+      <DocumentPreviewViewer code={attachment.originalName} version={version} sourceUrl={source} printSourceUrl={printReady ? printSource : undefined} onReadyChange={ready}/>
     </section>
   </div>;
 }
@@ -249,12 +208,6 @@ function previewLabel(attachment: AttachmentRecord) {
   if (attachment.previewStatus === "ready") return <em className="ready">Preview disponible</em>;
   if (attachment.previewStatus === "error") return <em className="error">Error de conversión</em>;
   return null;
-}
-
-function previewStateTitle(attachment: AttachmentRecord) {
-  if (attachment.previewStatus === "processing") return "Preparando vista previa…";
-  if (attachment.previewStatus === "error") return "Error de conversión";
-  return "Vista previa pendiente";
 }
 
 function fileKind(attachment: AttachmentRecord) {

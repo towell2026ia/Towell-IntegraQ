@@ -1,0 +1,61 @@
+.secure-document-viewer,
+.secure-document-preview-body {
+  min-width: 0;
+  max-width: 100%;
+}
+.secure-document-viewer .secure-preview-navigation {
+  flex-wrap: wrap;
+}
+.iq-document-viewport,
+.iq-pdf-viewport {
+  box-sizing: border-box;
+  position: relative;
+  min-width: 0;
+  width: 100%;
+  height: min(58dvh, 780px);
+  padding: 8px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: var(--surface-muted, #f4f6f5);
+}
+.iq-scaled-sheet {
+  position: relative;
+  margin-inline: auto;
+  overflow: clip;
+}
+.iq-document-source {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: top left;
+  width: max-content;
+  height: max-content;
+  background: white;
+}
+.iq-document-source > img {
+  display: block;
+  max-width: none;
+  max-height: none;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+}
+.iq-document-source .secure-sheet-content table {
+  width: max-content;
+  table-layout: fixed;
+}
+.iq-document-source .secure-sheet-content p {
+  width: 50ch;
+  max-width: 100%;
+}
+.iq-pdf-viewport .secure-preview-surface {
+  width: 100%;
+  min-width: 0;
+  box-shadow: none;
+  background: transparent;
+}
+
+[data-iq-window] :is(.secure-preview-navigation, .modal-header, .modal-footer) {
+  max-width: 100%;
+  flex-wrap: wrap;
+}

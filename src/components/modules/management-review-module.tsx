@@ -1,5 +1,7 @@
 "use client";
 
+import { confirmAction } from "@/lib/window-questions";
+
 import {
   AlertCircle,
   ArrowLeft,
@@ -86,7 +88,7 @@ function ManagementReviewWorkspace({ session, records, legacyPending, sourcesCha
   const isAdministrator = session.userType === "Administrador";
   const connectedCount = displayedSources.filter((source) => source.status === "connected").length;
 
-  const allowExit = () => !hasUnsavedChanges() || window.confirm("Hay cambios sin guardar. ¿Deseas salir de esta vista?");
+  const allowExit = async () => !hasUnsavedChanges() || (await confirmAction("Hay cambios sin guardar. ¿Deseas salir de esta vista?"));
   if (!record) {
     const currentYear = new Date().getFullYear();
     const years = [...new Set([currentYear, period, ...records.map(item => item.period.year),
@@ -99,7 +101,7 @@ function ManagementReviewWorkspace({ session, records, legacyPending, sourcesCha
           <p>{view === "portal" ? "Consulta los apartados del sistema de gestión para la revisión anual." :
             view === "history" ? "Informes de este navegador y actas históricas del período." : view === "acuerdos" ? "Decisiones, compromisos y seguimiento del período." : "Documentación complementaria del período seleccionado."}</p></div>
         <label className={styles.year}><CalendarDays size={16} />Período
-          <select value={period} onChange={event => { if (allowExit()) setPeriod(Number(event.target.value)); }}>{years.map(year => <option key={year}>{year}</option>)}</select>
+          <select value={period} onChange={async event => { const year = Number(event.currentTarget.value); if (await allowExit()) setPeriod(year); }}>{years.map(year => <option key={year}>{year}</option>)}</select>
         </label>
       </header>
       {recordsError && <p role="alert">No se pudieron leer los informes de este navegador. <button type="button" onClick={onRetryRecords}>Reintentar</button></p>}
@@ -124,7 +126,7 @@ function ManagementReviewWorkspace({ session, records, legacyPending, sourcesCha
         {outputsFailed && <button className="button button-secondary" onClick={()=>setRetryOutputs(n=>n+1)}>Reintentar consulta de salidas</button>}
         <AnnualReviewReport key={session.authUserId + ":" + period} year={period} administrator={isAdministrator}/>
       </> : <>
-        {canReturnFromReview(session, true, "management-review") ? <ReviewReturnButton onReturn={() => { if (allowExit()) setView("portal"); }} /> : <button className="button button-secondary" type="button" onClick={() => {if(allowExit())setView("portal");}}><ArrowLeft size={16} />Alcance de Dirección</button>}
+        {canReturnFromReview(session, true, "management-review") ? <ReviewReturnButton onReturn={async () => { if (await allowExit()) setView("portal"); }} /> : <button className="button button-secondary" type="button" onClick={async () => {if(await allowExit())setView("portal");}}><ArrowLeft size={16} />Alcance de Dirección</button>}
         {view === "history" && legacyPending && isAdministrator && <p>Hay informes locales sin identidad comprobada pendientes de conciliación.</p>}
         {view === "history" && !recordsError && (recordsReady ? <ManagementReviewIndex records={records.filter(item => item.period.year === period)} onOpen={setSelectedId} /> : <progress aria-label="Cargando informes" />)}
         {view === "acuerdos" ? <ReviewOutputs key={period} year={period} onYearsChanged={year=>{setAgreementYears(old=>[...new Set([...(old??[]),year])]);setPeriod(year);}}/> : view === "history" ? <ManagementReviewMinutes key={period} session={session} period={period} onYear={setPeriod} catalog={catalog} /> : <ReviewDocuments key={period} session={session} period={period} onYear={setPeriod} catalog={catalog} references={onOpenSection && canAccessModule(session, "documents") ? managementReviewGroups[0].sections.filter(s => s.id === "policy" || (s.id === "manual" && manualAllowed)).map(s => ({name:s.title, open:()=>onOpenSection(s,period)})) : []} />}
@@ -136,8 +138,8 @@ function ManagementReviewWorkspace({ session, records, legacyPending, sourcesCha
 
   return (
     <div className="management-review-module">
-      {canReturnFromReview(session, view === "history", "management-review") && <ReviewReturnButton onReturn={() => {
-        if (!allowExit()) return;
+      {canReturnFromReview(session, view === "history", "management-review") && <ReviewReturnButton onReturn={async () => {
+        if (!(await allowExit())) return;
         setSelectedId(null); setView("portal");
       }} />}
       <div className="module-heading management-review-heading print-hidden">
@@ -149,7 +151,7 @@ function ManagementReviewWorkspace({ session, records, legacyPending, sourcesCha
           </p>
         </div>
         <div className="module-heading-actions">
-          <button className="button button-secondary" type="button" onClick={() => { if (allowExit()) { setSelectedId(null); } }}>
+          <button className="button button-secondary" type="button" onClick={async () => { if (await allowExit()) { setSelectedId(null); } }}>
             <ArrowLeft size={16} />Historial
           </button>
           <span className={`management-review-status status-${record?.status ?? "not-generated"}`}>

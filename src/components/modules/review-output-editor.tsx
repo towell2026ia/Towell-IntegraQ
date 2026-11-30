@@ -1,4 +1,6 @@
 "use client";
+
+import { confirmAction } from "@/lib/window-questions";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { managementReviewGroups } from "@/lib/management-review-sections";
 import {
@@ -131,10 +133,10 @@ export function OutputEditor({
   const create = command === "create",
     draft = create || command === "amend";
   useEffect(() => () => markDirty("review:output", false), []);
-  function close() {
+  async function close() {
     if (
       !busy &&
-      (!dirty.current || window.confirm("¿Salir sin guardar los cambios?"))
+      (!dirty.current || (await confirmAction("¿Salir sin guardar los cambios?")))
     )
       onClose(error.startsWith("El acuerdo cambió"));
   }
@@ -507,7 +509,7 @@ export function OutputEditor({
             <button className="button button-primary" type="submit">
               {busy ? "Guardando…" : "Confirmar"}
             </button>
-            <button
+            <button data-window-dismiss="action"
               className="button button-secondary"
               type="button"
               onClick={close}

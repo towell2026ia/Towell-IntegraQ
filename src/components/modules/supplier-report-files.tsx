@@ -1,10 +1,13 @@
 "use client";
+import { useFilePreview } from "./file-preview-dialog";
+
 import { useState } from "react";
 type Attachment = { id: string; name: string; kind: string };
 export function SupplierReportFiles({ id }: { id: string }) {
   const [files, setFiles] = useState<Attachment[] | null>(null),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
+  const preview = useFilePreview();
   async function open(file?: Attachment, download = false) {
     setError("");
     setBusy(true);
@@ -20,6 +23,7 @@ export function SupplierReportFiles({ id }: { id: string }) {
       if (!r.ok) throw new Error();
       const body = await r.json();
       if (!file) setFiles(body.files);
+      else if (!download) preview.show({ name: file.name, url: body.url });
       else {
         const a = document.createElement("a");
         a.href = body.url;
@@ -35,7 +39,7 @@ export function SupplierReportFiles({ id }: { id: string }) {
     }
   }
   return (
-    <section>
+    <section>{preview.dialog}
       <button
         type="button"
         className="button button-secondary"

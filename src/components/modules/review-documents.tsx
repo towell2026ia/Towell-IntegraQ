@@ -1,4 +1,6 @@
 "use client";
+
+import { confirmAction, promptForValue } from "@/lib/window-questions";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Download, Eye, Paperclip } from "lucide-react";
 import { DocumentPreviewViewer } from "./document-preview-viewer";
@@ -48,8 +50,8 @@ export function ReviewDocuments({session,period,kind=reviewDocuments,catalog,onY
   },[enabled,key,session,period,kind,history]);
   function refresh(){lists.delete(session);setAttempt(n=>n+1);catalog.reload();}
   async function retire(file:ReviewFile){
-    if(removing || !admin || !window.confirm("¿Retirar este documento del expediente activo? Se conservará su historial."))return;
-    const reason=window.prompt("Indica el motivo del retiro.")?.trim();
+    if(removing || !admin || !(await confirmAction("¿Retirar este documento del expediente activo? Se conservará su historial.")))return;
+    const reason=(await promptForValue("Indica el motivo del retiro."))?.trim();
     if(!reason)return;
     setRemoving(true);setMessage("");
     try { await saveReviewFile({kind,year:period,action:"retire",previous:file,documentId:"",uploadId:"",metadata:metadataOf(file,minutes),reason});refresh(); }
@@ -154,7 +156,7 @@ function ReviewEditor({editor,period,kind,onClose,onSaved}:{editor:Editor;period
   const dirty=useRef(false);
   useEffect(()=>()=>markDirty("review:document",false),[]);
   function field(name:keyof ReviewMetadata,value:string){setMeta(current=>({...current,[name]:value}));}
-  function cancel(){if(!busy && (!dirty.current || window.confirm("¿Descartar los cambios sin guardar?")))onClose();}
+  async function cancel(){if(!busy && (!dirty.current || (await confirmAction("¿Descartar los cambios sin guardar?"))))onClose();}
   async function submit(e:FormEvent){e.preventDefault();if(busy)return;setBusy(true);setError("");
     try{await saveReviewFile({kind,year,...editor,documentId,uploadId,file,metadata:minutes?{...meta,title:meta.responsible}:meta});onSaved(year);}
     catch(cause){setError(cause instanceof Error && !/fetch|network|supabase|postgres|api|http/i.test(cause.message)?cause.message:"No se confirmó el guardado. Vuelve a intentar.");}
@@ -174,7 +176,7 @@ function ReviewEditor({editor,period,kind,onClose,onSaved}:{editor:Editor;period
       {editor.action!=="edit" && <label>Archivo<input ref={fileInput} type="file" required accept={minutes?".pdf,.docx":undefined} onChange={e=>{setFile(e.target.files?.[0]);setUploadId(crypto.randomUUID());}}/></label>}
       {file && <div><p>{file.name} · {file.size.toLocaleString("es-MX")} bytes · Pendiente de guardar</p><button type="button" onClick={()=>{setFile(undefined);if(fileInput.current)fileInput.current.value="";}}>Retirar selección</button></div>}
       {editor.previous && <p>Documento seleccionado · {editor.previous.originalName} · Versión {editor.previous.version}</p>}
-      {error && <p role="alert">{error}</p>}<div className={styles.recordTools}><button className="button button-primary" type="submit">Guardar</button><button className="button button-secondary" type="button" onClick={cancel}>Cancelar</button></div>
+      {error && <p role="alert">{error}</p>}<div className={styles.recordTools}><button className="button button-primary" type="submit">Guardar</button><button data-window-dismiss="action" className="button button-secondary" type="button" onClick={cancel}>Cancelar</button></div>
     </fieldset></form></section></div>;
 }
 function ReviewPreview({file,onClose,onDownload}:{file:ReviewFile;onClose:()=>void;onDownload:()=>void}){
@@ -190,7 +192,7 @@ function ReviewPreview({file,onClose,onDownload}:{file:ReviewFile;onClose:()=>vo
     uploadedBy:file.responsible,validator:"",modifiedAt:file.createdAt,changeReason:"",mimeType:file.mimeType,sizeBytes:file.sizeBytes??undefined,
     previewStatus:file.previewStatus,previewPath:file.previewPath??undefined}));
   return <div className="historical-minutes-backdrop"><section role="dialog" aria-modal="true" aria-label={"Vista de "+file.originalName}>
-    <div className={styles.recordTools}><button type="button" className="button button-secondary" onClick={onClose}>Cerrar</button>
+    <div className={styles.recordTools}><button data-window-dismiss="action" type="button" className="button button-secondary" onClick={onClose}>Cerrar</button>
     <button type="button" className="button button-secondary" onClick={onDownload}>Descargar original</button></div>
     <DocumentPreviewViewer code={file.displayName || file.originalName} version={version} sourceUrl={sourceUrl} onReadyChange={ready}/></section></div>;
 }

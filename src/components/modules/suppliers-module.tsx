@@ -1,4 +1,8 @@
 "use client";
+import { useFilePreview } from "./file-preview-dialog";
+
+
+import { confirmAction, promptForValue } from "@/lib/window-questions";
 
 import {
   AlertTriangle,
@@ -141,8 +145,8 @@ function SupplierWorkspace({ session, initialYear }: { session: ActiveSession; i
     if (!isAdministrator(session) || demo || !selected) return;
     const company = companyDirectory.companies.find((item) => item.id === selected.id && item.kind === "supplier" && item.active);
     if (!company) { setSupplierError("El proveedor ya no está activo en el maestro de empresas."); return; }
-    if (!window.confirm(`Se desactivará ${company.code} · ${company.name}. Los RNCP, auditorías, archivos y relaciones históricas se conservarán. ¿Continuar?`)) return;
-    const reason = window.prompt("Motivo obligatorio para desactivar el proveedor:")?.trim() ?? "";
+    if (!(await confirmAction(`Se desactivará ${company.code} · ${company.name}. Los RNCP, auditorías, archivos y relaciones históricas se conservarán. ¿Continuar?`))) return;
+    const reason = (await promptForValue("Motivo obligatorio para desactivar el proveedor:"))?.trim() ?? "";
     if (!reason) { setSupplierError("La desactivación se canceló: debes indicar un motivo."); return; }
     setSupplierError(""); setSupplierNotice("");
     try {
@@ -330,7 +334,7 @@ function SemesterAuditCalendar({ demo }: { demo: boolean }) {
           <section className="quality-modal audit-edit-modal" role="dialog" aria-modal="true" aria-labelledby="audit-edit-title" onMouseDown={(event) => event.stopPropagation()}>
             <header>
               <div><span>{editingEvent.supplierCode}</span><h3 id="audit-edit-title">Editar auditoría</h3></div>
-              <button className="icon-button" type="button" aria-label="Cerrar" title="Cerrar" onClick={() => setEditingId(null)}><X size={17} /></button>
+              <button data-window-dismiss="icon" className="icon-button" type="button" aria-label="Cerrar" title="Cerrar" onClick={() => setEditingId(null)}><X size={17} /></button>
             </header>
             <form onSubmit={saveAudit}>
               <div className="audit-edit-supplier"><ShieldCheck size={19} /><span><strong>{editingEvent.supplierName}</strong><small>Nivel de calidad: {formatPercent(editingEvent.qualityLevel)}</small></span></div>
@@ -704,7 +708,7 @@ function AuditResults({ administrator, checklistName, onChecklist }: { administr
       {selectedFinding ? (
         <div className="quality-modal-backdrop" role="presentation" onMouseDown={() => setEvidenceFindingId(null)}>
           <section className="quality-modal evidence-modal" role="dialog" aria-modal="true" aria-labelledby="evidence-modal-title" onMouseDown={(event) => event.stopPropagation()}>
-            <header><div><span>{selectedFinding.id}</span><h3 id="evidence-modal-title">Evidencias del hallazgo</h3></div><button className="icon-button" type="button" aria-label="Cerrar" title="Cerrar" onClick={() => setEvidenceFindingId(null)}><X size={17} /></button></header>
+            <header><div><span>{selectedFinding.id}</span><h3 id="evidence-modal-title">Evidencias del hallazgo</h3></div><button data-window-dismiss="icon" className="icon-button" type="button" aria-label="Cerrar" title="Cerrar" onClick={() => setEvidenceFindingId(null)}><X size={17} /></button></header>
             <div className="evidence-modal-finding"><strong>{selectedFinding.finding}</strong><p>{selectedFinding.action}</p></div>
             <div className="evidence-file-list">
               {selectedFinding.evidence.map((evidence) => (
@@ -749,13 +753,18 @@ function SupplierAssessmentResults({ canUpdate, companies }: { canUpdate: boolea
     finally { setSaving(false); }
   }
 
+  const filePreview = useFilePreview();
   async function openFile(assessmentId: string, download = false) {
     setError("");
-    try { const result = await getSupplierAssessmentFileUrl(assessmentId, download); window.open(result.signedUrl, "_blank", "noopener,noreferrer"); }
+    try {
+      const result = await getSupplierAssessmentFileUrl(assessmentId, download);
+      if (download) window.open(result.signedUrl, "_blank", "noopener,noreferrer");
+      else filePreview.show({ name: preview?.sourceFile?.name || "Documento", url: result.signedUrl });
+    }
     catch (cause) { setError(cause instanceof Error ? cause.message : "No fue posible abrir el archivo."); }
   }
 
-  return <section className="audit-results-panel supplier-assessments-panel">
+  return <section className="audit-results-panel supplier-assessments-panel">{filePreview.dialog}
     <header><div><p className="module-kicker">Información estructurada</p><h3>Evaluaciones y auditorías</h3><p>El resultado capturado es la fuente maestra; el Excel se conserva como documento fuente.</p></div>{canUpdate ? <button className="button button-primary" onClick={() => setCreating((current) => !current)} type="button"><Plus size={15} /> Cargar evaluación</button> : <span className="module-documents-access readonly">Solo lectura</span>}</header>
     {creating ? <form className="supplier-assessment-form" onSubmit={(event) => void save(event)}>
       <div className="rncp-form-grid">
@@ -775,7 +784,7 @@ function SupplierAssessmentResults({ canUpdate, companies }: { canUpdate: boolea
     {notice ? <div className="form-success"><CheckCircle2 size={16} /> {notice}</div> : null}
     {error || directory.error ? <div className="form-error" role="alert">{error || directory.error}</div> : null}
     {directory.loading ? <div className="access-empty"><CalendarClock size={22} /><p>Consultando evaluaciones y auditorías…</p></div> : <div className="quality-table-wrap"><table className="quality-table"><thead><tr><th>Fecha / tipo</th><th>Proveedor</th><th>Resultado</th><th>Evaluador</th><th>Archivo fuente</th><th>Portal</th></tr></thead><tbody>{directory.assessments.map((assessment) => <tr key={assessment.id}><td><strong>{formatDate(assessment.assessmentDate)}</strong><small>{supplierAssessmentTypeLabel(assessment.assessmentType)}</small></td><td>{assessment.supplierName}<small>{assessment.siteName ?? assessment.supplierCode}</small></td><td><strong>{assessment.score === undefined ? "Sin puntuación" : `${assessment.score}%`}</strong><small>{assessment.classification ?? "Sin clasificación"}</small></td><td>{assessment.evaluatorName ?? "No especificado"}</td><td><div className="assessment-file-actions"><button className="evidence-link" onClick={() => setPreview(assessment)} type="button"><FileText size={14} /> Vista previa</button>{assessment.sourceFile ? <><button className="evidence-link" onClick={() => void openFile(assessment.id)} type="button"><Eye size={14} /> Ver</button><button className="evidence-link" onClick={() => void openFile(assessment.id, true)} type="button"><Download size={14} /> Descargar</button></> : null}</div><small>{assessment.sourceFile?.name ?? "Sin archivo"}</small></td><td><span className={`quality-state ${assessment.portalVisible ? "success" : "neutral"}`}>{assessment.portalVisible ? "Visible" : "Interno"}</span></td></tr>)}{!directory.assessments.length ? <tr><td colSpan={6}><div className="access-empty"><FileSpreadsheet size={22} /><p>No hay resultados registrados.</p></div></td></tr> : null}</tbody></table></div>}
-    {preview ? <div className="quality-modal-backdrop" role="presentation" onMouseDown={() => setPreview(null)}><section className="quality-modal assessment-preview-modal" role="dialog" aria-modal="true" aria-labelledby="assessment-preview-title" onMouseDown={(event) => event.stopPropagation()}><header><div><span>{preview.supplierCode}</span><h3 id="assessment-preview-title">{supplierAssessmentTypeLabel(preview.assessmentType)}</h3></div><button className="icon-button" onClick={() => setPreview(null)} title="Cerrar" type="button"><X size={16} /></button></header><div className="assessment-preview-content"><dl><div><dt>Proveedor</dt><dd>{preview.supplierName}{preview.siteName ? ` · ${preview.siteName}` : ""}</dd></div><div><dt>Fecha</dt><dd>{formatDate(preview.assessmentDate)}</dd></div><div><dt>Resultado</dt><dd>{preview.score === undefined ? "Sin puntuación" : `${preview.score}%`}</dd></div><div><dt>Clasificación</dt><dd>{preview.classification ?? "Sin clasificación"}</dd></div><div><dt>Evaluador</dt><dd>{preview.evaluatorName ?? "No especificado"}</dd></div><div><dt>Archivo</dt><dd>{preview.sourceFile?.name ?? "Sin archivo"}</dd></div></dl>{preview.observations ? <p>{preview.observations}</p> : null}</div><footer>{preview.sourceFile ? <><button className="button button-secondary" onClick={() => void openFile(preview.id)} type="button"><Eye size={14} /> Ver</button><button className="button button-secondary" onClick={() => void openFile(preview.id, true)} type="button"><Download size={14} /> Descargar</button></> : null}<button className="button button-primary" onClick={() => setPreview(null)} type="button">Cerrar</button></footer></section></div> : null}
+    {preview ? <div className="quality-modal-backdrop" role="presentation" onMouseDown={() => setPreview(null)}><section className="quality-modal assessment-preview-modal" role="dialog" aria-modal="true" aria-labelledby="assessment-preview-title" onMouseDown={(event) => event.stopPropagation()}><header><div><span>{preview.supplierCode}</span><h3 id="assessment-preview-title">{supplierAssessmentTypeLabel(preview.assessmentType)}</h3></div><button data-window-dismiss="icon" className="icon-button" onClick={() => setPreview(null)} title="Cerrar" type="button"><X size={16} /></button></header><div className="assessment-preview-content"><dl><div><dt>Proveedor</dt><dd>{preview.supplierName}{preview.siteName ? ` · ${preview.siteName}` : ""}</dd></div><div><dt>Fecha</dt><dd>{formatDate(preview.assessmentDate)}</dd></div><div><dt>Resultado</dt><dd>{preview.score === undefined ? "Sin puntuación" : `${preview.score}%`}</dd></div><div><dt>Clasificación</dt><dd>{preview.classification ?? "Sin clasificación"}</dd></div><div><dt>Evaluador</dt><dd>{preview.evaluatorName ?? "No especificado"}</dd></div><div><dt>Archivo</dt><dd>{preview.sourceFile?.name ?? "Sin archivo"}</dd></div></dl>{preview.observations ? <p>{preview.observations}</p> : null}</div><footer>{preview.sourceFile ? <><button className="button button-secondary" onClick={() => void openFile(preview.id)} type="button"><Eye size={14} /> Ver</button><button className="button button-secondary" onClick={() => void openFile(preview.id, true)} type="button"><Download size={14} /> Descargar</button></> : null}<button className="button button-primary" onClick={() => setPreview(null)} type="button">Cerrar</button></footer></section></div> : null}
   </section>;
 }
 

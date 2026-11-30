@@ -69,7 +69,7 @@ export function IntegraQApp({ initialSession }: IntegraQAppProps) {
   };
 
   const signOut = async () => {
-    if(!confirmLeaving())return;
+    if(!(await confirmLeaving()))return;
     const supabase = createClient();
     const result=await supabase.auth.signOut({ scope: "local" });
     if(result.error){setError("No se pudo cerrar la sesión. Intenta de nuevo.");return;}
