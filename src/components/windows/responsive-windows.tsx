@@ -2,7 +2,7 @@
 
 import { observeLayout } from "@/lib/observe-layout";
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Maximize2, Minimize2, Move, X } from "lucide-react";
 import { fitWindow, resizeWindow, type Rect, type WindowEdge } from "@/lib/window-geometry";
@@ -256,16 +256,38 @@ function WindowControls({ node }: { node: HTMLElement }) {
         : resizeWindow(start, mode, dx, dy, viewport());
     layout.current();
   }
-  function start(e: React.PointerEvent<HTMLElement>, mode: WindowEdge | "move") {
+  function start(e: React.PointerEvent<HTMLElement> | PointerEvent, mode: WindowEdge | "move") {
     if (maximized.current || !e.isPrimary || e.button !== 0 || e.pointerType === "touch") return;
     e.preventDefault();
+    if (!(e.currentTarget instanceof HTMLElement)) return;
     e.currentTarget.setPointerCapture(e.pointerId);
     drag.current = { mode, start: actual.current, x: e.clientX, y: e.clientY, pointer: e.pointerId };
   }
-  function pointerMove(e: React.PointerEvent) {
+  function pointerMove(e: React.PointerEvent | PointerEvent) {
     const d = drag.current;
     if (d && d.pointer === e.pointerId) adjust(d.mode, d.start, e.clientX - d.x, e.clientY - d.y);
   }
+  const headerStart = useEffectEvent((event: PointerEvent) => {
+    if (event.pointerType === "touch" || !event.isPrimary || event.button !== 0 || !(event.target instanceof Element)) return;
+    if (event.target.closest('button, a, label, input, select, textarea, summary, [contenteditable], [role="button"]')) return;
+    event.stopPropagation();
+    start(event, "move");
+  });
+  const headerMove = useEffectEvent((event: PointerEvent) => pointerMove(event));
+  useEffect(() => {
+    const header = node.querySelector<HTMLElement>(":scope > header, :scope > .modal-header");
+    if (!header) return;
+    const release = () => { drag.current = null; };
+    header.addEventListener("pointerdown", headerStart);
+    header.addEventListener("pointermove", headerMove);
+    header.addEventListener("lostpointercapture", release);
+    return () => {
+      header.removeEventListener("pointerdown", headerStart);
+      header.removeEventListener("pointermove", headerMove);
+      header.removeEventListener("lostpointercapture", release);
+    };
+  }, [node]);
+
   return (
     <div
       ref={layer}

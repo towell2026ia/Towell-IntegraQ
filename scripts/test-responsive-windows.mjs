@@ -153,6 +153,10 @@ try {
   await win.getByLabel("Nombre del proveedor").fill("Borrador local");
   const initial = await win.boundingBox(),
     handle = bar.getByRole("button", { name: "Mover ventana" });
+  const header = await win.locator(":scope > header h3").boundingBox();
+  await page.mouse.move(header.x + 4, header.y + 4);
+  await page.mouse.down(); await page.mouse.move(header.x + 20, header.y + 12); await page.mouse.up();
+  assert.ok((await win.boundingBox()).x > initial.x + 10, "Movimiento desde el encabezado");
   await handle.focus();
   await handle.press("ArrowRight");
   assert.ok((await win.boundingBox()).x > initial.x + 10, "Movimiento con teclado");
