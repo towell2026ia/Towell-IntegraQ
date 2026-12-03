@@ -149,23 +149,17 @@ describe("scoped document index", () => {
     expect(mocks.client).not.toHaveBeenCalled();
   });
 
-  it("reads each authorized process once and restricts lifecycle to returned IDs", async () => {
-    const documents = [{ ...row(1), process_id: "P-22" }, { ...row(2), process_id: "P-22" }];
-    const filter = vi.fn();
-    mocks.from.mockImplementation((table: string) => ({
-      select: () => ({ in: (field: string, ids: string[]) => {
-        filter(table, field, ids);
-        const data = table === "controlled_documents" ? documents.filter(d => ids.includes(d.process_id))
-          : [{ document_id: "doc-2", lifecycle_status: "deleted", is_deleted: true }];
-        return { order: () => ({ range: () => ({ abortSignal: () => Promise.resolve({ data, count: data.length, error: null }) }) }) };
-      } }),
-    }));
-    const index = await loadDocumentIndex(signal, ["P-22", "P-22", "P-05", "P-08", "P-12", "P-01"]);
-    expect(filter.mock.calls).toEqual([
-      ["controlled_documents", "process_id", ["P-22", "P-05", "P-08", "P-12"]],
-      ["controlled_documents", "process_id", ["P-01"]],
-      ["document_lifecycle", "document_id", ["doc-1", "doc-2"]],
-    ]);
-    expect(index.map(d => [d.id, d.deleted])).toEqual([["doc-1", false], ["doc-2", true]]);
+  it("reads all scoped processes and lifecycle states in one cancellable request", async () => {
+    const abortSignal = vi.fn().mockResolvedValue({ data: [
+      { ...row(1), deleted: false, obsolete: true }, { ...row(2), deleted: true, obsolete: false },
+    ], error: null });
+    const rpc = vi.fn().mockReturnValue({ abortSignal });
+    mocks.client.mockReturnValue({ rpc });
+    const index = await loadDocumentIndex(signal, ["P-22", "P-22", "P-05", "P-08", "P-12"]);
+    expect(rpc).toHaveBeenCalledExactlyOnceWith("iq_document_catalog_index", {
+      p_process_ids: ["P-22", "P-05", "P-08", "P-12"],
+    });
+    expect(abortSignal).toHaveBeenCalledWith(signal);
+    expect(index.map(d => [d.id, d.deleted, d.obsolete])).toEqual([["doc-1", false, true], ["doc-2", true, false]]);
   });
 });

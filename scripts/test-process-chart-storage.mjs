@@ -17,6 +17,7 @@ const json = (payload, method = "POST") => ({
   method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload)
 });
 const migration = readFileSync(new URL("../supabase/migrations/20261203192217_prd_seg_01_1_r31_chart_scope.sql", import.meta.url), "utf8");
+const hotfix = readFileSync(new URL("../supabase/migrations/20261203222956_document_catalog_and_chart_reads.sql", import.meta.url), "utf8");
 sql(`
 create schema integraq_private;
 create table public.positions(id text, name text, level integer, branch text, organization_id uuid);
@@ -39,7 +40,16 @@ grant select on public.file_objects to authenticated;
 create policy fixture_metadata on public.file_objects for select to authenticated using(true);
 create policy fixture_bytes on storage.objects for select to authenticated using(bucket_id='integraq-private');
 insert into storage.buckets(id,name,public) values ('integraq-private','integraq-private',false);
-` + migration);
+create table public.controlled_documents(id uuid primary key, process_id text, document_type_id text, code text, title text, description text, deleted_at timestamptz);
+create table public.document_lifecycle(document_id uuid primary key, lifecycle_status text, is_deleted boolean);
+alter table public.controlled_documents enable row level security;
+create policy fixture_docs on public.controlled_documents for select to authenticated
+  using (public.iq_document_scope_values(process_id,null));
+alter table public.document_lifecycle enable row level security;
+create policy fixture_states on public.document_lifecycle for select to authenticated
+  using (exists(select from public.controlled_documents d where d.id=document_id));
+grant select on public.controlled_documents,public.document_lifecycle to authenticated;
+` + migration + hotfix + "\nNOTIFY pgrst, 'reload schema';");
 const email = randomUUID() + "@example.invalid", password = randomUUID() + randomUUID();
 const account = await api("/auth/v1/admin/users", env.SERVICE_ROLE_KEY, json({ email, password, email_confirm: true }));
 assert.ok(account.ok, "create test user " + account.status);
@@ -67,7 +77,15 @@ const metadata = async () => {
   assert.equal(res.status,200); return res.json();
 };
 assert.deepEqual(await metadata(),[{id:files[0].id}]);
+sql(`insert into public.controlled_documents(id,process_id) values ('${files[0].id}','P-22'),('${files[1].id}','P-05')`);
+const index = await api("/rest/v1/rpc/iq_document_catalog_index",token,json({p_process_ids:["P-22","P-05"]}));
+assert.equal(index.status,200);
+assert.deepEqual((await index.json()).map(row=>[row.id,row.deleted,row.obsolete]),[[files[0].id,false,false]]);
+// Hosted Storage reads metadata before streaming bytes; the local gateway can skip this step.
+const info = key => api("/storage/v1/object/info/authenticated/" + bucket + "/" + key,token);
 for (const field of ["path","preview"]) {
+  assert.equal((await info(files[0][field])).status,200,"authorized metadata " + field);
+  assert.equal((await info(files[1][field])).ok,false,"outside metadata " + field);
   const res = await read(files[0][field]);
   assert.equal(res.status,200,"authorized Storage GET " + field);
   assert.equal(await res.text(),"fixture " + files[0].id);

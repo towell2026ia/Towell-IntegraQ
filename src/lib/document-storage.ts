@@ -525,28 +525,18 @@ export async function loadMasterCurrentIds(signal: AbortSignal, ids: string[]) {
 
 export async function loadDocumentIndex(signal: AbortSignal, processIds: string[]): Promise<DocumentIndexEntry[]> {
   if (!processIds.length) return [];
-  const client = createClient();
-  type IndexRow = { id: string; process_id: string; document_type_id: string; code: string; title: string; description: string | null; deleted_at: string | null };
-  const records: IndexRow[] = [];
-  // Bound the exact-count queries as well as the subsequent lifecycle reads.
-  const processes = [...new Set(processIds)];
-  for (let i = 0; i < processes.length; i += 4) {
-    const group = await readCatalogRows<IndexRow>(client, "controlled_documents",
-      "id,process_id,document_type_id,code,title,description,deleted_at", "id", undefined,
-      { processIds: processes.slice(i, i + 4), signal });
-    records.push(...group);
-  }
-  const states = await readCatalogRelations<{ document_id: string; is_deleted: boolean; lifecycle_status: string }>(
-    client, "document_lifecycle", "document_id,is_deleted,lifecycle_status", records.map(row => row.id), { signal });
-  const lifecycle = new Map(states.map(row => [row.document_id, row]));
-  // This index counts registered, non-deleted documents, irrespective of version status.
-  // The security-invoker master list defines missing legacy lifecycle rows as not deleted.
-  // Reading either source must succeed. Versions are verified separately before showing "Vigente".
-  return records.map(row => {
-    const state = lifecycle.get(row.id);
-    return { id: row.id, processId: row.process_id, typeId: clientDocumentTypeIds[row.document_type_id], code: row.code,
-      title: row.title, description: row.description ?? "", obsolete: state?.lifecycle_status === "obsolete", deleted: Boolean(row.deleted_at || state?.is_deleted || state?.lifecycle_status === "deleted") };
-  });
+  const { data, error } = await createClient().rpc("iq_document_catalog_index", {
+    p_process_ids: [...new Set(processIds)],
+  }).abortSignal(signal);
+  if (error) throw new Error(`No se pudo cargar el índice documental: ${errorMessage(error)}`);
+  type IndexRow = { id: string; process_id: string; document_type_id: string; code: string; title: string;
+    description: string | null; obsolete: boolean; deleted: boolean };
+  if (!Array.isArray(data)) throw new Error("No se pudo verificar el índice documental.");
+  return (data as IndexRow[]).map(row => ({
+    id: row.id, processId: row.process_id, typeId: clientDocumentTypeIds[row.document_type_id],
+    code: row.code, title: row.title, description: row.description ?? "",
+    obsolete: row.obsolete, deleted: row.deleted,
+  }));
 }
 
 export async function loadStoredControlledDocuments(scope: CatalogScope = {}): Promise<ControlledDocument[]> {
