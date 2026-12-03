@@ -15,7 +15,6 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 import {
   editableSpecificPermissionKeys,
-  hasInheritablePermission,
   type SpecificPermissionKey,
 } from "@/lib/specific-permissions";
 import type { UserAccessAccount } from "@/lib/user-access-data";
@@ -70,11 +69,10 @@ async function requireUserPermission(permission: SpecificPermissionKey) {
     .eq("id", userData.user.id)
     .maybeSingle();
   if (profile?.status !== "active" || profile.workspace_mode !== "production" || !["internal","administrator"].includes(profile.user_type)) return null;
-  if (profile.user_type === "administrator") return {id:userData.user.id,global:true,org:profile.organization_id};
   const { data: allowed } = await supabase.rpc("has_permission", {
-    requested_permission: permission,
+    requested_permission: permission, requested_organization_id: profile.organization_id,
   });
-  return allowed ? {id:userData.user.id,global:false,org:profile.organization_id} : null;
+  return allowed ? {id:userData.user.id,global:profile.user_type === "administrator",org:profile.organization_id} : null;
 }
 
 export async function GET() {
@@ -129,6 +127,12 @@ async function listAccounts() {
   if (firstError) {
     return NextResponse.json({ error: firstError.message }, { status: 500 });
   }
+
+  const subjects = (profilesResult.data ?? []).filter(row => ["administrator","internal"].includes(row.user_type));
+  const inheritance = await admin.rpc("iq_account_permission_inheritance", {
+    p_users: subjects.map(row => row.id), p_codes: editableSpecificPermissionKeys,
+  });
+  if (inheritance.error) throw inheritance.error;
 
   const positions = new Map(
     (positionsResult.data ?? []).map((position) => [position.id, position]),
@@ -203,6 +207,7 @@ async function listAccounts() {
       continuousImprovementRole:
         profile.continuous_improvement_role ?? undefined,
       specificPermissions,
+      permissionBasis: inheritance.data?.[profile.id] ?? {},
       createdAt: profile.created_at,
     } satisfies UserAccessAccount;
   });
@@ -248,11 +253,13 @@ async function saveAccount(request: Request, create: boolean) {
   }
   const admin = createAdminClient();
   if (!actor.global) return NextResponse.json({error:"La configuración integral de una cuenta requiere administración global."},{status:403});
+  if (!await requireUserPermission(create ? "usuarios.administrar_permisos" : "usuarios.editar"))
+    return NextResponse.json({error:"Permisos insuficientes para guardar la cuenta."},{status:403});
   if (account.authUserId === actor.id) return NextResponse.json({error:"No puedes cambiar tus propias autorizaciones."},{status:403});
   if (!create && !account.revision) return NextResponse.json({error:"Recarga la cuenta para editar su versión vigente."},{status:409});
   if (Object.keys(account.specificPermissions ?? {}).some(code => !editableSpecificPermissionKeys.includes(code as SpecificPermissionKey))) return NextResponse.json({error:"Permiso fuera del catálogo."},{status:400});
   const inherited = account.inheritPermissions ?? [];
-  if (!Array.isArray(inherited) || inherited.some(key => !hasInheritablePermission(key) || account.specificPermissions?.[key] !== undefined)
+  if (!Array.isArray(inherited) || inherited.some(key => !editableSpecificPermissionKeys.includes(key) || account.specificPermissions?.[key] !== undefined)
       || Object.values(account.specificPermissions ?? {}).some(value => typeof value !== "boolean")) {
     return NextResponse.json({error:"Configuración de permisos no válida."},{status:400});
   }

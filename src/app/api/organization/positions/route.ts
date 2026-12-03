@@ -28,6 +28,8 @@ async function getActor(): Promise<Actor | null> {
   const admin = createAdminClient();
   const result = await admin.from("profiles").select("user_type,status,organization_id").eq("id", userData.user.id).maybeSingle();
   if (result.error || !result.data || result.data.status !== "active" || !["administrator", "internal"].includes(result.data.user_type) || !result.data.organization_id) return null;
+  const permission = await supabase.rpc("has_permission", { requested_permission:"organigrama.ver", requested_organization_id:result.data.organization_id });
+  if (permission.error || permission.data !== true) return null;
   return { id: userData.user.id, userType: result.data.user_type as Actor["userType"], organizationId: result.data.organization_id };
 }
 

@@ -2,6 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import type { RncpReport } from "@/lib/rncp-data";
+import { supplierReadSession } from "@/lib/rncp/read-session.fixture";
 import type { ActiveSession } from "@/lib/session-data";
 const fixture = vi.hoisted(() => ({ reports: [] as RncpReport[], loading: false, error: "" }));
 vi.mock("@/hooks/use-rncp-reports", () => ({ useRncpReports: () => ({ ...fixture, refresh: vi.fn() }) }));
@@ -19,7 +20,7 @@ function report(id: string, historicalStatus = "Cerrado", reportDate: string | u
     status: historicalStatus === "Cerrado" ? "closed" : "in_progress", late: historicalStatus === "Tarde",
     portalVisible: false, history: [], actions: [], createdAt: "2026-01-01", updatedAt: "2026-01-01" };
 }
-const render = () => renderToStaticMarkup(createElement(SuppliersModule, { session: { authUserId: "synthetic-admin", organizationId: "org-a" } as ActiveSession }));
+const render = () => renderToStaticMarkup(createElement(SuppliersModule, { session: { ...supplierReadSession, userType: "Administrador", authUserId: "synthetic-admin", organizationId: "org-a" } as ActiveSession }));
 describe("supplier effectiveness card", () => {
   it("shows only the current year percentage and keeps undated and older reports out of the denominator", () => {
     fixture.reports = [report("1"), report("2"), report("3"), report("4", "Tarde"), report("old", "Tarde", (year-1)+"-02-01"), { ...report("undated"), reportDate: undefined }];

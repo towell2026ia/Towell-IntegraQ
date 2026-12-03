@@ -32,14 +32,12 @@ export async function resolveCustomerPortalActor(session: ActiveSession | null):
   const profile = profileResult.data;
   if (profileResult.error || !profile || profile.status !== "active" || profile.workspace_mode === "demo") return null;
 
-  if (session.userType === "Administrador" && profile.user_type === "administrator" && profile.organization_id) {
-    return { kind: "administrator", userId: session.authUserId, workspaceId: profile.organization_id };
-  }
-
-  if (session.userType === "Usuario interno" && profile.user_type === "internal" && profile.organization_id === session.organizationId && canSupervisePortal(session,"customer")) {
+  const administrator = session.userType === "Administrador" && profile.user_type === "administrator";
+  const internal = session.userType === "Usuario interno" && profile.user_type === "internal";
+  if ((administrator || internal) && profile.organization_id === session.organizationId && canSupervisePortal(session,"customer")) {
     const org = await admin.from("organizations").select("id").eq("id",profile.organization_id).eq("kind","internal").eq("active",true).maybeSingle();
     if (org.error || !org.data) return null;
-    return { kind:"internal", userId:session.authUserId, workspaceId:profile.organization_id, invitations:invitationPermissions(session,"customer") };
+    return { kind:administrator ? "administrator" : "internal", userId:session.authUserId, workspaceId:profile.organization_id, invitations:invitationPermissions(session,"customer") };
   }
 
   if (session.userType !== "Cliente" || profile.user_type !== "customer" ||

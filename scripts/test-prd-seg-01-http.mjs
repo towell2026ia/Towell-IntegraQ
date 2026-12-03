@@ -3,7 +3,7 @@ import { createHmac, randomBytes } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
 
-export async function verifyAuthenticatedApi(execute) {
+export async function verifyAuthenticatedApi(execute, codes) {
   assert.equal(process.env.GITHUB_ACTIONS,"true");
   assert.equal(process.env.PGHOST,"127.0.0.1");
   assert.equal(process.env.PGDATABASE,"seg01_test");
@@ -58,5 +58,41 @@ export async function verifyAuthenticatedApi(execute) {
     console.log("PASS: R10 R11 external portal remains company-scoped");
     execute([`set role authenticated; set request.jwt.claim.sub='${actor(7)}';
       select test_assert(not exists(select from storage.objects where name='synthetic/seg01.pdf'),'R06 storage object denied by RLS');`]);
+    // These setup writes target only the disposable CI database. JWTs are issued once.
+    const subjects = [1,7,4];
+    const sessions = subjects.map(token);
+    const sqlCodes = codes.map(code => "('" + code + "')").join(",");
+    execute([`create temporary table keys(code text); insert into keys values ${sqlCodes};
+      insert into permissions(code,module,action,description,risk_level)
+      select code,case split_part(code,'.',1) when 'rncp' then 'suppliers' when 'revision_direccion' then 'management-review'
+        else split_part(code,'.',1) end,split_part(code,'.',2),code,'LOW' from keys on conflict(code) do nothing;
+      insert into workspace_modules values('customers'),('customer-portal'),('management-review'),('access'),('organization') on conflict do nothing;
+      insert into user_module_permissions(user_id,module_id,can_view) select '${actor(7)}',id,true from workspace_modules on conflict(user_id,module_id) do update set can_view=true;
+      insert into user_module_action_permissions(user_id,module_id,action) values('${actor(7)}','suppliers','create') on conflict do nothing;`]);
+    const sessionPermissions = jwt => api(jwt,"rpc/iq_quality_session_permissions",{});
+    const adminSession = sessions[0];
+    assert.equal((await sessionPermissions(adminSession))["rncp.configurar_modulo"],true);
+    for(const allowed of [true,false]) {
+      execute([`insert into user_permission_overrides(user_id,permission_id,allowed)
+        select p.id,k.id,${allowed} from profiles p cross join permissions k where p.id in
+        ('${actor(1)}','${actor(7)}','${actor(4)}') and k.code in (values ${sqlCodes})
+        on conflict(user_id,permission_id) do update set allowed=excluded.allowed;`]);
+      for(const [i,jwt] of sessions.entries()){
+        const rights=await sessionPermissions(jwt);
+        for(const code of codes){
+          const expected=allowed && subjects[i]!==4 && (subjects[i]===1 || code!=="proveedores.regularizar_titularidad");
+          assert.equal(rights[code]??false,expected,`HTTP ${subjects[i]} ${code} ${allowed}`);
+        }
+      }
+    }
+    const denied=await fetch("http://127.0.0.1:38417/rpc/iq_rncp_save_workspace",{
+      method:"POST",headers:{Authorization:"Bearer "+adminSession,"Content-Type":"application/json"},
+      body:JSON.stringify({p_area:"rncpFollowupSettings",p_payload:{},p_expected_revision:0})});
+    assert.equal(denied.status,403);
+    assert.deepEqual(await api(internal,detail),[]);
+    execute([`delete from user_permission_overrides o using permissions k where o.permission_id=k.id and o.user_id='${actor(1)}'
+      and k.code in ('rncp.configurar_modulo','proveedores.acceder','proveedores.ver');`]);
+    assert.equal((await sessionPermissions(adminSession))["rncp.configurar_modulo"],true);
+    console.log(`PASS: R2-04/08/09/18 authenticated HTTP, ${codes.length} permissions, 3 original JWTs, grant/revoke/restore and RLS`);
   } finally { docker(["rm","--force","seg01-http"]); }
 }

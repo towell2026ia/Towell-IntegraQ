@@ -1,10 +1,11 @@
 import "server-only";
+import { canPerformRncp } from "./permissions";
 import { mayReadSupplier, supplierSummaryRows } from "@/lib/rncp/read-access";
 
 import { getVerifiedSessionContext } from "@/lib/supabase/auth-session";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { canAccessModule } from "@/lib/access-policy";
-import { canPerformModuleAction } from "@/lib/module-permissions";
+import { canPerformModuleAction, hasAssignedModuleAction } from "@/lib/module-permissions";
 import { isDemoSession } from "@/lib/session-data";
 import { defaultAlertRules, type MatrixReport, type OriginalFile, type RncpSettings } from "./model";
 
@@ -30,9 +31,9 @@ export async function rncpContext(action: "view" | "update" | "config" | "admin"
   }
   const supplier = profile.user_type === "supplier";
   if (supplier && !canAccessModule(session,"supplier-portal")) throw new RncpError("Acceso no autorizado.",403);
-  if (supplier ? !allowSupplier || action === "admin" : !["administrator", "internal"].includes(profile.user_type) || !profile.organization_id || !canPerformModuleAction(session, "suppliers", action === "view" ? "view" : "update")) throw new RncpError("No tienes permiso para consultar o modificar RNCP.", 403);
+  if (supplier ? !allowSupplier || action === "admin" : !["administrator", "internal"].includes(profile.user_type) || !profile.organization_id || (!canPerformModuleAction(session, "suppliers", "view") || (action !== "view" && !hasAssignedModuleAction(session,"suppliers","update")))) throw new RncpError("No tienes permiso para consultar o modificar RNCP.", 403);
   if (action === "admin" && profile.user_type !== "administrator") throw new RncpError("Operación exclusiva de administradores activos.", 403);
-  if (action === "config" && profile.user_type !== "administrator" && session.specificPermissions?.["rncp.configurar_modulo"] !== true) throw new RncpError("Configuración no autorizada.",403);
+  if (action === "config" && !canPerformRncp(session, "rncp.configurar_modulo")) throw new RncpError("Configuración no autorizada.",403);
   const admin = createAdminClient();
   const ownerRead = admin.from("organizations").select("kind,active").eq("id", supplier ? profile.external_party_id : profile.organization_id).maybeSingle();
   const [owner, scope] = await Promise.all([ownerRead, supplier ? supabase.rpc("iq_supplier_portal_tenant") : supabase.rpc("iq_rncp_actor_org", { p_admin: action === "admin" })]);

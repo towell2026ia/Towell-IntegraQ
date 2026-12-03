@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const state = vi.hoisted(() => ({
+  denied: "",
   profile: null as Record<string, unknown> | null,
   responses: {} as Record<string, Array<{ data: unknown; error: { code?: string; message?: string } | null }>>,
   calls: [] as Array<{ table: string; method: string; args: unknown[] }>,
@@ -24,7 +25,7 @@ function query(table: string) {
 vi.mock("@/lib/supabase/server", () => ({ createClient: async () => ({
   auth: { getUser: async () => ({ data: { user: { id: "admin-id" } } }) },
   from: query,
-  rpc: async () => ({ data: false, error: null }),
+  rpc: async (_name: string, args: {requested_permission?: string}) => ({ data: state.profile?.user_type === "administrator" && args.requested_permission !== state.denied, error: null }),
 }) }));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({ from: query }) }));
 
@@ -45,6 +46,7 @@ function respond(table: string, ...responses: Array<{ data: unknown; error?: { c
 }
 
 beforeEach(() => {
+  state.denied = "";
   state.profile = { user_type: "administrator", status: "active", organization_id: organizationId,
     external_party_id: null, external_site_id: null };
   state.responses = { organizations: [{ data: { id: organizationId }, error: null }] };
@@ -62,6 +64,13 @@ describe("external company tenant ownership and retirement", () => {
       expect(response.status).toBe(403);
     }
     expect(state.calls.filter((call) => ["insert", "update", "upsert"].includes(call.method))).toHaveLength(0);
+  });
+
+  it("respects an explicit supplier create denial on a global administrator",async () => {
+    state.denied = "proveedores.crear";
+    const response = await POST(request("POST", { entity: "company", code: "ACME", name: "Acme", kind:"supplier" }));
+    expect(response.status).toBe(403);
+    expect(state.calls.some(call => call.method === "insert")).toBe(false);
   });
 
   it("assigns new customers and suppliers to the authenticated administrator's organization", async () => {

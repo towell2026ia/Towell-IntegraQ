@@ -51,8 +51,7 @@ async function getActor(): Promise<Actor | null> {
   if (!profile.data || profile.data.status !== "active") return null;
   const userType = profile.data.user_type as Actor["userType"];
   let readableKinds: Actor["readableKinds"] = [];
-  if (userType === "administrator") readableKinds = ["customer", "supplier"];
-  else if (userType === "customer" || userType === "supplier") readableKinds = [userType];
+  if (userType === "customer" || userType === "supplier") readableKinds = [userType];
   else {
     const [customers, suppliers] = await Promise.all([
       supabase.rpc("has_module_permission", { requested_module_id: "customers", requested_action: "view" }),
@@ -62,8 +61,11 @@ async function getActor(): Promise<Actor | null> {
       const permission = Array.isArray(row.permission) ? row.permission[0] : row.permission;
       return !row.allowed && permission ? [permission.code] : [];
     }));
-    if (customers.data === true && !denied.has("clientes.ver") && !denied.has("clientes.acceder")) readableKinds.push("customer");
-    if (suppliers.data === true && !denied.has("proveedores.ver") && !denied.has("proveedores.acceder")) readableKinds.push("supplier");
+    const organizationId = profile.data.organization_id;
+    const checks = await Promise.all(["clientes.acceder","clientes.ver","proveedores.acceder","proveedores.ver"].map(code =>
+      supabase.rpc("has_permission", { requested_permission: code, requested_organization_id: organizationId })));
+    if (customers.data === true && checks[0].data === true && checks[1].data === true && !denied.has("clientes.ver") && !denied.has("clientes.acceder")) readableKinds.push("customer");
+    if (suppliers.data === true && checks[2].data === true && checks[3].data === true && !denied.has("proveedores.ver") && !denied.has("proveedores.acceder")) readableKinds.push("supplier");
   }
   return {
     id: data.user.id,
@@ -200,11 +202,21 @@ async function mutate(request: Request, create: boolean) {
   }
 }
 
+async function canManageDirectory(actor: Actor, kind: "supplier" | "customer", operation: "crear" | "editar" | "administrar") {
+  if (!actor.readableKinds.includes(kind)) return false;
+  const client = await createClient();
+  const family = kind === "supplier" ? "proveedores" : "clientes";
+  const result = await client.rpc("has_permission",{requested_permission:`${family}.${operation}`,requested_organization_id:actor.organizationId});
+  return !result.error && result.data === true;
+}
+
 async function mutateCompany(payload: Record<string, unknown>, actor: Actor, create: boolean, admin = createAdminClient()) {
   const code = clean(payload.code).toLocaleUpperCase("es-MX");
   const name = clean(payload.name);
   const kind = payload.kind === "customer" || payload.kind === "supplier" ? payload.kind : null;
   if (!code || !name || !kind) return NextResponse.json({ error: "Código, nombre y tipo de empresa son obligatorios." }, { status: 400 });
+  if (!await canManageDirectory(actor, kind, payload.active === false ? "administrar" : create ? "crear" : "editar"))
+    return NextResponse.json({error:"Operación no autorizada."},{status:403});
   const reason = clean(payload.reason);
   if (!create && !validateExternalCompanyDeactivation(payload.active === false ? false : true, reason)) {
     return NextResponse.json({ error: "Indica el motivo para desactivar la empresa." }, { status: 400 });
@@ -259,10 +271,11 @@ async function mutateSite(payload: Record<string, unknown>, actor: Actor, create
   const code = clean(payload.code).toLocaleUpperCase("es-MX");
   const name = clean(payload.name);
   if (!isUuid(companyId) || !code || !name) return NextResponse.json({ error: "Empresa, código y nombre de sucursal son obligatorios." }, { status: 400 });
-  const company = await admin.from("organizations").select("id,owning_organization_id").eq("id", companyId).in("kind", ["customer", "supplier"]).maybeSingle();
+  const company = await admin.from("organizations").select("id,kind,owning_organization_id").eq("id", companyId).in("kind", ["customer", "supplier"]).maybeSingle();
   if (company.error?.code === "42703") return ownershipMigrationRequired();
   if (company.error) throw company.error;
   if (!company.data) return NextResponse.json({ error: "Empresa no registrada. La empresa seleccionada todavía no está registrada en IntegraQ." }, { status: 400 });
+  if (!await canManageDirectory(actor, company.data.kind, "administrar")) return NextResponse.json({error:"Operación no autorizada."},{status:403});
   if (!company.data.owning_organization_id) return NextResponse.json({ error: "La titularidad histórica no está verificada; no se puede modificar la sucursal." }, { status: 409 });
   if (company.data.owning_organization_id !== actor.organizationId) return NextResponse.json({ error: "La empresa pertenece a otra organización." }, { status: 403 });
   const values = { company_id: companyId, code, name, address: clean(payload.address) || null, active: payload.active !== false };

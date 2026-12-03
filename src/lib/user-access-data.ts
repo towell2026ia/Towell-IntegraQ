@@ -26,6 +26,7 @@ export interface UserAccessAccount {
   authUserId?: string;
   revision?: string;
   preserveModuleAssignments?: boolean;
+  permissionBasis?: Partial<Record<SpecificPermissionKey, { inherited: boolean; available: boolean }>>;
   inheritPermissions?: SpecificPermissionKey[];
   fullName: string;
   email: string;

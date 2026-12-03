@@ -44,7 +44,6 @@ import {
 import { workspaceModuleMeta } from "@/lib/navigation";
 import {
   editableSpecificPermissionGroups,
-  hasInheritablePermission,
   type SpecificPermissionKey,
   type SpecificPermissionState,
 } from "@/lib/specific-permissions";
@@ -73,7 +72,7 @@ import {
 type AccessTab = "types" | "permissions" | "rules" | "companies" | "users";
 
 export function AccessModule({session}:{session:ActiveSession}) {
-  const canAdminister = session.userType === "Administrador";
+  const canAdminister = session.userType === "Administrador" && session.specificPermissions?.["usuarios.administrar_permisos"] === true;
   const [activeTab, setActiveTab] = useState<AccessTab>("types");
   const [query, setQuery] = useState("");
   const [accounts, setAccounts] = useState<UserAccessAccount[]>([]);
@@ -193,7 +192,7 @@ export function AccessModule({session}:{session:ActiveSession}) {
           <h2>Usuarios y acceso</h2>
           <p>El puesto del organigrama determina procesos, menús y permisos documentales.</p>
         </div>
-        <button disabled={!canAdminister} className="button button-primary" type="button" onClick={() => { setEditingAccount(null); setActiveTab("users"); }}>
+        <button disabled={!canAdminister || session.specificPermissions?.["usuarios.crear"] !== true} className="button button-primary" type="button" onClick={() => { setEditingAccount(null); setActiveTab("users"); }}>
           <UserPlus size={17} /> Nuevo usuario
         </button>
       </section>
@@ -234,7 +233,7 @@ export function AccessModule({session}:{session:ActiveSession}) {
                   allAccounts={accounts}
                   selectedUserId={selectedUserId}
                   onSelect={setSelectedUserId}
-                  canEdit={account=>canAdminister && account.authUserId!==session.authUserId}
+                  canEdit={account=>canAdminister && session.specificPermissions?.["usuarios.editar"] === true && account.authUserId!==session.authUserId}
                   onEdit={(account) => setEditingAccount(account)}
                   onChange={async account=>{try{await saveAccount(account);}catch(cause){setLoadError(cause instanceof Error ? cause.message : "No se pudo guardar el cambio.");}}}
                   positions={positions}
@@ -495,25 +494,16 @@ function UserAccountModal({ account, companies, onCompaniesChange, positions, on
     setModuleActionPermissions(updated.modules);
   }
 
-  function toggleSpecificPermission(permission: SpecificPermissionKey) {
-    const enabling = !specificPermissions[permission];
-    setIndividualDecisions(current => ({...current,[permission]:enabling}));
-    setSpecificPermissions((current) => ({
-      ...current,
-      [permission]: !current[permission],
-    }));
-    const modulePermission = specificPermissionModuleAction(permission);
-    if (!modulePermission) return;
-    setModuleAssignmentsTouched(true);
-    setModuleActionPermissions((current) => {
-      if (enabling) return normalizeModulePermissions([...current, modulePermission]);
-      if (modulePermission.action === "view") {
-        return current.filter((item) => item.moduleId !== modulePermission.moduleId);
-      }
-      return current.filter((item) =>
-        item.moduleId !== modulePermission.moduleId || item.action !== modulePermission.action,
-      );
-    });
+  function setPermissionDecision(key: SpecificPermissionKey, value: string) {
+    const decision = value === "inherit" ? undefined : value === "true";
+    const update = (current: SpecificPermissionState) => {
+      const next = { ...current };
+      if (decision === undefined) delete next[key];
+      else next[key] = decision;
+      return next;
+    };
+    setIndividualDecisions(update);
+    setSpecificPermissions(update);
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -551,7 +541,7 @@ function UserAccountModal({ account, companies, onCompaniesChange, positions, on
         authUserId: account.authUserId,
         revision: account.revision,
         preserveModuleAssignments: !moduleAssignmentsTouched,
-        inheritPermissions: (Object.keys(account.specificPermissions ?? {}) as SpecificPermissionKey[]).filter(key => hasInheritablePermission(key) && specificPermissions[key] === undefined),
+        inheritPermissions: (Object.keys(account.specificPermissions ?? {}) as SpecificPermissionKey[]).filter(key => specificPermissions[key] === undefined),
         status: account.status,
       } : built);
     } catch (error) {
@@ -578,7 +568,7 @@ function UserAccountModal({ account, companies, onCompaniesChange, positions, on
           {!internal && showCompanyCreator ? <QuickCompanyCreator kind={companyKind} onCancel={() => setShowCompanyCreator(false)} onError={setCompanyCreatorError} onSaved={async (company) => { await onCompaniesChange(); setCompanyId(company.id); setSiteId(company.sites[0]?.id ?? ""); setShowCompanyCreator(false); }} /> : null}
           {companyCreatorError ? <div className="form-error" role="alert">{companyCreatorError}</div> : null}
 
-          {userType === "Administrador" ? <div className="user-inheritance-preview"><div><ShieldCheck size={18} /><span><strong>Acceso total</strong><small>Visibilidad global y configuración de accesos.</small></span></div></div> : null}
+          {userType === "Administrador" ? <div className="user-inheritance-preview"><div><ShieldCheck size={18} /><span><strong>Administrador global</strong><small>Visibilidad global y configuración de accesos.</small></span></div></div> : null}
 
           {userType === "Usuario interno" ? (
             <div className="user-permission-editor">
@@ -627,34 +617,28 @@ function UserAccountModal({ account, companies, onCompaniesChange, positions, on
                   {supplierLevels.map(level => <option key={level}>{level}</option>)}
                 </select></label>}
               <div className="specific-permission-groups">
-                {editableSpecificPermissionGroups.filter(group => group.id === "titularidad_proveedores" ? userType === "Administrador" : userType !== "Administrador" || group.id === "rncp" || group.id === "revision_direccion").map((group) => (
+                {editableSpecificPermissionGroups.filter(group => group.id !== "titularidad_proveedores" || userType === "Administrador").map((group) => (
                   <fieldset key={group.id}>
                     <legend>{group.label}</legend>
-                    {group.permissions.map(([key, label]) => hasInheritablePermission(key) ? (
-                      <label key={key}>
-                        <span><strong>{label}</strong></span>
-                        <select value={specificPermissions[key] === undefined ? "inherit" : String(specificPermissions[key])}
-                          onChange={event => {
-                            const value = event.target.value;
-                            setIndividualDecisions(current => ({...current,[key]:value === "inherit" ? undefined : value === "true"}));
-                            setSpecificPermissions(current => {
-                              const next = { ...current };
-                              if (value === "inherit") delete next[key];
-                              else next[key] = value === "true";
-                              return next;
-                            });
-                          }}>
-                          <option value="inherit">{userType === "Administrador" ? "Heredar del rol (permitido)" : "Heredar del rol"}</option>
-                          <option value="true">Permitir</option>
-                          <option value="false">Denegar</option>
+                    {group.permissions.map(([key, label]) => {
+                      const basis = !moduleAssignmentsTouched && userType === account?.userType && positionId === (account?.positionId ?? "") ? account?.permissionBasis?.[key] : undefined;
+                      const inherited = basis?.inherited;
+                      const individual = specificPermissions[key];
+                      const effective = basis ? basis.available && (individual ?? basis.inherited) : undefined;
+                      return <label key={key}>
+                        <span><strong>{label}</strong><small>
+                          Heredado del rol: {inherited === undefined ? "pendiente de confirmar" : inherited ? "permitido" : "sin concesión"}.
+                          {" "}Permiso efectivo: {effective === undefined ? "pendiente" : effective ? "permitido" : "denegado"}
+                          {" "}({basis?.available === false ? "requisito de acceso pendiente" : individual === undefined ? "herencia" : "decisión individual"}).
+                        </small></span>
+                        <select aria-label={label} value={individual === undefined ? "inherit" : String(individual)}
+                          onChange={event => setPermissionDecision(key, event.target.value)}>
+                          <option value="inherit">Heredar</option>
+                          <option value="true">Permitir individualmente</option>
+                          <option value="false">Denegar individualmente</option>
                         </select>
-                      </label>
-                    ) : (
-                      <label className={specificPermissions[key] ? "enabled" : ""} key={key}>
-                        <input checked={Boolean(specificPermissions[key])} onChange={() => toggleSpecificPermission(key)} type="checkbox" />
-                        <span><strong>{label}</strong><small>{key}</small></span>
-                      </label>
-                    ))}
+                      </label>;
+                    })}
                   </fieldset>
                 ))}
               </div>
@@ -757,21 +741,4 @@ function AccessMetric({ icon, label, value, tone }: { icon: React.ReactNode; lab
 
 function getInitials(name: string) {
   return name.split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0]).join("").toLocaleUpperCase("es-MX");
-}
-
-function specificPermissionModuleAction(permission: SpecificPermissionKey): ModuleActionPermission | null {
-  const [family, action] = permission.split(".");
-  const moduleId = family === "usuarios" ? "access"
-    : family === "clientes" ? "customers"
-      : family === "proveedores" ? "suppliers"
-        : family === "portal_clientes" ? "customer-portal"
-          : family === "portal_proveedores" ? "supplier-portal"
-            : null;
-  if (!moduleId || action === "regularizar_titularidad" || action.endsWith("_invitaciones")) return null;
-  if ((family === "clientes" || family === "proveedores") && action === "ver") return null;
-  const moduleAction = action === "acceder" || action === "ver" ? "view"
-    : action === "crear" ? "create"
-      : action === "editar" || action === "desactivar" ? "update"
-        : "manage";
-  return { moduleId, action: moduleAction };
 }

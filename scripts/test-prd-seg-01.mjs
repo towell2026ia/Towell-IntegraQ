@@ -23,7 +23,7 @@ sql.push(fixture.replace(/^create role (anon|authenticated|service_role) nologin
   end $bootstrap$;`));
 sql.push(`alter table supplier_rncp_reports add column organization_id uuid,add column source_kind text, add column notified_at timestamptz;
 alter table auth.users add column raw_app_meta_data jsonb;
-create table areas(id uuid primary key);create table processes(id text primary key);create table positions(id text primary key);create table workspace_modules(id text primary key);
+create table areas(id uuid primary key);create table processes(id text primary key);create table positions(id text primary key, organization_id uuid, active boolean);create table workspace_modules(id text primary key);
 drop function public.has_module_permission(text,text) cascade;
 drop function if exists public.has_permission(text) cascade;`);
 const identity=migration+"202608230001_identity_and_access.sql";
@@ -40,6 +40,8 @@ function routine(file,name) {
   sql.push(definition(file,new RegExp("create (?:or replace )?function public\\."+name+"\\([\\s\\S]*?\\bas\\s+(\\$[a-z_]*\\$)[\\s\\S]*?\\1\\s*;","i")));
 }
 routine(core,"has_module_permission");
+for(const fn of ["iq_rncp_import_history","iq_rncp_register_original","iq_rncp_reconcile_original"]) routine(migration+"20261106163011_rncp_matrix_followup.sql",fn);
+routine(migration+"20261107014656_supplier_audit_admin_effective_access.sql","iq_supplier_audit_inspector");
 routine(specific,"has_permission");
 routine("supabase/tests/supplier-audit-legacy-fixture.sql","is_internal_user");
 routine(migration+"20261106163011_rncp_matrix_followup.sql","iq_rncp_actor_org");
@@ -96,13 +98,24 @@ sql.push(read("supabase/tests/prd-seg-01-r1-fixture.sql"));
 sql.push(definition(migration+"202610080003_rncp_lifecycle.sql",/create view public\.supplier_quality_summary[\s\S]*?;/i));
 sql.push("grant select on public.supplier_quality_summary,public.supplier_quality_profiles,public.audits to authenticated;");
 const u07="docs/database/proposals/IQ-PROV-U07-R2.sql";
-for(const name of ["iq_supplier_audit_manual_read","iq_rncp_initial_photo_guard","iq_rncp_initial_photo_draft","iq_rncp_pdf_snapshot"])routine(u07,name);
+for(const name of ["iq_supplier_audit_manual_read","iq_rncp_initial_photo_manifest","iq_rncp_initial_photo_guard","iq_rncp_initial_photo_draft","iq_rncp_pdf_snapshot"])routine(u07,name);
 routine(migration+"202610080003_rncp_lifecycle.sql","set_supplier_rncp_deleted");
 sql.push(read(migration+"20261129214000_prd_seg_01_1_r1_scope.sql"));
+const authorizationR2=read(migration+"20261203141644_prd_seg_01_1_r2_authorization.sql");
+const [beforeR2,afterR2]=read("supabase/tests/prd-seg-01-r2-preservation.sql").split("-- install R2 here");
+sql.push(beforeR2,authorizationR2.trim().replace(/^begin;|commit;$/g,""),afterR2);
+sql.push(authorizationR2);
 sql.push(read("supabase/tests/prd-seg-01-rncp.sql"));
 sql.push(read("supabase/tests/prd-seg-01-clients.sql"));
 sql.push(read("supabase/tests/prd-seg-01-r1.sql"));
+sql.push(read("supabase/tests/prd-seg-01-r2.sql"));
+// Source the editable keys from the same catalogue rendered by Usuarios y acceso.
+const codes = [...read("src/lib/specific-permissions.ts").matchAll(/\["([a-z_]+\.[a-z_]+)",/g)].map(match => match[1]);
+assert.ok(codes.length >= 50 && new Set(codes).size === codes.length);
+const catalogue = codes.map(code => "('" + code + "')").join(",");
+sql.push(read("supabase/tests/prd-seg-01-r2-catalog.sql").replace("/* editable catalogue */",catalogue));
 const rollbackStart=sql.length;
+sql.push(read("supabase/operations/prd_seg_01_1_r2_rollback.sql"));
 sql.push(read("supabase/operations/prd_seg_01_1_r1_rollback.sql"));
 sql.push(read("supabase/operations/prd_seg_01_1_rncp_rollback.sql"));
 sql.push(read("supabase/operations/prd_seg_01_1_rollback.sql"));
@@ -117,7 +130,7 @@ if (process.env.GITHUB_ACTIONS==="true") {
   };
   execute(sql.slice(0,rollbackStart));
   const {verifyAuthenticatedApi}=await import("./test-prd-seg-01-http.mjs");
-  await verifyAuthenticatedApi(execute);
+  await verifyAuthenticatedApi(execute,codes);
   execute(sql.slice(rollbackStart));
 } else {
   const {PGlite}=createRequire(import.meta.url)("@electric-sql/pglite");

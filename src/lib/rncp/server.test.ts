@@ -13,7 +13,7 @@ vi.mock("@/lib/supabase/auth-session", () => ({
     supabase: { rpc: async (name: string) => { state.rpc.push(name); return { data: state.scope, error: state.scopeError }; } },
   }),
 }));
-vi.mock("@/lib/module-permissions", () => ({ canPerformModuleAction: () => state.permitted }));
+vi.mock("@/lib/module-permissions", () => ({ hasAssignedModuleAction: () => state.permitted, canPerformModuleAction: () => state.permitted }));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({ from: (table: string) => {
   state.privilegedTables.push(table); const query = { select: () => query, eq: () => query, maybeSingle: async () => ({ data: state.owner, error: null }) }; return query;
 } }) }));

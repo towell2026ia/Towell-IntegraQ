@@ -121,8 +121,4 @@ export function isReopeningPermission(key: SpecificPermissionKey) {
   return key === "rncp.reabrir_rncp" || key === "revision_direccion.reabrir_acuerdos" || key === "revision_direccion.reabrir_acciones";
 }
 
-export function hasInheritablePermission(key: SpecificPermissionKey) {
-  return isReopeningPermission(key) || key.startsWith("rncp.consultar_") || key === "rncp.descargar_documentos" || key === "rncp.exportar" || key === "proveedores.regularizar_titularidad";
-}
-
 export type SpecificPermissionState = Partial<Record<SpecificPermissionKey, boolean>>;

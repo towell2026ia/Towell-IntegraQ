@@ -125,8 +125,8 @@ async function adminDirectory(ctx: Awaited<ReturnType<typeof rncpContext>>, id: 
   const directoryAllowed = mayReadSupplier(ctx.session,"consultar_expedientes");
   return {
     permissions: rights,
-    manageAccounts: ctx.profile.user_type === "administrator",
-    users: ctx.profile.user_type === "administrator" ? users : [],
+    manageAccounts: ctx.profile.user_type === "administrator" && ctx.session.specificPermissions?.["usuarios.editar"] === true,
+    users: ctx.profile.user_type === "administrator" && ctx.session.specificPermissions?.["usuarios.ver"] === true ? users : [],
     invitations: rights.consultar ? invites.data ?? [] : rights.reenviar || rights.revocar ? pending : [],
     accessReady: !invites.error,
     contacts: !directoryAllowed && !Object.values(rights).some(Boolean) ? [] : visibleSupplierContacts({
@@ -276,7 +276,7 @@ export async function POST(request: Request) {
     const body = await request.json();
     const { supplier, site, action, id } = body;
     const rights = invitationPermissions(ctx.session, "supplier");
-    const authorized = action === "invite" ? rights.emitir : action === "reissue" ? rights.reenviar : action === "withdraw" ? rights.revocar : ["revoke","reactivate"].includes(action) && ctx.profile.user_type === "administrator";
+    const authorized = action === "invite" ? rights.emitir : action === "reissue" ? rights.reenviar : action === "withdraw" ? rights.revocar : ["revoke","reactivate"].includes(action) && ctx.profile.user_type === "administrator" && ctx.session.specificPermissions?.[action === "revoke" ? "usuarios.desactivar" : "usuarios.editar"] === true;
     if (!authorized) throw new RncpError("Operación",403);
     const email = typeof body.email === "string"
       ? body.email.trim().toLowerCase()

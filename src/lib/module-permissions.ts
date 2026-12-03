@@ -151,15 +151,23 @@ export function canPerformModuleAction(
   moduleId: WorkspaceModuleId,
   action: ModulePermissionAction,
 ) {
-  if (isAdministrator(session)) return true;
+  if (moduleId === "organization" && session.specificPermissions?.["organigrama.ver"] === false) return false;
+  if (moduleId === "access" && session.specificPermissions?.["usuarios.ver"] === false) return false;
   if (moduleId === "suppliers" || moduleId === "customers") {
-    if (session.userType !== "Usuario interno") return false;
+    if (!isAdministrator(session) && session.userType !== "Usuario interno") return false;
     const family = moduleId === "suppliers" ? "proveedores" : "clientes";
     const specific = session.specificPermissions;
     if (specific?.[`${family}.acceder`] === false || specific?.[`${family}.ver`] === false) return false;
     const key = action === "create" ? "crear" : action === "update" ? "editar" : action === "manage" ? "administrar" : null;
     if (key && specific?.[`${family}.${key}`] === false) return false;
   }
+  if (moduleId === "supplier-portal" && session.specificPermissions?.["portal_proveedores.acceder"] === false) return false;
+  if (moduleId === "customer-portal" && session.specificPermissions?.["portal_clientes.acceder"] === false) return false;
+  return hasAssignedModuleAction(session, moduleId, action);
+}
+
+export function hasAssignedModuleAction(session: ActiveSession, moduleId: WorkspaceModuleId, action: ModulePermissionAction) {
+  if (isAdministrator(session)) return true;
   if (moduleId === "corrective-actions" && (session.userType !== "Usuario interno" || action !== "view")) return false;
   if (action === "view" && session.assignedModuleIds?.includes(moduleId)) {
     return true;

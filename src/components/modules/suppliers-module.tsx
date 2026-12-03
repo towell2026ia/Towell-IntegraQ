@@ -144,7 +144,7 @@ function SupplierWorkspace({ session, initialYear }: { session: ActiveSession; i
   const totalsUnavailable = !canPerformRncp(session,"rncp.consultar_dashboards") || !rncpMetrics || (!globalDashboard && effectivenessUnavailable);
 
   const deactivateSupplier = async () => {
-    if (!isAdministrator(session) || demo || !selected) return;
+    if (!isAdministrator(session) || !canPerformModuleAction(session,"suppliers","manage") || demo || !selected) return;
     const company = companyDirectory.companies.find((item) => item.id === selected.id && item.kind === "supplier" && item.active);
     if (!company) { setSupplierError("El proveedor ya no está activo en el maestro de empresas."); return; }
     if (!window.confirm(`Se desactivará ${company.code} · ${company.name}. Los RNCP, auditorías, archivos y relaciones históricas se conservarán. ¿Continuar?`)) return;
@@ -225,7 +225,7 @@ function SupplierWorkspace({ session, initialYear }: { session: ActiveSession; i
             <header><span className="detail-eyebrow"><ShieldCheck size={14} /> {selected.code}</span><h3>{selected.name}</h3><p>{selected.category} · {effectivenessUnavailable ? "En proceso: —" : "En proceso: " + (demo ? selected.rncpOpen : selectedInProcess)}</p><div className={styles.profileActions}>{!demo && canPerformRncp(session,"rncp.consultar_expedientes") && canPerformRncp(session,"rncp.consultar_dashboards") ? <button className="button button-secondary" type="button" onClick={() => { setMatrixSupplierId(selected.id); setView("dashboard"); }}><FileText size={14} /> Consultar expediente RNCP</button> : null}{canEditSupplier && companyDirectory.companies.find(c => c.id === selected.id)?.ownershipVerified !== false ? <details className={styles.moreActions}><summary>Más acciones</summary><div><button className="button button-secondary" type="button" onClick={() => {
               const company = companyDirectory.companies.find(item => item.id === selected.id && item.kind === "supplier");
               if (company) { setEditingSupplier(company); setCreateSupplierOpen(true); }
-            }}><Pencil size={14} /> Editar proveedor</button>{isAdministrator(session) && <button className={"button button-secondary " + styles.danger} type="button" onClick={() => void deactivateSupplier()}>Desactivar proveedor</button>}</div></details> : null}</div></header>
+            }}><Pencil size={14} /> Editar proveedor</button>{isAdministrator(session) && canPerformModuleAction(session,"suppliers","manage") && <button className={"button button-secondary " + styles.danger} type="button" onClick={() => void deactivateSupplier()}>Desactivar proveedor</button>}</div></details> : null}</div></header>
             {!demo && canPerformRncp(session,"rncp.consultar_expedientes") && !canPerformRncp(session,"rncp.consultar_dashboards") && !rncpDirectory.error && !rncpDirectory.loading && <SupplierRncpDossier key={selected.id} session={session} reports={bySupplier.get(selected.id) ?? []} onChanged={rncpDirectory.refresh}/>}
             {companyDirectory.companies.find(c => c.id === selected.id)?.ownershipVerified === false && <SupplierOwnership key={selected.id} supplier={selected.id} canVerify={isAdministrator(session) && session.specificPermissions?.["proveedores.regularizar_titularidad"] !== false} refresh={companyDirectory.refresh} />}
             {(demo || canPerformRncp(session,"rncp.consultar_dashboards")) && <div className={"party-detail-facts supplier-facts " + styles.supplierFacts}>

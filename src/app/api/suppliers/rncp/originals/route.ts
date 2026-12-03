@@ -1,3 +1,4 @@
+import { canPerformRncp } from "@/lib/rncp/permissions";
 import { mayReadSupplier } from "@/lib/rncp/read-access";
 import { createHash } from "node:crypto";
 import { NextResponse } from "next/server";
@@ -17,6 +18,7 @@ export async function GET() {
 export async function POST(request: Request) {
   try {
     const context = await rncpContext("admin");
+    if (!canPerformRncp(context.session,"rncp.editar_rncp")) throw new RncpError("Operación no autorizada.",403);
     if (!mayReadSupplier(context.session,"consultar_expedientes","consultar_documentos","consultar_historicos")) throw new RncpError("Operación no autorizada.",403);
     const form = await request.formData(); const file = form.get("file");
     if (!(file instanceof File) || !/\.pdf$/i.test(file.name) || file.size < 8 || file.size > 4 * 1024 * 1024) throw new RncpError("Cada original debe ser un PDF de hasta 4 MB.");
@@ -52,6 +54,7 @@ export async function POST(request: Request) {
 export async function PATCH(request: Request) {
   try {
     const context = await rncpContext("admin");
+    if (!canPerformRncp(context.session,"rncp.editar_rncp")) throw new RncpError("Operación no autorizada.",403);
     if (!mayReadSupplier(context.session,"consultar_expedientes","consultar_documentos","consultar_historicos")) throw new RncpError("Operación no autorizada.",403);
     const body = await request.json();
     if (!/^[a-f0-9-]{36}$/i.test(String(body.fileId ?? ""))) throw new RncpError("Identificador de archivo inválido.");

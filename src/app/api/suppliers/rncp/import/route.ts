@@ -1,3 +1,4 @@
+import { canPerformRncp } from "@/lib/rncp/permissions";
 import { createHash } from "node:crypto";
 import { NextResponse } from "next/server";
 import { parseHistoricalMatrix, reconcileSupplier, type SupplierIdentity } from "@/lib/rncp/import";
@@ -7,6 +8,7 @@ export const maxDuration = 30;
 export async function POST(request: Request) {
   try {
     const context = await rncpContext("admin");
+    if (!canPerformRncp(context.session,"rncp.crear_rncp")) throw new RncpError("Operación no autorizada.",403);
     const form = await request.formData();
     const file = form.get("file"), mode = form.get("mode");
     if (!(file instanceof File) || !file.name.toLowerCase().endsWith(".xlsx") || file.size < 1 || file.size > 4 * 1024 * 1024) throw new RncpError("Selecciona el Excel F-CA-24 original, máximo 4 MB.");

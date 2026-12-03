@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const state = vi.hoisted(() => ({
+  denied: "",
   profile: null as Record<string, unknown> | null,
   rows: {} as Record<string, Array<{ data: unknown; error: { code?: string } | null }>>,
   calls: [] as Array<{ table: string; method: string; args: unknown[] }>,
@@ -20,7 +21,7 @@ function query(table: string) {
 vi.mock("@/lib/supabase/server", () => ({ createClient: async () => ({
   auth: { getUser: async () => ({ data: { user: { id: "actor-id" } } }) },
   from: query,
-  rpc: async () => ({ data: false }),
+  rpc: async (_name: string, args: {requested_permission?: string}) => ({ data: state.profile?.user_type === "administrator" && args.requested_permission !== state.denied }),
 }) }));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({ from: query }) }));
 
@@ -34,6 +35,7 @@ const supplier = { ...customerA, id: "cccccccc-cccc-4ccc-8ccc-cccccccccccc", cod
 const legacySupplier = { ...supplier, id: "dddddddd-dddd-4ddd-8ddd-ddddddddddde", code: "LS", name: "Proveedor histórico", owning_organization_id: null };
 
 beforeEach(() => {
+  state.denied = "";
   state.calls = [];
   state.rows = {};
   state.profile = { user_type: "administrator", status: "active", organization_id: organizationId, external_party_id: null, external_site_id: null };

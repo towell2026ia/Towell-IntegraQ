@@ -1,3 +1,4 @@
+import { canPerformRncp } from "@/lib/rncp/permissions";
 import { mayReadSupplier } from "@/lib/rncp/read-access";
 import { NextResponse } from "next/server";
 import { loadMatrixReports, paginatedRows, readRncpSettings, rncpContext, RncpError } from "@/lib/rncp/server";
@@ -21,7 +22,7 @@ export async function GET(request: Request) {
       if(files.error)throw new RncpError("No se pudieron consultar los archivos.",files.error.code==="42501"?403:503);
       return NextResponse.json({originalFiles:(files.data??[]).filter((f:{kind:string})=>f.kind==="supplier_rncp_original").map((f:{id:string;name:string})=>({id:f.id,fileName:f.name}))},{headers:{"Cache-Control":"private, no-store"}})
     }
-    if (context.session?.specificPermissions?.["rncp.consultar_expedientes"] === false) throw new RncpError("Consulta del expediente no autorizada.",403);
+    if (!mayReadSupplier(context.session,"consultar_expedientes")) throw new RncpError("Consulta del expediente no autorizada.",403);
     const reports = await loadMatrixReports(context, id);
     type Action = { id: string; created_by:string; responsible_name:string; due_date:string; description: string; root_cause: string | null; action_plan: string | null; containment: string | null; commitments: string | null; status: string; created_at: string; validated_at: string | null; validation_comment: string | null };
     const actions = await paginatedRows<Action>((from, to) => context.admin.from("supplier_rncp_actions").select("id,created_by,responsible_name,due_date,description,root_cause,action_plan,containment,commitments,status,created_at,validated_at,validation_comment", { count: "exact" }).eq("report_id", id).order("id").range(from, to));
@@ -46,6 +47,11 @@ export async function POST(request: Request) {
     const command = body.command;
     const context = await rncpContext(["review_alert", "evaluate"].includes(command) ? "admin" : command === "config" ? "config" : "update", ["save_response", "submit_delivery"].includes(command));
     if (command === "prepare_mail" || command === "confirm_mail") {
+      const kind = body.kind;
+      if (kind !== "enviar_reclamos" && kind !== "enviar_seguimientos" && kind !== "enviar_recordatorios")
+        throw new RncpError("Tipo de comunicación inválido.");
+      if (!context.session || !canPerformRncp(context.session, `rncp.${kind}`))
+        throw new RncpError("Comunicación no autorizada.", 403);
       const result = await context.supabase.rpc("iq_rncp_manual_mail", {
         p_report:body.reportId, p_kind:body.kind, p_request:body.requestId,
         p_reference:command === "confirm_mail" ? String(body.reference ?? "") : null,
@@ -54,11 +60,13 @@ export async function POST(request: Request) {
       return NextResponse.json(result.data,{headers:{"Cache-Control":"private, no-store"}});
     }
     if (command === "config") {
-      if (context.profile.user_type !== "administrator" && context.session?.specificPermissions?.["rncp.configurar_modulo"] !== true) throw new RncpError("Configuración no autorizada.",403);
+      if (!context.session || !canPerformRncp(context.session, "rncp.configurar_modulo")) throw new RncpError("Configuración no autorizada.",403);
       const current = await readRncpSettings(context);
       if (body.emailEnabled) throw new RncpError("La activación de correos reales requiere autorización independiente.", 403);
-      const semanticAiApproved = body.semanticAiApproved === true;
-      if (semanticAiApproved && (!configuredSemanticProvider() || body.consent !== "MINIMIZED_DEFECT_TEXT_ONLY")) throw new RncpError("Falta proveedor IA configurado y consentimiento administrativo para descripciones minimizadas.", 409);
+      const semanticAiApproved = typeof body.semanticAiApproved === "boolean" ? body.semanticAiApproved : current.settings.semanticAiApproved;
+      const changeAi = semanticAiApproved !== current.settings.semanticAiApproved;
+      if (changeAi && context.profile.user_type !== "administrator") throw new RncpError("Se requiere aprobación administrativa para IA.",403);
+      if (changeAi && semanticAiApproved && (!configuredSemanticProvider() || body.consent !== "MINIMIZED_DEFECT_TEXT_ONLY")) throw new RncpError("Falta proveedor IA configurado y consentimiento administrativo para descripciones minimizadas.", 409);
       const result = await context.supabase.rpc("iq_rncp_save_workspace", { p_area: "rncpFollowupSettings", p_expected_revision: body.expectedRevision,
         p_payload: { ...current.settings, alertRules: validateAlertRules((body.alertRules ?? current.settings.alertRules) as Parameters<typeof validateAlertRules>[0]),
           semanticAiApproved, followupEnabled: body.followupEnabled === true, emailEnabled: false,
@@ -93,6 +101,9 @@ export async function POST(request: Request) {
       return NextResponse.json({ actionId: result.data });
     }
     if (!["record_manual_notification", "submit_delivery", "approve", "manage_plan", "validate_actions", "verify_effectiveness", "close_plan", "close_report", "reject", "reconcile"].includes(command)) throw new RncpError("Operación RNCP no permitida.");
+    if (command === "record_manual_notification" && (!context.session || !canPerformRncp(context.session, "rncp.enviar_rncp"))) {
+      throw new RncpError("Registro de comunicación no autorizado.", 403);
+    }
     if (command === "record_manual_notification" && process.env.RNCP_FLOW_ENABLED !== "true") throw new RncpError("El registro de comunicación todavía no está habilitado.", 409);
     const result = await context.supabase.rpc("iq_rncp_followup_command", { p_report_id: reportId, p_command: command, p_payload: payload });
     if (result.error) {

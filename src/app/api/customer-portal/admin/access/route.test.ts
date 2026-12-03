@@ -11,7 +11,7 @@ const id = "22222222-2222-4222-8222-222222222222";
 const request = (action: string, origin="https://fixture.test") => new Request("https://fixture.test/api/customer-portal/admin/access", {
   method:"POST", headers:{origin,"Content-Type":"application/json"}, body:JSON.stringify({action,customerId,id}),
 });
-beforeEach(() => { db.actor.mockReset().mockResolvedValue({kind:"administrator",workspaceId:"workspace",userId:"admin"}); db.rpc.mockReset(); });
+beforeEach(() => { db.actor.mockReset().mockResolvedValue({kind:"administrator",invitations:{consultar:true,emitir:true,reenviar:true,revocar:true},workspaceId:"workspace",userId:"admin"}); db.rpc.mockReset(); });
 afterEach(() => vi.unstubAllEnvs());
 it("requires same origin and an internal actor", async () => {
   expect((await POST(request("issue","https://other.test"))).status).toBe(403);

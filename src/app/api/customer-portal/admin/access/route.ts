@@ -15,7 +15,7 @@ export async function POST(request: Request) {
   if (!body || !certificationUuid.test(body.customerId ?? "") || !["status","obtain","issue","revoke"].includes(body.action))
     return reply({ error: "Solicitud inválida." }, 400);
   const permission = body.action === "status" ? "consultar" : body.action === "obtain" ? "reenviar" : body.action === "issue" ? "emitir" : "revocar";
-  if (actor.kind !== "administrator" && !actor.invitations?.[permission]) return reply({ error: "Acción no autorizada." },403);
+  if (!actor.invitations?.[permission]) return reply({ error: "Acción no autorizada." },403);
   if (body.id && !certificationUuid.test(body.id)) return reply({error:"Acceso inválido."},400);
   const proof = body.action === "issue" ? newPortalKey(body.customerId) : null;
   const db = await createClient();

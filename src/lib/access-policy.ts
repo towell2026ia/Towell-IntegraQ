@@ -29,7 +29,7 @@ export function canAccessModule(
   session: ActiveSession,
   module: WorkspaceModuleId,
 ) {
-  if (isAdministrator(session)) return true;
+  if (isAdministrator(session)) return canPerformModuleAction(session, module, "view");
 
   const externalKind = getExternalKindForSession(session);
   if (externalKind) {
