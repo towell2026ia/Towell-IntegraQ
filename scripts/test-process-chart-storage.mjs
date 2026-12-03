@@ -19,6 +19,12 @@ const json = (payload, method = "POST") => ({
 const migration = readFileSync(new URL("../supabase/migrations/20261203192217_prd_seg_01_1_r31_chart_scope.sql", import.meta.url), "utf8");
 sql(`
 create schema integraq_private;
+create table public.positions(id text, name text, level integer, branch text, organization_id uuid);
+create table public.position_process_permissions(position_id text);
+create table public.profiles(id uuid, organization_id uuid);
+create function public.has_permission(text,uuid) returns boolean language sql as $$select false$$;
+create function public.has_module_permission(text,text) returns boolean language sql as $$select false$$;
+create function public.has_process_document_role(text,text) returns boolean language sql as $$select false$$;
 create table public.chart_fixture_access(actor uuid, process text);
 create table public.user_process_permissions(user_id uuid, process_id text, document_role text);
 create table public.file_objects(id uuid primary key, resource_type text, bucket_id text, object_path text,

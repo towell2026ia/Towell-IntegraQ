@@ -7,7 +7,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { ProcessCatalogItem } from "@/lib/configuration-data";
 import type { DocumentPermissions } from "@/lib/document-control-data";
 import { documentValidatorByProcess } from "@/lib/document-data";
-import { computeHierarchyLevels, type OrganizationChartDraft } from "@/lib/organization-chart-data";
+import type { OrganizationChartDraft } from "@/lib/organization-chart-data";
 import {
   interpretProcessOrganizationChart,
   deleteProcessOrganizationChart,
@@ -20,7 +20,7 @@ import type { OrganizationPosition } from "@/lib/organization-data";
 import { normalizePositionName } from "@/lib/organization-position-data";
 import { createClient } from "@/lib/supabase/client";
 
-type PositionRow = { id: string; name: string; level: number; parent_id: string | null; branch: string };
+type PositionRow = { id: string; name: string; level: number; branch: string };
 type ReviewPosition = {
   clientId: string;
   name: string;
@@ -56,13 +56,14 @@ export function ProcessOrganizationChart({
 
   useEffect(() => {
     let active = true;
-    void createClient().from("positions").select("id,name,level,parent_id,branch").order("id").then((result) => {
-      if (!active || result.error) return;
-      const loaded = (result.data as PositionRow[]).map((row) => ({ id: row.id, name: row.name, level: row.level, parentId: row.parent_id ?? undefined, branch: row.branch, processLinks: [] }));
-      setPositions(computeHierarchyLevels(loaded));
+    if (!permissions.upload) return;
+    void createClient().rpc("iq_chart_editor_positions", { p_process: process.id }).then((result) => {
+      if (!active) return;
+      const rows = result.error ? [] : result.data as PositionRow[];
+      setPositions(rows.map(row => ({ ...row, processLinks: [] })));
     });
     return () => { active = false; };
-  }, []);
+  }, [permissions.upload, process.id]);
 
   const parentOptions = useMemo(() => [...positions].sort((left, right) => left.level - right.level || left.id.localeCompare(right.id)), [positions]);
 
