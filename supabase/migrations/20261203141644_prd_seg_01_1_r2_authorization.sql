@@ -226,6 +226,12 @@ begin
        (p.organization_id=requested_organization_id or (p.user_type in (''supplier'',''customer'') and p.external_party_id=requested_organization_id)))
      then false when split_part(requested_permission,''.'',1)=''rncp'' then public.iq_rncp_faculty(
       coalesce(requested_organization_id,(select p.organization_id from public.profiles p where p.id=auth.uid())),substr(requested_permission,6))
+    when requested_area_id is null and requested_process_id is null and record_owner_id is null and not coalesce(is_assigned,false)
+      and requested_company_id is null and exists(select from public.profiles p where p.id=auth.uid() and p.user_type in (''internal'',''administrator''))
+      and (split_part(requested_permission,''.'',1) in (''proveedores'',''clientes'',''portal_clientes'',''portal_proveedores'',''usuarios'',''revision_direccion'')
+       or requested_permission in (''evidencias.ver'',''organigrama.ver''))
+      then exists(select from integraq_private.permission_basis(auth.uid(),requested_permission) b where coalesce(b.individual,b.inherited,false)
+        and integraq_private.permission_available(auth.uid(),requested_permission))
     when public.is_administrator() then');
 end $dispatch$;
 -- Resource lists may have more than one permissive SELECT policy. Restrictive

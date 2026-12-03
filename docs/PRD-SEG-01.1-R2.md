@@ -145,6 +145,6 @@ Aplicar en orden las cuatro migraciones R1 y después la quinta R2, únicamente 
 | `20261128020100_prd_seg_01_1_rncp_faculties.sql` | `8b06daf844d2999488b8fe4db65014b1c4c916a38d1f0033133b354720a0e66f` |
 | `20261128023000_prd_seg_01_1_reaperturas_direccion.sql` | `f9a662893f369d7d48931c96ae2d285612de02a441b4720e5391908555ad73ac` |
 | `20261129214000_prd_seg_01_1_r1_scope.sql` | `6867248eb735c5bf3bbc4f290cfab51b4ace9eeaf58b209f1e5324e0d465b828` |
-| `20261203141644_prd_seg_01_1_r2_authorization.sql` | `7ef2518387c09b3739c44d779edbd94e6b4d4d650eb048b0bc366273de1c8992` |
+| `20261203141644_prd_seg_01_1_r2_authorization.sql` | `6293af694bf1cf56609624bc379b395efae3656c7ebc886372456ed6d127257e` |
 
 Para retirar solo R2 ejecutar `supabase/operations/prd_seg_01_1_r2_rollback.sql` si la quinta transacción quedó instalada. El script comprueba las huellas de las definiciones instaladas antes de restaurarlas. Si alguna cambió después, aborta para permitir revisión. Una reversión más amplia continúa en orden inverso usando los procedimientos de R1, Dirección, facultades RNCP y portales, conservando los eventos legítimos posteriores. Verificar la versión del cliente compatible antes de conmutar el tráfico.

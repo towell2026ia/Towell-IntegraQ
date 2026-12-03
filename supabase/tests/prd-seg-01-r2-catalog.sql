@@ -47,6 +47,9 @@ begin
     effective:=coalesce((iq_quality_session_permissions()->>item.code)::boolean,false);
     perform test_assert(effective=expected,format('R2-18 %s %s %s expected %s',subject.user_type,item.code,stage,expected));
     perform test_assert(not has_permission(item.code,'00000000-0000-4000-8000-000000000002'),'R2-11 foreign organization '||item.code);
+    if subject.user_type in ('administrator','internal') then
+     perform test_assert(has_permission(item.code,'00000000-0000-4000-8000-000000000001')=expected,'R2-18 generic decision '||item.code);
+    end if;
     if item.code like 'rncp.%' then
      perform test_assert(has_permission(item.code,'00000000-0000-4000-8000-000000000001')=expected,'R2-18 generic RNCP parity');
      perform test_assert(not iq_rncp_faculty('00000000-0000-4000-8000-000000000002',split_part(item.code,'.',2)),'R2-11 resource organization');
