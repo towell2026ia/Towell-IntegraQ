@@ -17,6 +17,7 @@ from unnest(array[
   'public.iq_rncp_reconcile_original(uuid,uuid)',
   'public.iq_supplier_portal_staff(uuid,text)',
   'public.iq_supplier_portal_access(uuid,uuid,text)',
+  'public.set_supplier_rncp_deleted(uuid,boolean,text)',
   'public.iq_supplier_audit_inspector(uuid)',
   'public.iq_rncp_save_workspace(text,jsonb,integer)',
   'public.iq_rncp_faculty(uuid,text)',
@@ -67,6 +68,13 @@ begin
    'elsif p_action in (''revoke'',''reactivate'') then', 'elsif p_action in (''revoke'',''reactivate'') then
     if not public.has_permission(case when p_action=''revoke'' then ''usuarios.desactivar'' else ''usuarios.editar'' end,org)
      then raise insufficient_privilege; end if;'),
+  ('public.set_supplier_rncp_deleted(uuid,boolean,text)',
+   'if not public.is_administrator() then',
+   'if not public.is_administrator() or not public.iq_supplier_read(''editar_rncp'') then'),
+  ('public.iq_rncp_followup_command(uuid,text,jsonb)',
+   'elsif p_command=''reconcile'' then',
+   'elsif p_command=''reconcile'' then
+    if not public.iq_supplier_read(''editar_rncp'') then raise insufficient_privilege; end if;'),
   ('public.iq_supplier_audit_inspector(uuid)',
    'and public.has_module_permission(''suppliers'',''view'')',
    'and not exists(select from public.user_permission_overrides d join public.permissions k on k.id=d.permission_id

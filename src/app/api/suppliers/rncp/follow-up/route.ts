@@ -101,6 +101,9 @@ export async function POST(request: Request) {
       return NextResponse.json({ actionId: result.data });
     }
     if (!["record_manual_notification", "submit_delivery", "approve", "manage_plan", "validate_actions", "verify_effectiveness", "close_plan", "close_report", "reject", "reconcile"].includes(command)) throw new RncpError("Operación RNCP no permitida.");
+    if (command === "reconcile" && (context.profile.user_type !== "administrator" || !context.session || !canPerformRncp(context.session,"rncp.editar_rncp"))) {
+      throw new RncpError("Conciliación no autorizada.",403);
+    }
     if (command === "record_manual_notification" && (!context.session || !canPerformRncp(context.session, "rncp.enviar_rncp"))) {
       throw new RncpError("Registro de comunicación no autorizado.", 403);
     }

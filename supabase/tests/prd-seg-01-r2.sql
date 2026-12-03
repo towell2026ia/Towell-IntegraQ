@@ -14,6 +14,8 @@ select test_assert(iq_supplier_read('configurar_modulo'),'R2-01 inherited admini
 reset role;
 insert into user_permission_overrides(user_id,permission_id,allowed)
 select '10000000-0000-4000-8000-000000000001',id,false from permissions where code in ('rncp.configurar_modulo','rncp.enviar_rncp','rncp.enviar_recordatorios');
+insert into user_permission_overrides(user_id,permission_id,allowed)
+select '10000000-0000-4000-8000-000000000001',id,false from permissions where code='rncp.editar_rncp';
 create temp table r2_before as select
  (select count(*) from audit_log) events,
  (select count(*) from workspace_data) settings,
@@ -23,6 +25,11 @@ set local role authenticated;
 select test_assert(not iq_supplier_read('configurar_modulo'),'R2-02 denied in effective session');
 do $$ begin
  begin perform iq_rncp_save_workspace('rncpFollowupSettings','{}',0); raise exception 'R2-04 accepted denied settings'; exception when insufficient_privilege then null; end;
+end $$;
+select test_denied($q$select set_supplier_rncp_deleted('30000000-0000-4000-8000-000000000095',true,'Synthetic denial')$q$,'RNCP_DELETE_ADMIN_ONLY','R2-12 denied edit cannot retire');
+do $$ begin
+ begin perform iq_rncp_followup_command('30000000-0000-4000-8000-000000000095','reconcile','{}');
+   raise exception 'denied reconciliation committed'; exception when insufficient_privilege then null; end;
 end $$;
 select test_denied($q$select iq_rncp_followup_command('30000000-0000-4000-8000-000000000095','record_manual_notification','{}')$q$,'RNCP_FORBIDDEN','R2-05 denied initial communication');
 do $$ begin

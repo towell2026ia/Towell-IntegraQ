@@ -8,7 +8,7 @@ La interfaz, el contexto del servidor y dos ramas de PostgreSQL consideraban suf
 
 La sesión autenticada obtiene los permisos efectivos de la base. El editor distingue la decisión individual de la herencia y consulta los requisitos de la cuenta. La escritura conserva la revisión del registro, la auditoría y la lectura de confirmación. El permiso mostrado representa la cuenta en su organización. El recurso, el proceso, el estado del expediente y la revisión esperada se vuelven a comprobar al actuar.
 
-La notificación inicial requiere facultad y PDF oficial vigente. Preparar un correo manual no acredita entrega. La confirmación manual exige referencia y autorización vigentes. El flujo Graph conserva los controles de buzón, autorización y aceptación técnica del proveedor. La configuración no habilita el correo real y los cambios de consentimiento de IA siguen reservados a administración. Las pruebas utilizan identidades y archivos sintéticos.
+La notificación inicial requiere facultad y PDF oficial vigente. Preparar un correo manual no acredita entrega. La confirmación manual exige referencia y autorización vigentes. El flujo Graph conserva los controles de buzón, autorización y aceptación técnica del proveedor. La edición de un RNCP desde el dashboard usa la facultad de edición. Retirar, restaurar y conciliar conservan también el requisito de administración global. La configuración no habilita el correo real y los cambios de consentimiento de IA siguen reservados a administración. Las pruebas utilizan identidades y archivos sintéticos.
 
 ## Correspondencia por permiso
 
@@ -145,6 +145,6 @@ Aplicar en orden las cuatro migraciones R1 y después la quinta R2, únicamente 
 | `20261128020100_prd_seg_01_1_rncp_faculties.sql` | `8b06daf844d2999488b8fe4db65014b1c4c916a38d1f0033133b354720a0e66f` |
 | `20261128023000_prd_seg_01_1_reaperturas_direccion.sql` | `f9a662893f369d7d48931c96ae2d285612de02a441b4720e5391908555ad73ac` |
 | `20261129214000_prd_seg_01_1_r1_scope.sql` | `6867248eb735c5bf3bbc4f290cfab51b4ace9eeaf58b209f1e5324e0d465b828` |
-| `20261203141644_prd_seg_01_1_r2_authorization.sql` | `6293af694bf1cf56609624bc379b395efae3656c7ebc886372456ed6d127257e` |
+| `20261203141644_prd_seg_01_1_r2_authorization.sql` | `bf860ec62273efaac0bec62e25e1ccbb02943cedbabfa7dbfeaebdfbb540d2c2` |
 
 Para retirar solo R2 ejecutar `supabase/operations/prd_seg_01_1_r2_rollback.sql` si la quinta transacción quedó instalada. El script comprueba las huellas de las definiciones instaladas antes de restaurarlas. Si alguna cambió después, aborta para permitir revisión. Una reversión más amplia continúa en orden inverso usando los procedimientos de R1, Dirección, facultades RNCP y portales, conservando los eventos legítimos posteriores. Verificar la versión del cliente compatible antes de conmutar el tráfico.
