@@ -28,6 +28,7 @@ sql("-f", join("supabase/migrations", repairs[0]));
 const scopePlan = readdirSync("supabase/migrations").filter(name => name.endsWith("_document_catalog_scope_plan.sql"));
 assert.equal(scopePlan.length, 1);
 sql("-f", join("supabase/migrations", scopePlan[0]));
+sql("-f", "supabase/migrations/20261203224125_document_catalog_assigned_processes.sql");
 console.log(sql("-f", "supabase/tests/document-replacement-test.sql"));
 console.log(sql("-f", "supabase/tests/document-upload-registration-test.sql"));
 
