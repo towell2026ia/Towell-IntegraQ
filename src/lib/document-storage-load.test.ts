@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({ client: vi.fn(), range: vi.fn(), select: vi.fn(), order: vi.fn(), from: vi.fn() }));
 vi.mock("@/lib/supabase/client", () => ({ createClient: mocks.client }));
-import { loadStoredControlledDocument, loadStoredControlledDocuments } from "./document-storage";
+import { loadDocumentIndex, loadStoredControlledDocument, loadStoredControlledDocuments } from "./document-storage";
 const relatedRows: Record<string, Record<string, unknown>[]> = {};
 const relationFilter = vi.fn();
 const row = (index: number) => ({ id: `doc-${index}`, process_id: "P-19", document_type_id: "manual", code: `MAN-${index}`, title: `Documento ${index}`, description: null, owner_id: null, owner: null, lifecycle: [], activity: [], versions: [] });
@@ -140,4 +140,32 @@ it("requests a process and type under the session and counts only the first page
   expect(query.eq).toHaveBeenCalledWith("document_type_id", "manual");
   expect(mocks.select.mock.calls.map(call => call[1])).toEqual([{ count: "exact" }, {}]);
   expect(documents).toHaveLength(2);
+});
+
+describe("scoped document index", () => {
+  const signal = new AbortController().signal;
+  it("does not open either table when no process is readable", async () => {
+    await expect(loadDocumentIndex(signal, [])).resolves.toEqual([]);
+    expect(mocks.client).not.toHaveBeenCalled();
+  });
+
+  it("reads each authorized process once and restricts lifecycle to returned IDs", async () => {
+    const documents = [{ ...row(1), process_id: "P-22" }, { ...row(2), process_id: "P-22" }];
+    const filter = vi.fn();
+    mocks.from.mockImplementation((table: string) => ({
+      select: () => ({ in: (field: string, ids: string[]) => {
+        filter(table, field, ids);
+        const data = table === "controlled_documents" ? documents.filter(d => ids.includes(d.process_id))
+          : [{ document_id: "doc-2", lifecycle_status: "deleted", is_deleted: true }];
+        return { order: () => ({ range: () => ({ abortSignal: () => Promise.resolve({ data, count: data.length, error: null }) }) }) };
+      } }),
+    }));
+    const index = await loadDocumentIndex(signal, ["P-22", "P-22", "P-05", "P-08", "P-12", "P-01"]);
+    expect(filter.mock.calls).toEqual([
+      ["controlled_documents", "process_id", ["P-22", "P-05", "P-08", "P-12"]],
+      ["controlled_documents", "process_id", ["P-01"]],
+      ["document_lifecycle", "document_id", ["doc-1", "doc-2"]],
+    ]);
+    expect(index.map(d => [d.id, d.deleted])).toEqual([["doc-1", false], ["doc-2", true]]);
+  });
 });

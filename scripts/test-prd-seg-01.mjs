@@ -114,7 +114,14 @@ const codes = [...read("src/lib/specific-permissions.ts").matchAll(/\["([a-z_]+\
 assert.ok(codes.length >= 50 && new Set(codes).size === codes.length);
 const catalogue = codes.map(code => "('" + code + "')").join(",");
 sql.push(read("supabase/tests/prd-seg-01-r2-catalog.sql").replace("/* editable catalogue */",catalogue));
+const supplierCalendar=migration+"20261106221636_supplier_audit_calendar.sql";
+routine(supplierCalendar,"iq_supplier_audit_org");
+sql.push(definition(supplierCalendar,/create policy supplier_audit_settings_read[^;]*;/));
+sql.push(read(migration+"20261203183448_prd_seg_01_1_r3_scoped_reads.sql"));
+sql.push(read("supabase/tests/prd-seg-01-r3.sql"));
+sql.push(read("supabase/tests/prd-seg-01-r2-catalog.sql").replace("/* editable catalogue */",catalogue));
 const rollbackStart=sql.length;
+sql.push(read("supabase/operations/prd_seg_01_1_r3_rollback.sql"));
 sql.push(read("supabase/operations/prd_seg_01_1_r2_rollback.sql"));
 sql.push(read("supabase/operations/prd_seg_01_1_r1_rollback.sql"));
 sql.push(read("supabase/operations/prd_seg_01_1_rncp_rollback.sql"));

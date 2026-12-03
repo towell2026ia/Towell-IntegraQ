@@ -523,14 +523,21 @@ export async function loadMasterCurrentIds(signal: AbortSignal, ids: string[]) {
   return current;
 }
 
-export async function loadDocumentIndex(signal: AbortSignal): Promise<DocumentIndexEntry[]> {
+export async function loadDocumentIndex(signal: AbortSignal, processIds: string[]): Promise<DocumentIndexEntry[]> {
+  if (!processIds.length) return [];
   const client = createClient();
-  const [records, states] = await Promise.all([
-    readCatalogRows<{ id: string; process_id: string; document_type_id: string; code: string; title: string; description: string | null; deleted_at: string | null }>(
-      client, "controlled_documents", "id,process_id,document_type_id,code,title,description,deleted_at", "id", undefined, { signal, pageSize: 1000 }),
-    readCatalogRows<{ document_id: string; is_deleted: boolean; lifecycle_status: string }>(
-      client, "document_lifecycle", "document_id,is_deleted,lifecycle_status", "document_id", undefined, { signal, pageSize: 1000 }),
-  ]);
+  type IndexRow = { id: string; process_id: string; document_type_id: string; code: string; title: string; description: string | null; deleted_at: string | null };
+  const records: IndexRow[] = [];
+  // Bound the exact-count queries as well as the subsequent lifecycle reads.
+  const processes = [...new Set(processIds)];
+  for (let i = 0; i < processes.length; i += 4) {
+    const group = await readCatalogRows<IndexRow>(client, "controlled_documents",
+      "id,process_id,document_type_id,code,title,description,deleted_at", "id", undefined,
+      { processIds: processes.slice(i, i + 4), signal });
+    records.push(...group);
+  }
+  const states = await readCatalogRelations<{ document_id: string; is_deleted: boolean; lifecycle_status: string }>(
+    client, "document_lifecycle", "document_id,is_deleted,lifecycle_status", records.map(row => row.id), { signal });
   const lifecycle = new Map(states.map(row => [row.document_id, row]));
   // This index counts registered, non-deleted documents, irrespective of version status.
   // The security-invoker master list defines missing legacy lifecycle rows as not deleted.

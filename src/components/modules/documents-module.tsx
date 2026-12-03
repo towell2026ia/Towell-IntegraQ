@@ -130,9 +130,14 @@ function useCatalogRead<T>(cache: CachedRows<T>, key: string, load: (signal: Abo
   return null;
 }
 
+function loadCatalogIndex(signal: AbortSignal, key: string) {
+  const [, , processIds]: [string, string, string[], number] = JSON.parse(key);
+  return loadDocumentIndex(signal, processIds);
+}
+
 function loadCatalogSelection(signal: AbortSignal, key: string) {
-  const [processIds, typeId] = JSON.parse(key) as [string[] | null, string | null, number];
-  return loadStoredControlledDocuments({ processIds: processIds ?? undefined, typeId: typeId ?? undefined, signal });
+  const [, , processIds, typeId] = JSON.parse(key) as [string, string, string[], string | null, number];
+  return loadStoredControlledDocuments({ processIds, typeId: typeId ?? undefined, signal });
 }
 
 export function DocumentsModule(props: DocumentsModuleProps) {
@@ -202,7 +207,10 @@ function DocumentCatalog({
     currentCache.clear();
     setRefresh(previous => previous + 1);
   };
-  const index = useCatalogRead(indexCache, remote && canViewControlledDocuments ? "index-" + refresh : "", loadDocumentIndex);
+  const processIds = [...new Set(authorizedProcesses.flatMap(process =>
+    getAuthorizedDocumentProcessIds(process.id, canReadProcess)))].sort();
+  const indexKey = JSON.stringify([session.organizationId, session.authUserId, processIds, refresh]);
+  const index = useCatalogRead(indexCache, remote && canViewControlledDocuments ? indexKey : "", loadCatalogIndex);
   const focusedDocument = suppliedDocuments.find((document) => document.id === focusId && canReadProcess(document.processId));
   const [query, setQuery] = useState("");
   const [selectedId, setSelectedId] = useState(
@@ -255,11 +263,11 @@ function DocumentCatalog({
   const loadMasterIds = useCallback((signal: AbortSignal) =>
     loadMasterCurrentIds(signal, (masterIndex ?? []).filter(row => !row.deleted && !row.obsolete && getDocumentPermissions(session, row.processId).masterList).map(row => row.id)),
     [masterIndex, session]);
-  const currentIds = useCatalogRead(currentCache, master && remote && masterIndex ? "current-" + refresh : "", loadMasterIds);
+  const currentIds = useCatalogRead(currentCache, master && remote && masterIndex ? indexKey : "", loadMasterIds);
   const masterScope = masterProcess ? getAuthorizedDocumentProcessIds(masterProcess, id => canReadProcess(id) && getDocumentPermissions(session, id).masterList) : [];
 
   const listKey = remote && ((master && masterProcess) || documentsView === "type")
-    ? JSON.stringify([master ? masterScope : selectedDocumentProcessIds, master ? null : selectedType.id, refresh]) : "";
+    ? JSON.stringify([session.organizationId, session.authUserId, master ? masterScope : selectedDocumentProcessIds, master ? null : selectedType.id, refresh]) : "";
   const list = useCatalogRead(listCache, listKey, loadCatalogSelection);
   const controlledDocuments = remote ? list?.value ?? [] : suppliedDocuments;
   const activeIndex = remote ? index?.value?.filter(doc => !doc.deleted && canReadProcess(doc.processId)) :

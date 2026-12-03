@@ -8,7 +8,7 @@ vi.mock("@/components/modules/process-organization-chart", () => ({ ProcessOrgan
 vi.mock("@/components/modules/document-preview-viewer", () => ({ DocumentPreviewViewer: () => null }));
 import { DocumentsModule } from "./documents-module";
 import { DocumentTypeWorkspace } from "./document-type-workspace";
-import { getDocumentPermissions, type ControlledDocument } from "@/lib/document-control-data";
+import { getDocumentPermissions, getDocumentPreviewVersions, type ControlledDocument } from "@/lib/document-control-data";
 import { getAuthorizedDocumentProcessIds, documentTypeCatalog } from "@/lib/document-data";
 import { processCatalog } from "@/lib/configuration-data";
 import { activeSession, canAccessProcess, type ActiveSession } from "@/lib/session-data";
@@ -72,4 +72,20 @@ it("renders authorized process navigation before loading any remote records", ()
   expect(html).not.toContain("P-01 ·");
   expect(html).not.toContain("Primeros documentos");
   expect(html).not.toContain("Archivo documental anterior");
+});
+
+it("lets a mixed-role internal viewer consult current P-22 files and the master list", () => {
+  const session: ActiveSession = { ...user, workspaceMode: "production",
+    assignedProcessIds: ["P-22", "P-08"],
+    documentAccess: [{ processId: "P-22", role: "viewer", inheritedFromPositionId: "DIRECT" },
+      { processId: "P-08", role: "authorizer", inheritedFromPositionId: "DIRECT" }],
+    moduleActionPermissions: [{ moduleId: "documents", action: "view" }, { moduleId: "documents", action: "update" },
+      { moduleId: "documents", action: "approve" }] };
+  const record = doc("P-22");
+  record.versions.push({ ...record.versions[0], id: "released", status: "current" });
+  expect(getDocumentPreviewVersions(record, session).map(v => v.id)).toEqual(["released"]);
+  expect(getDocumentPermissions(session, "P-22")).toMatchObject({ view: true, masterList: true,
+    edit: false, validate: false, upload: false, submit: false, version: false });
+  expect(getDocumentPermissions(session, "P-08").validate).toBe(true);
+  expect(getDocumentPermissions(session, "P-01").view).toBe(false);
 });
