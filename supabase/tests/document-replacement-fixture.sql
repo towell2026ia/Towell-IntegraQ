@@ -54,12 +54,14 @@ create policy existing_storage_insert on storage.objects for insert to authentic
 create policy existing_storage_update on storage.objects for update to authenticated using(public.is_administrator()) with check(public.is_administrator());
 create policy existing_storage_delete on storage.objects for delete to authenticated using(public.is_administrator());
 alter table public.controlled_documents enable row level security;
-create policy existing_document_read on public.controlled_documents for select to authenticated using(public.is_administrator() or (public.has_module_permission('documents','view') and public.has_process_access(process_id) and deleted_at is null));
+create policy controlled_documents_select_process on public.controlled_documents for select to authenticated using(public.is_administrator() or (public.has_module_permission('documents','view') and public.has_process_access(process_id) and deleted_at is null));
 create policy existing_document_insert on public.controlled_documents for insert to authenticated with check(public.is_administrator());
 create policy existing_document_update on public.controlled_documents for update to authenticated using(public.is_administrator()) with check(public.is_administrator());
 create policy existing_document_delete on public.controlled_documents for delete to authenticated using(public.is_administrator());
 alter table public.document_lifecycle enable row level security;
-create policy existing_lifecycle_read on public.document_lifecycle for select to authenticated using(true);
+create policy document_lifecycle_read on public.document_lifecycle for select to authenticated using(
+ public.is_administrator() or exists(select from public.controlled_documents d
+ where d.id=document_id and public.has_process_access(d.process_id)));
 alter table public.document_audit_log enable row level security;
 create policy existing_audit_read on public.document_audit_log for select to authenticated using(true);
 alter table public.document_workflow_events enable row level security;

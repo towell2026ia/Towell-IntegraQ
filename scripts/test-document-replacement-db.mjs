@@ -25,6 +25,9 @@ values('30000000-0000-4000-8000-999999999999','integraq-private','synthetic-retu
 'iq_document_replacement_file_read','baseline reproduces exact INSERT RETURNING RLS error');`);
 const repairs = readdirSync("supabase/migrations").filter(name => name.endsWith("_controlled_document_upload_registration.sql")); assert.equal(repairs.length, 1);
 sql("-f", join("supabase/migrations", repairs[0]));
+const scopePlan = readdirSync("supabase/migrations").filter(name => name.endsWith("_document_catalog_scope_plan.sql"));
+assert.equal(scopePlan.length, 1);
+sql("-f", join("supabase/migrations", scopePlan[0]));
 console.log(sql("-f", "supabase/tests/document-replacement-test.sql"));
 console.log(sql("-f", "supabase/tests/document-upload-registration-test.sql"));
 
