@@ -127,6 +127,8 @@ jobs:
           mkdir -p "$RUNNER_TEMP/chart-fixture"
           cd "$RUNNER_TEMP/chart-fixture"
           supabase init
+          # Keep fixture listeners below the Linux ephemeral client port range.
+          sed -i -E 's/5432([0-9])/1632\1/g' supabase/config.toml
           supabase start -x studio,edge-runtime,imgproxy,logflare,vector,realtime,inbucket,postgres-meta,supavisor
           supabase status -o env > "$RUNNER_TEMP/chart-fixture.env"
           set -a

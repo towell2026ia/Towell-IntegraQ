@@ -1,14 +1,14 @@
-// Run only against a disposable Supabase CLI project with default local ports.
+// Run only against a disposable Supabase CLI project on the dedicated CI ports.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 
 const env = process.env;
-const url = "http://127.0.0.1:54321";
+const url = "http://127.0.0.1:16321";
 assert.equal(env.API_URL, url);
 assert.ok(env.ANON_KEY && env.SERVICE_ROLE_KEY);
-const database = "postgresql://postgres:postgres@127.0.0.1:54322/postgres";
+const database = "postgresql://postgres:postgres@127.0.0.1:16322/postgres";
 const sql = input => execFileSync("psql", [database, "-X", "-q", "-v", "ON_ERROR_STOP=1"], { input });
 const api = (endpoint, token, init = {}) => fetch(url + endpoint, {
   ...init, headers: { apikey: env.ANON_KEY, Authorization: "Bearer " + token, ...init.headers }
