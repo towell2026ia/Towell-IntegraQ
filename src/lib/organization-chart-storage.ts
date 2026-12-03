@@ -1,5 +1,6 @@
 "use client";
 
+import { organizationChartFileUrl } from "@/lib/organization-chart-file-url";
 import type { OrganizationChartDraft } from "@/lib/organization-chart-data";
 import type { ProcessRelationship } from "@/lib/organization-data";
 import { createClient } from "@/lib/supabase/client";
@@ -14,8 +15,6 @@ export interface ProcessOrganizationSource {
   mimeType: string;
   createdAt: string;
   interpretedCount: number;
-  bucketId: string;
-  objectPath: string;
   sizeBytes: number | null;
   version: number;
 }
@@ -66,7 +65,7 @@ export async function uploadProcessOrganizationChart({
     .maybeSingle();
   if (current.error) throw new Error(current.error.message);
   const uploaded = await supabase.storage.from(privateBucket).upload(objectPath, file, {
-    cacheControl: "3600",
+    cacheControl: "0",
     contentType: file.type || "application/octet-stream",
     upsert: false,
   });
@@ -115,7 +114,7 @@ export async function uploadProcessOrganizationChart({
 
 export async function loadProcessOrganizationSources(): Promise<ProcessOrganizationSource[]> {
   const result = await createClient().from("file_objects")
-    .select("id,process_id,original_name,mime_type,created_at,category,bucket_id,object_path,size_bytes,version")
+    .select("id,process_id,original_name,mime_type,created_at,category,size_bytes,version")
     .eq("resource_type", "process_organization_chart")
     .eq("is_current", true)
     .is("deleted_at", null)
@@ -128,17 +127,13 @@ export async function loadProcessOrganizationSources(): Promise<ProcessOrganizat
     mimeType: row.mime_type || "application/octet-stream",
     createdAt: row.created_at,
     interpretedCount: Number(String(row.category ?? "").split(":")[1] ?? 0) || 0,
-    bucketId: row.bucket_id,
-    objectPath: row.object_path,
     sizeBytes: row.size_bytes,
     version: row.version,
   }] : []);
 }
 
-export async function getProcessOrganizationChartUrl(source: ProcessOrganizationSource) {
-  const { data, error } = await createClient().storage.from(source.bucketId || privateBucket).createSignedUrl(source.objectPath, 120);
-  if (error) throw new Error(error.message);
-  return data.signedUrl;
+export function getProcessOrganizationChartUrl(source: ProcessOrganizationSource) {
+  return organizationChartFileUrl(source.id);
 }
 
 export async function deleteProcessOrganizationChart(source: ProcessOrganizationSource, reason: string) {

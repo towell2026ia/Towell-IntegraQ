@@ -22,6 +22,16 @@ const baseSession: ActiveSession = {
 };
 
 describe("access policy", () => {
+  it.each(["Usuario interno", "Administrador"] as const)("uses the effective directory decision for both views (%s)", userType => {
+    const assigned = { ...baseSession, userType, assignedModuleIds: ["organization", "documents"] as ActiveSession["assignedModuleIds"] };
+    const denied = { ...assigned, specificPermissions: { "organigrama.ver": false } };
+    expect(canAccessModule(denied, "organization")).toBe(false);
+    expect(resolveAuthorizedModule(denied, "organization")).toBe("home");
+    expect(canAccessModule(denied, "documents")).toBe(true);
+    const granted = { ...assigned, assignedModuleIds: [], specificPermissions: { "organigrama.ver": true } };
+    expect(resolveAuthorizedModule(granted, "organization")).toBe("organization");
+  });
+
   it("gives administrators access to every workspace module", () => {
     const admin = { ...baseSession, userType: "Administrador" as const };
     expect(

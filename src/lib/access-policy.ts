@@ -44,7 +44,7 @@ export function canAccessModule(
 
   if (module === "documents") return true;
 
-  if (module === "corrective-actions") return canPerformModuleAction(session, module, "view");
+  if (module === "organization" || module === "corrective-actions") return canPerformModuleAction(session, module, "view");
 
   const requiredSpecificPermission = module === "customers"
     ? "clientes.acceder"

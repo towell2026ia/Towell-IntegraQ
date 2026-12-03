@@ -756,7 +756,7 @@ export function IntegraQWorkspace({
           {canReturnFromReview(session, Boolean(visit), activeModule) && <ReviewReturnButton onReturn={() => changeModule("management-review")} />}
           {activeModule === "home" ? <HomeModule baseRetry={productionHome.retry} baseFailed={productionHome.failed} baseDashboard={productionHome.dashboard} loading={demoMode && !storageReady} onNavigate={changeModule} sources={homeSources} /> : null}
           {activeModule === "processes" ? <ProcessesModule /> : null}
-          {activeModule === "organization" ? <OrganizationModule session={session} /> : null}
+          {activeModule === "organization" ? <OrganizationModule key={sessionKey} session={session} demoMode={demoMode} /> : null}
           {activeModule === "access" ? <AccessModule session={session} /> : null}
           {activeModule === "home-settings" ? <HomeSettingsModule onChangeDocument={(updated) => {
             clearHomeImages(session);

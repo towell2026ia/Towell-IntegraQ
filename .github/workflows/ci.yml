@@ -119,6 +119,21 @@ jobs:
       - name: Verify management review decisions and concurrent writes
         run: node scripts/test-re04-outputs.mjs --native --reports
 
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.117.0
+      - name: Verify process charts with authenticated Supabase Storage
+        run: |
+          mkdir -p "$RUNNER_TEMP/chart-fixture"
+          cd "$RUNNER_TEMP/chart-fixture"
+          supabase init
+          supabase start -x studio,edge-runtime,imgproxy,logflare,vector,realtime,inbucket,postgres-meta,supavisor
+          supabase status -o env > "$RUNNER_TEMP/chart-fixture.env"
+          set -a
+          source "$RUNNER_TEMP/chart-fixture.env"
+          set +a
+          node "$GITHUB_WORKSPACE/scripts/test-process-chart-storage.mjs"
+
   validate:
     name: Typecheck, lint, tests and build
     runs-on: ubuntu-latest

@@ -48,7 +48,8 @@ export function ProcessOrganizationChart({
   const [interpreting, setInterpreting] = useState(false);
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState("");
-  const [sourceUrl, setSourceUrl] = useState("");
+  const sourceUrl = source?.processId === process.id && source.mimeType.startsWith("image/")
+    ? getProcessOrganizationChartUrl(source) : "";
   const [showImage, setShowImage] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const ownerPositionId = documentValidatorByProcess[process.id]?.positionId ?? "PU-01";
@@ -62,16 +63,6 @@ export function ProcessOrganizationChart({
     });
     return () => { active = false; };
   }, []);
-
-  useEffect(() => {
-    let active = true;
-    if (source?.mimeType.startsWith("image/")) {
-      void getProcessOrganizationChartUrl(source).then((url) => { if (active) setSourceUrl(url); }).catch((error) => {
-        if (active) setFeedback(error instanceof Error ? error.message : "No fue posible abrir el organigrama.");
-      });
-    } else Promise.resolve().then(() => { if (active) setSourceUrl(""); });
-    return () => { active = false; };
-  }, [source]);
 
   const parentOptions = useMemo(() => [...positions].sort((left, right) => left.level - right.level || left.id.localeCompare(right.id)), [positions]);
 
@@ -127,7 +118,7 @@ export function ProcessOrganizationChart({
     setDeleting(true); setFeedback("");
     try {
       await deleteProcessOrganizationChart(source, reason);
-      setSourceUrl(""); setShowImage(false);
+      setShowImage(false);
       setFeedback("Organigrama retirado. Ya puedes cargar uno nuevo.");
       await onSaved();
     } catch (error) {

@@ -151,7 +151,13 @@ export function canPerformModuleAction(
   moduleId: WorkspaceModuleId,
   action: ModulePermissionAction,
 ) {
-  if (moduleId === "organization" && session.specificPermissions?.["organigrama.ver"] === false) return false;
+  if (moduleId === "organization") {
+    const view = session.specificPermissions?.["organigrama.ver"];
+    if (view === false) return false;
+    if (action === "view" && view !== undefined) {
+      return view && (isAdministrator(session) || session.userType === "Usuario interno");
+    }
+  }
   if (moduleId === "access" && session.specificPermissions?.["usuarios.ver"] === false) return false;
   if (moduleId === "suppliers" || moduleId === "customers") {
     if (!isAdministrator(session) && session.userType !== "Usuario interno") return false;

@@ -14,8 +14,8 @@ import { createClient } from "@/lib/supabase/client";
 type EditorMode = "create" | "edit" | null;
 const source = { name: "F-SGC-33 Organigrama General", version: "0", revisedAt: "22/11/2024" };
 
-export function OrganizationModule({ session }: { session: ActiveSession }) {
-  const [positions, setPositions] = useState<OrganizationPosition[]>(fallbackPositions);
+export function OrganizationModule({ session, demoMode = false }: { session: ActiveSession; demoMode?: boolean }) {
+  const [positions, setPositions] = useState<OrganizationPosition[]>(demoMode ? fallbackPositions : []);
   const [query, setQuery] = useState("");
   const [level, setLevel] = useState("all");
   const [selectedId, setSelectedId] = useState("PU-01");
@@ -37,14 +37,15 @@ export function OrganizationModule({ session }: { session: ActiveSession }) {
         supabase.from("file_objects").select("process_id").eq("resource_type", "process_organization_chart"),
       ]);
       setUpdated(loaded.length > 0 && !sourceResult.error);
-      if (loaded.length) setPositions(computeHierarchyLevels(loaded));
+      setPositions(computeHierarchyLevels(loaded));
       if (!sourceResult.error) setProcessSourceCount(new Set((sourceResult.data ?? []).map((item) => item.process_id).filter(Boolean)).size);
     } catch {
-      setPositions(fallbackPositions);
+      setPositions(demoMode ? fallbackPositions : []);
+      setProcessSourceCount(0);
       setUpdated(false);
       setFeedback("No se pudo actualizar el organigrama. Se muestra la información disponible.");
     } finally { setLoading(false); }
-  }, []);
+  }, [demoMode]);
 
   useEffect(() => { void Promise.resolve().then(loadPositions); }, [loadPositions]);
 

@@ -1,5 +1,6 @@
 "use client";
 
+import { organizationChartFileUrl } from "@/lib/organization-chart-file-url";
 import type { WorkspaceModuleId } from "@/lib/navigation";
 import { createClient } from "@/lib/supabase/client";
 
@@ -184,6 +185,7 @@ export async function getAttachmentSignedUrl(
 ) {
   const path = target === "preview" ? attachment.previewPath : attachment.objectPath;
   if (!path) return null;
+  if (attachment.resourceType === "process_organization_chart") return organizationChartFileUrl(attachment.id, target);
   const { data, error } = await createClient().storage
     .from(attachment.bucketId || privateBucket)
     .createSignedUrl(path, 120);
