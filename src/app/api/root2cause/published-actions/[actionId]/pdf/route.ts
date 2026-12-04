@@ -1,3 +1,4 @@
+import type { CorrectiveActionStatus } from "@/lib/types";
 import {orderedA3Plans} from "@/lib/corrective-action-query";
 import { createHash, randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
@@ -12,7 +13,7 @@ const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-
 const bucket = "integraq-private";
 const headers = { "Cache-Control": "private, no-store" };
 type ActionRecord = {
-  id: string; folio: string; title: string; problem: string; source: string; severity: string; area: string | null;
+  id: string; folio: string; title: string; problem: string; source: string; status: CorrectiveActionStatus; progress: number; severity: string; area: string | null;
   process_id: string | null; owner_name: string | null; due_date: string | null; created_at: string; updated_at: string;
   external_reference: string | null; external_organization_id: string | null; corrective_action_a3: Record<string, unknown> | Record<string, unknown>[] | null;
   corrective_action_plans?: Record<string, unknown>[];
@@ -35,7 +36,7 @@ async function authorized(actionId: string): Promise<AuthorizedAction> {
   if (profile.error || profile.data?.status !== "active" || profile.data.user_type !== role || profile.data.workspace_mode === "demo" || !profile.data.organization_id) {
     return { error: NextResponse.json({ error: "El perfil interno no está activo." }, { status: 403, headers }) };
   }
-  const result = await db.from("corrective_actions").select("id,organization_id,folio,title,problem,source,severity,area,process_id,owner_name,due_date,created_at,updated_at,external_reference,external_organization_id,quality_case_id,deleted_at,corrective_action_a3(event_type,severity_justification,five_w_two_h,brainstorm,ishikawa,non_detection_cause,non_detection_whys,root_cause,root_cause_whys,workflow_metadata),corrective_action_plans(id,description,owner_name,due_date,status,cause_text,expected_result,completion_evidence,effectiveness_method)")
+  const result = await db.from("corrective_actions").select("id,organization_id,folio,title,problem,source,status,progress,severity,area,process_id,owner_name,due_date,created_at,updated_at,external_reference,external_organization_id,quality_case_id,deleted_at,corrective_action_a3(event_type,severity_justification,five_w_two_h,brainstorm,ishikawa,non_detection_cause,non_detection_whys,root_cause,root_cause_whys,workflow_metadata),corrective_action_plans(id,created_at,description,owner_name,due_date,status,cause_text,expected_result,completion_evidence,effectiveness_method)")
     .eq("id", actionId).eq("organization_id", profile.data.organization_id).is("deleted_at", null).maybeSingle();
   if (result.error || !result.data) return { error: NextResponse.json({ error: "El análisis no está disponible." }, { status: 404, headers }) };
   return { session, db, admin, action: result.data as unknown as ActionRecord, organizationId: String(profile.data.organization_id) };
@@ -87,7 +88,8 @@ async function currentPdf(scope: Exclude<AuthorizedAction,{error:NextResponse}>,
   if (customerResult.error || processResult.error || (action.external_organization_id && !customerResult.data) || (action.process_id && !processResult.data)) return NextResponse.json({ error: "No se pudo confirmar la identidad del cliente o proceso para el PDF." }, { status: 503, headers });
   const userDb = scope.db;
   const analysisRow = Array.isArray(action.corrective_action_a3) ? action.corrective_action_a3[0] : action.corrective_action_a3;
-  const plans = (action.corrective_action_plans ?? []) as Record<string, unknown>[];
+  const plans = [...(action.corrective_action_plans ?? [])].sort((a,b)=>
+    String(a.created_at).localeCompare(String(b.created_at)) || String(a.id).localeCompare(String(b.id)));
   const workflow = (analysisRow?.workflow_metadata ?? {}) as Record<string, unknown>;
   if (!analysisRow) return NextResponse.json({error:"Falta el análisis persistido del expediente."},{status:409,headers});
   const a3 = {
@@ -96,7 +98,7 @@ async function currentPdf(scope: Exclude<AuthorizedAction,{error:NextResponse}>,
     nonDetectionCause: analysisRow?.non_detection_cause, rootCause: analysisRow?.root_cause,
     nonDetectionWhys: analysisRow?.non_detection_whys, rootCauseWhys: analysisRow?.root_cause_whys,
   } as Record<string, unknown>;
-  const pdf = buildRootCauseOfficialPdf({ folio: String(action.folio), title: String(workflow.descriptiveTitle ?? action.title), problem: String(action.problem), source: String(action.source),
+  const pdf = buildRootCauseOfficialPdf({ folio: String(action.folio), actionTitle: action.title, status:action.status, progress:action.progress, title: String(workflow.descriptiveTitle ?? action.title), problem: String(action.problem), source: String(action.source),
     severity: String(action.severity), area: String(action.area ?? ""), process: String(processResult.data?.name ?? ""), owner: String(action.owner_name ?? ""), reportDate: String(action.created_at ?? ""),
     dueDate: String(action.due_date ?? ""), customer: String(customerResult.data?.name ?? ""), externalReference: String(action.external_reference ?? ""),
     analysis: { ...a3, ...(workflow as Record<string, unknown>), eventType: analysisRow?.event_type }, plans:orderedA3Plans(plans,workflow.planOrder) });
