@@ -1,6 +1,6 @@
 import "server-only";
 import {Client} from "@modelcontextprotocol/sdk/client/index.js";
-import {StreamableHTTPClientTransport} from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import {StreamableHTTPClientTransport,StreamableHTTPError} from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import {mcpResource,ConnectionError} from "./redbooth-mcp-auth";
 
 export type RedboothTools = {client:Client;catalog:Awaited<ReturnType<typeof listOfficialTools>>};
@@ -22,6 +22,7 @@ export async function withRedboothClient<T>(access:string,run:(tools:RedboothToo
       catalog=await listOfficialTools(client);
     } catch(error) {
       if(onUnavailable) return await onUnavailable();
+      if(error instanceof StreamableHTTPError && error.code) throw new ConnectionError("El servidor MCP de Redbooth respondió HTTP "+error.code+".",error.code===403||error.code===401?error.code:502);
       throw error;
     }
     // Once an operation starts, a transport error can mean the write already succeeded.

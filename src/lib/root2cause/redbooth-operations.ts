@@ -10,7 +10,22 @@ const api="https://redbooth.com/api/3/";
 const numericId=(value:unknown)=>{const id=Number(value);if(!Number.isSafeInteger(id)||id<=0)throw new Error("Identificador externo inválido.");return id;};
 export const hash=(value:string|Buffer)=>createHash("sha256").update(value).digest("hex");
 export class RedboothHttpError extends ConnectionError {
-  constructor(readonly remoteStatus:number,resource:string) {super("Redbooth respondió HTTP "+remoteStatus+" al consultar u operar "+resource+".",remoteStatus===401||remoteStatus===403?remoteStatus:502);}
+  constructor(readonly remoteStatus:number,resource:string,detail:string) {super("Redbooth respondió HTTP "+remoteStatus+" en "+resource+"."+detail,remoteStatus===401||remoteStatus===403?remoteStatus:502);}
+}
+
+async function providerDetail(response:Response) {
+  const challenge=response.headers.get("www-authenticate")??"";
+  if(response.headers.get("cf-mitigated")==="challenge")return " La pasarela de Redbooth pidió una comprobación interactiva.";
+  const error=await response.json().catch(()=>null);
+  const details=[challenge,error?.error?.message,error?.error?.description,error?.error_description,error?.message,typeof error?.error==="string"?error.error:""].filter(Boolean).join(" ");
+  const requested=challenge.match(/\bscope="([a-z ]+)"/i)?.[1];
+  if(/insufficient.scope|required.scope|scope.*(required|invalid|insufficient)|does not have.*scope/i.test(details) || requested){
+    return " El proveedor indica que el alcance OAuth es insuficiente."+(requested?" Alcance solicitado: "+requested+".":"");
+  }
+  if(/subscription|paid plan|upgrade|payment required/i.test(details))return " El proveedor indica una restricción de suscripción.";
+  if(/invalid.token|token.*expired/i.test(details))return " Redbooth indica que la sesión OAuth ha vencido o es inválida.";
+  if(response.headers.get("content-type")?.includes("text/html"))return " La pasarela devolvió una página HTML.";
+  return "";
 }
 
 export function redboothOperations(access:string,tools?:RedboothTools) {
@@ -19,7 +34,7 @@ export function redboothOperations(access:string,tools?:RedboothTools) {
     const response=await fetch(api+path,{method,cache:"no-store",redirect:"error",signal:AbortSignal.timeout(12000),
       headers:{Authorization:"Bearer "+access,Accept:"application/json",...(!form&&body?{"Content-Type":"application/json"}:{})},
       body:form?body:body?JSON.stringify(body):undefined});
-    if(!response.ok)throw new RedboothHttpError(response.status,path.split(/[/?]/,1)[0]);
+    if(!response.ok)throw new RedboothHttpError(response.status,path.split(/[/?]/,1)[0],await providerDetail(response));
     return response.json();
   }
   async function list(path:string,params:Record<string,string|number>) {
