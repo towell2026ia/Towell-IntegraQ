@@ -8,7 +8,7 @@ export const mcpResource = "https://redbooth.com/api/mcp";
 const issuer = "https://redbooth.com";
 const origins = ["https://towell-integraq.netlify.app","http://127.0.0.1:3000"];
 export const callbackPath = "/api/root2cause/redbooth-mcp/callback";
-const scopes = "me projects users tasks";
+const scopes = "all";
 const flowLifetime = 600;
 const sessionLifetime = 8 * 3600;
 
@@ -82,6 +82,9 @@ async function exchange(params:Record<string,string>) {
     body:new URLSearchParams({...params,client_id:clientId,resource:mcpResource})});
   if (!response.ok) throw new ConnectionError(response.status>=500 ? "Redbooth no está disponible." : "Redbooth rechazó la autorización. Vuelve a conectar la cuenta.",response.status>=500?503:401);
   const result=await response.json();
+  if(result.scope!==undefined && (typeof result.scope!=="string" || !result.scope.split(/\s+/).includes(scopes))) {
+    throw new ConnectionError("Redbooth concedió un alcance insuficiente. Vuelve a conectar la cuenta.",403);
+  }
   if(typeof result.access_token!=="string" || !result.access_token || String(result.token_type).toLowerCase()!=="bearer" ||
     !Number.isFinite(result.expires_in) || result.expires_in<=0 ||
     (result.refresh_token!==undefined && (typeof result.refresh_token!=="string" || !result.refresh_token))) {

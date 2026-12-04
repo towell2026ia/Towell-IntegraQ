@@ -25,6 +25,7 @@ describe("Redbooth oficial",()=>{
       return Response.json({access_token:"access-"+exchanges.length,refresh_token:"secret-refresh-"+exchanges.length,expires_in:1,token_type:"Bearer"});
     }));
     const auth=await beginConsent(origin,"org:admin");
+    expect(auth.searchParams.get("scope")).toBe("all");
     const callback=new URL(callbackPath,origin);
     callback.search=new URLSearchParams({state:auth.searchParams.get("state")!,code:"test-code"}).toString();
     await expect(finishConsent(callback,"org:otro")).rejects.toThrow();
