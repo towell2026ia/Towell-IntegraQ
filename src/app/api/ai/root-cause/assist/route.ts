@@ -117,6 +117,8 @@ async function assist(request: Request, signal: AbortSignal) {
     body = parsed as Record<string, unknown>;
   } catch { return json({ error: "Solicitud inválida." }, 400); }
 
+  if (body.target !== undefined && (body.mode !== "step" || typeof body.target !== "string" || body.target.length > 120 ||
+      typeof body.instruction !== "string" || !body.instruction.trim() || body.instruction.length > 1000)) return json({error:"Indica el campo y el cambio solicitado."},400);
   const origin = body.origin ?? "internal";
   const customerId = body.relatedPartyId;
   if (typeof body.problem !== "string" || body.problem.trim().length < 15 || body.problem.length > 12_000 ||
@@ -148,6 +150,7 @@ async function assist(request: Request, signal: AbortSignal) {
     step: body.step ?? null,
     problem: body.problem,
     analysis: body.analysis ?? null,
+    target: body.target, instruction: body.instruction,
     origin,
     customerId: customerId ?? null,
   })).digest("hex");
@@ -186,7 +189,11 @@ async function generateProposal({ session, body, origin, customerId, apiKey, req
   try {
     signal.throwIfAborted();
     const client = new OpenAI({ apiKey, baseURL: qualityAgentBaseURL, timeout: REQUEST_BUDGET_MS, maxRetries: 0 });
-    const proposalSchema = schemaFor(body.mode, Number(body.step));
+    const proposalSchema = body.target ? {
+      type:"object", additionalProperties:false, required:["value","references"], properties:{
+        value:{type:"string"}, references:{type:"array",items:{type:"string"}}
+      }
+    } : schemaFor(body.mode, Number(body.step));
     const outputLimit = body.mode === "step" ? 1_500 : 4_000;
     const input = {
       mode: body.mode,
@@ -198,6 +205,7 @@ async function generateProposal({ session, body, origin, customerId, apiKey, req
       area: typeof body.area === "string" ? body.area.trim() : "",
       customer: origin === "customer" ? customerId ? await measure("customerAuthorization", () => resolveCustomer(session, customerId)) : { status: "no seleccionado" } : null,
       analysis: body.analysis ?? null,
+    target: body.target, instruction: body.instruction,
     };
     const retrievalQuery = JSON.stringify({ problem: body.problem, analysis: body.analysis ?? null, processId: body.processId, area: input.area, origin, customer: input.customer }).slice(0, 16_000);
     const analysisRecord = body.analysis && typeof body.analysis === "object" && !Array.isArray(body.analysis)
@@ -221,7 +229,7 @@ async function generateProposal({ session, body, origin, customerId, apiKey, req
     signal.throwIfAborted();
     const response = await measure("openai", () => client.responses.create({
       model: MODEL,
-      instructions,
+      instructions: body.target ? instructions + " Para una edición puntual devuelve únicamente el nuevo texto del campo target según instruction y sus referencias autorizadas. El índice del porqué es base cero. Si no hay fundamento devuelve value vacío." : instructions,
       input: payload,
       max_output_tokens: outputLimit,
       reasoning: { effort: reasoningEffort.root2cause },
@@ -260,6 +268,11 @@ async function generateProposal({ session, body, origin, customerId, apiKey, req
     let decoded: unknown;
     try { decoded = JSON.parse(response.output_text); }
     catch { throw new AssistError(502, `La respuesta estructurada de ${MODEL} no pudo validarse. El expediente no se modificó.`); }
+    if (body.target) {
+      const edit = decoded as {value?:unknown; references?:unknown};
+      if (typeof edit?.value !== "string" || !edit.value.trim() || edit.value.length > 6000) throw new AssistError(422,"La información disponible no permite completar ese recuadro.");
+      return {status:200,data:{value:edit.value.trim(),documents:documents.filter(doc => Array.isArray(edit.references) && edit.references.includes(doc.id))}};
+    }
     const proposal = normalizeProposal(decoded, documents, body.mode === "step" ? Number(body.step) : undefined);
     proposal.warnings.push(...warnings);
     return { status: 200, data: proposal as unknown as Record<string, unknown> };

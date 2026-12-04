@@ -11,10 +11,17 @@ export async function POST(request:Request) {
     const owner=await connectionOwner();
     const op=new URL(request.url).searchParams.get("operation");
     if(op==="connect") return NextResponse.json({location:(await beginConsent(origin,owner)).href},{headers});
+    if(op==="sync"||op==="progress") {
+      const body=await request.json().catch(()=>null);
+      if(!body||typeof body!=="object")throw new ConnectionError("Solicitud inválida.",400);
+      const {caseOperation}=await import("@/lib/root2cause/redbooth-case");
+      const result=await caseOperation(op,body,owner,await accessForDiscovery(origin,owner),origin);
+      return NextResponse.json(result,{headers});
+    }
     if(op!=="discover") throw new ConnectionError("Operación no disponible.",400);
     const token=await accessForDiscovery(origin,owner);
     return NextResponse.json({tools:await discoverRedboothTools(token)},{headers});
   } catch(e) {
-    return NextResponse.json({error:e instanceof ConnectionError?e.message:"No se pudo completar la consulta MCP."},{status:e instanceof ConnectionError?e.status:502,headers});
+    return NextResponse.json({error:e instanceof Error?e.message:"No se pudo completar la operación."},{status:e instanceof ConnectionError?e.status:502,headers});
   }
 }

@@ -2,7 +2,7 @@ import type { A3Analysis, AiDocumentReference } from "@/lib/types";
 import { suggestedActionKey } from "@/lib/root2cause/action-plan";
 export const a3Steps = ["Apertura", "Severidad", "5W2H", "Ideas", "Ishikawa 6M", "Causas", "5 Porqués", "Plan de acción"] as const;
 export const stageFields = [
- ["eventType"], ["severityJustification"],
+ ["eventType","descriptiveTitle"], ["severityJustification"],
  ["fiveW2H.what", "fiveW2H.why", "fiveW2H.where", "fiveW2H.when", "fiveW2H.who", "fiveW2H.how", "fiveW2H.howMuch"],
  ["brainstorm"], ["ishikawa.workforce", "ishikawa.machinery", "ishikawa.method", "ishikawa.material", "ishikawa.environment", "ishikawa.measurement"],
  ["nonDetectionCause", "rootCause"], ["nonDetectionWhys", "rootCauseWhys"], [],
@@ -64,7 +64,10 @@ export function applyStageSuggestion(analysis:A3Analysis,suggestion:StageSuggest
    return [{...action,id:crypto.randomUUID(),owner:"",dueDate:"",status:"pending" as const,
     ...(cause?{causeId:cause.id,causeCategory:cause.category??undefined}:{}),sourceSuggestionKey}];
   });
-  next.plans=[...next.plans,...additions];
+  next.plans=next.plans.map(plan=>{
+    if(!additions.length || plan.description.trim() || plan.owner || plan.dueDate || plan.cause || plan.causeCategory || plan.expectedResult || plan.completionEvidence || plan.effectivenessMethod)return plan;
+    return {...plan,...additions.shift()!,id:plan.id};
+  }).concat(additions);
  }
  return next;
 }

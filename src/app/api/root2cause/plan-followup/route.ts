@@ -15,6 +15,7 @@ async function authorized(write: boolean) {
 const denied = () => NextResponse.json({error:"Seguimiento no autorizado."},{status:403,headers});
 export async function GET(request: Request) {
   const actionId = new URL(request.url).searchParams.get("action");
+  if (actionId && !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(actionId)) return NextResponse.json({error:"Expediente inválido."},{status:400,headers});
   if (actionId && !ROOT2CAUSE_REDBOOTH_ENABLED) return new Response(null, { status: 404, headers });
   const session = await authorized(false);
   if (!session) return denied();

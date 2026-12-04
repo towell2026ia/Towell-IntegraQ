@@ -1,11 +1,5 @@
+import { createHash } from "node:crypto";
 import { jsPDF } from "jspdf";
-
-export interface RootCausePdfEvidence {
-  name: string;
-  mime: string;
-  sha256: string;
-  imagePng?: Uint8Array;
-}
 
 export interface RootCausePdfInput {
   folio: string;
@@ -22,13 +16,16 @@ export interface RootCausePdfInput {
   externalReference: string;
   analysis: Record<string, unknown>;
   plans: Record<string, unknown>[];
-  evidence: RootCausePdfEvidence[];
 }
 
 const show = (value: unknown) => typeof value === "string" && value.trim() ? value.trim() : "No registrado";
 
 export function buildRootCauseOfficialPdf(input: RootCausePdfInput) {
   const pdf = new jsPDF({ unit: "mm", format: "a4", compress: true });
+  pdf.setFileId(createHash("sha256").update(JSON.stringify(input)).digest("hex").slice(0,32));
+  const created=new Date(input.reportDate);
+  pdf.setCreationDate(Number.isNaN(created.getTime())?new Date(0):created);
+  pdf.setProperties({subject:"IntegraQ A3 analysis v2"});
   const margin = 14, width = 182;
   let y = 18;
   const nextPage = () => { pdf.addPage(); y = 18; };
@@ -78,20 +75,6 @@ export function buildRootCauseOfficialPdf(input: RootCausePdfInput) {
     field("Responsable", plan.owner_name ?? plan.owner); field("Fecha compromiso", plan.due_date ?? plan.dueDate);
     field("Resultado esperado", plan.expected_result ?? plan.expectedResult); field("Evidencia de cumplimiento", plan.completion_evidence ?? plan.completionEvidence);
     field("Criterio de efectividad", plan.effectiveness_method ?? plan.effectivenessMethod); field("Estado", plan.status);
-  }
-  if (input.evidence.length) {
-    header("Evidencias autorizadas del expediente");
-    for (const evidence of input.evidence) {
-      if (evidence.imagePng) {
-        nextPage(); field("Evidencia", evidence.name); field("SHA-256", evidence.sha256);
-        const image = pdf.getImageProperties(evidence.imagePng); const maxW = width, maxH = 225;
-        const scale = Math.min(maxW / image.width, maxH / image.height); const w = image.width * scale, h = image.height * scale;
-        ensure(h + 8); pdf.addImage(evidence.imagePng, "PNG", margin + (width - w) / 2, y, w, h); y += h + 8;
-      } else {
-        field("Documento original vinculado", evidence.name); field("Tipo documental", evidence.mime); field("SHA-256", evidence.sha256);
-        field("Nota", "El original permanece privado en el expediente; su contenido no se modificó.");
-      }
-    }
   }
   for (let page = 1; page <= pdf.getNumberOfPages(); page++) {
     pdf.setPage(page); pdf.setFont("helvetica", "normal"); pdf.setFontSize(8); pdf.setTextColor(80);

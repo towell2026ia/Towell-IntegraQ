@@ -21,12 +21,11 @@ import {
   Trash2,
 } from "lucide-react";
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { A3ProposalReview } from "@/components/modules/a3-proposal-review";
+import { A3ProposalReview } from "./a3-proposal-review";
 import { writeActiveDraft } from "@/lib/root2cause/draft-cache";
 import { changeCause, classifyCauses, causeInUse, removeCause } from "@/lib/root2cause/cause-links";
 import { appendBlankActionPlan, ishikawaCategories, isActionPlanReady, removeActionPlan, type RootCauseResponsible } from "@/lib/root2cause/action-plan";
-import { A3StepEvidence } from "@/components/modules/a3-step-evidence";
-import { applyStageSuggestion, stageSnapshot, proposalContext, assertProposalContext, assertProposalSnapshots, type RootCauseProposal, type StageSuggestion } from "@/lib/root2cause/assistant";
+import { applyStageSuggestion, stageSnapshot, type RootCauseProposal, type StageSuggestion } from "@/lib/root2cause/assistant";
 import { processCatalog } from "@/lib/configuration-data";
 import { canAccessProcess } from "@/lib/session-data";
 
@@ -234,7 +233,6 @@ function DraftEditor({onCancel,onComplete,session,initialClaim,onCustomerCatalog
   const confirmedHash = useRef<string | undefined>(undefined);
   const [drafts, setDrafts] = useState<Omit<RootCauseStoredDraft, "payload">[]>([]);
   const [draftListError, setDraftListError] = useState("");
-  const [confirmedScope, setConfirmedScope] = useState(stored ? JSON.stringify([stored.id,stored.processId ?? "",stored.source,stored.payload.draft.relatedPartyId ?? ""]) : "");
   const [syncError, setSyncError] = useState(false);
   const [cacheError, setCacheError] = useState("");
   const operation = useRef(false);
@@ -247,9 +245,9 @@ function DraftEditor({onCancel,onComplete,session,initialClaim,onCustomerCatalog
   const [aiDraft, setAiDraft] = useState<AiRootCauseDraft | undefined>(stored?.payload.aiDraft as AiRootCauseDraft | undefined);
   const [isAiLoading, setAiLoading] = useState(false);
   const [aiError, setAiError] = useState("");
-  const [proposal, setProposal] = useState<RootCauseProposal>();
-  const requestSnapshots = useRef<string[]>([]);
-  const requestContext = useRef("");
+  const [reviews,setReviews] = useState<AiReview[]>([]);
+  const latestDraft = useRef(draft);
+  useEffect(() => { latestDraft.current = draft; },[draft]);
   const aiController = useRef<AbortController | null>(null);
   useEffect(() => () => aiController.current?.abort(), []);
   const snapshot = JSON.stringify({step, draft, aiDraft, newIdea, causeInputs});
@@ -314,13 +312,12 @@ function DraftEditor({onCancel,onComplete,session,initialClaim,onCustomerCatalog
       const result = await loadRootCauseDraft(id);
       const saved = result.draft;
       setLoaded(false);
-      setProposal(undefined);
+      setReviews([]);
       confirmedHash.current = undefined;
       setDraftId(saved.id); setDraftRevision(saved.revision);
       const restored = normalizeDraft(saved.payload.draft as unknown as A3Draft);
       const inputs = saved.payload.causeInputs ?? { workforce: "", machinery: "", method: "", material: "", environment: "", measurement: "" };
       setConfirmedSnapshot(JSON.stringify({step:saved.currentStep,draft:restored,aiDraft:saved.payload.aiDraft,newIdea:saved.payload.newIdea ?? "",causeInputs:inputs}));
-      setConfirmedScope(JSON.stringify([saved.id,saved.processId ?? "",saved.source,restored.relatedPartyId ?? ""]));
       setDraft(restored);
       setStep(Math.min(Math.max(saved.currentStep, 0), stepLabels.length - 1));
       setAiDraft(saved.payload.aiDraft as AiRootCauseDraft | undefined);
@@ -346,7 +343,6 @@ function DraftEditor({onCancel,onComplete,session,initialClaim,onCustomerCatalog
     const result = await saveRootCauseDraft({ id, revision: draftRevision, currentStep: targetStep, payload });
     confirmedHash.current = hash;
     setDraftId(result.id); setDraftRevision(result.revision); setConfirmedSnapshot(snapshot);
-    setConfirmedScope(JSON.stringify([id,draft.processId ?? "",getCorrectiveSource(draft.origin),draft.relatedPartyId ?? ""]));
     persistence.dirty(true); void refreshSavedDrafts();
     return { id: result.id, revision: result.revision };
   };
@@ -386,12 +382,11 @@ function DraftEditor({onCancel,onComplete,session,initialClaim,onCustomerCatalog
     setDraftRevision(saved.revision ?? 0);
     confirmedHash.current = undefined;
     setConfirmedSnapshot("");
-    setConfirmedScope("");
     setNewIdea(saved.newIdea ?? "");
     setCauseInputs(saved.causeInputs ?? {workforce:"", machinery:"", method:"", material:"", environment:"", measurement:""});
     setStep(Math.max(0, Math.min(stepLabels.length - 1, saved.step)));
     setAiDraft(saved.aiDraft);
-    setProposal(undefined);
+    setReviews([]);
     setSaveError("");
     if (!id || session.workspaceMode === "demo") return;
     operation.current = true; setOpening(true); setSaving(true);
@@ -403,7 +398,6 @@ function DraftEditor({onCancel,onComplete,session,initialClaim,onCustomerCatalog
         confirmedHash.current = remoteHash;
         setDraftRevision(remote.revision);
         setConfirmedSnapshot(JSON.stringify({step:saved.step,draft:restored,aiDraft:saved.aiDraft,newIdea:saved.newIdea ?? "",causeInputs:saved.causeInputs ?? {workforce:"",machinery:"",method:"",material:"",environment:"",measurement:""}}));
-        setConfirmedScope(JSON.stringify([id,remote.processId ?? "",remote.source,restored.relatedPartyId ?? ""]));
       } else if (saved.confirmedHash === remoteHash || remote.revision === saved.revision) {
         setDraftRevision(remote.revision);
       } else {
@@ -467,7 +461,7 @@ function DraftEditor({onCancel,onComplete,session,initialClaim,onCustomerCatalog
   const resetDraft = () => {
     if (!window.confirm("Reiniciar vaciará el análisis no aprobado. Se conservarán los vínculos de evidencias del expediente.")) return;
     persistence.discard(draft.evidenceId);
-    setProposal(undefined);
+    setReviews([]);
     setDraft(current => ({...createInitialDraft(initialClaim),evidenceId:current.evidenceId,plans:current.plans,processId:current.processId}));
 
     setAiDraft(undefined);
@@ -475,54 +469,74 @@ function DraftEditor({onCancel,onComplete,session,initialClaim,onCustomerCatalog
     setStep(0);
   };
 
-  const requestAiSuggestions = async (mode:"full"|"step"="step") => {
-    if (aiController.current) return;
+  const requestAiSuggestions = async (mode:"full"|"step"="step", target?:string) => {
+    if (aiController.current || operation.current) return;
+    const instruction = target ? window.prompt("¿Qué quieres cambiar en este recuadro?", "Mejorar la redacción con la información disponible")?.trim() : undefined;
+    if (target && !instruction) return;
     const controller = new AbortController();
     aiController.current = controller;
-    setAiLoading(true);setAiError("");setProposal(undefined);
-    requestContext.current=proposalContext(draft.problem,draft.processId,draft.evidenceId,draft.origin,draft.relatedPartyId,draft.area,draft.qualityCaseId,draft.externalClaimReference);
-    const analysis=toA3Analysis(draft);requestSnapshots.current=stepLabels.map((_,i)=>stageSnapshot(analysis,i));
+    setAiLoading(true); setAiError("");
     try {
-      const response=await fetch("/api/ai/root-cause/assist",{method:"POST",signal:controller.signal,headers:{"Content-Type":"application/json"},body:JSON.stringify({mode,step,processId:draft.processId,area:draft.area,problem:draft.problem,claimReference:draft.externalClaimReference,analysis,origin:draft.origin,...(draft.origin==="customer"&&draft.relatedPartyId?{relatedPartyId:draft.relatedPartyId}:{})})});
-      const payload = await readRootCauseJson<RootCauseProposal>(response);
-      if (!Array.isArray(payload.stages) || !Array.isArray(payload.documents) || !Array.isArray(payload.warnings)) throw new Error("La propuesta de IA llegó incompleta.");
-      if (!controller.signal.aborted) setProposal(payload);
-    }catch(error){setAiError(controller.signal.aborted ? "Espera cancelada." : error instanceof Error ? error.message : "No fue posible consultar la IA.");}finally{aiController.current=null;setAiLoading(false);}
-  };
-  const acceptSuggestion=(suggestion:StageSuggestion)=>{
-    if (finalizing) return false;
-    if(!window.confirm("¿Incorporar esta propuesta revisada como borrador de la etapa? No confirma la causa ni aprueba acciones."))return false;
-    try{assertProposalContext(requestContext.current,draft.problem,draft.processId,draft.evidenceId,draft.origin,draft.relatedPartyId,draft.area,draft.qualityCaseId,draft.externalClaimReference);const currentAnalysis=toA3Analysis(draft);assertProposalSnapshots(currentAnalysis,requestSnapshots.current);const next=applyStageSuggestion(currentAnalysis,suggestion,requestSnapshots.current[suggestion.step]);
-      const current = draft;
-      let updated: A3Draft = {...current,...next,brainstormIds:current.brainstormIds,causeItems:current.causeItems};
-      if(suggestion.step===3){
-        const additions = [...new Set(next.brainstorm)].filter(text => !current.brainstorm.includes(text));
-        const ideas = additions.map(text => ({ text, id: crypto.randomUUID(), sourceIdeaId: crypto.randomUUID(), category: null }));
-        updated = { ...updated, brainstorm: [...current.brainstorm, ...additions], brainstormIds: [...current.brainstormIds, ...ideas.map(idea => idea.sourceIdeaId)], causeItems: [...current.causeItems, ...ideas] };
-      }
-      if(suggestion.step===4){
-        for (const category of ishikawaCategories) {
-          for (const text of next.ishikawa[category]) {
-            const matches = updated.causeItems.filter(item => item.text === text);
-            if (matches.some(item => item.category === category)) continue;
-            if (matches.length > 1 || ishikawaCategories.some(other => other !== category && next.ishikawa[other].includes(text))) {
-              throw new Error("La propuesta contiene una causa ambigua. Revisa su clasificación antes de incorporarla.");
+      const response = await fetch("/api/ai/root-cause/assist",{method:"POST",signal:controller.signal,headers:{"Content-Type":"application/json"},body:JSON.stringify({
+        mode,step,target,instruction,processId:draft.processId,area:draft.area,problem:draft.problem,
+        claimReference:draft.externalClaimReference,analysis:toA3Analysis(draft),origin:draft.origin,
+        ...(draft.origin==="customer"&&draft.relatedPartyId?{relatedPartyId:draft.relatedPartyId}:{})
+      })});
+      const payload = await readRootCauseJson<RootCauseProposal & {value?:string}>(response);
+      if (controller.signal.aborted) return;
+      if (latestDraft.current !== draft || operation.current) throw new Error("El borrador cambió durante la consulta. Vuelve a solicitar la edición.");
+      let next = draft;
+      const changes:AiReview[] = [];
+      const record = (updated:A3Draft,stage:number,refs:string[],field=target) => {
+        const keys = (Object.keys(updated) as (keyof A3Draft)[]).filter(key=>JSON.stringify(updated[key])!==JSON.stringify(next[key]));
+        if (keys.length) changes.push({id:crypto.randomUUID(),stage,target:field,keys,before:next,after:updated,accepted:false,references:payload.documents.filter(d=>refs.includes(d.id)).map(d=>d.title)});
+        next = updated;
+      };
+      if (target) {
+        if (!payload.value) throw new Error("La edición llegó vacía.");
+        record(editField(next,target,payload.value),step,payload.documents.map(d=>d.id));
+      } else {
+        for (const suggestion of payload.stages) {
+          if (draft.reviewedSteps?.includes(suggestion.step)) continue;
+          const stage=suggestion.step, refs=suggestion.references;
+          const updated=applySuggestion(next,suggestion);
+          if(stage===2){
+            for(const [key,value] of Object.entries(updated.fiveW2H))record(editField(next,"fiveW2H."+key,value),stage,refs,"fiveW2H."+key);
+          } else if(stage===6){
+            for(const key of ["nonDetectionWhys","rootCauseWhys"] as const){
+              updated[key].slice(0,5).forEach((value,index)=>{
+                const values=next[key].slice();values[index]=value;
+                record({...next,[key]:values},stage,refs,key+"."+index);
+              });
             }
-            if (matches.length) updated = changeCause(updated, matches[0].id, {category});
-            else updated = {...updated, causeItems:[...updated.causeItems,{id:crypto.randomUUID(),text,category}]};
+          } else if(stage===5){
+            record({...next,nonDetectionCause:updated.nonDetectionCause},stage,refs,"nonDetectionCause");
+            record(updated,stage,refs,"rootCause");
+          } else if(stage===0){
+            record({...next,title:updated.title},stage,refs,"title");
+            record({...next,eventType:updated.eventType},stage,refs);
+          } else {
+            const field=stage===1?"severityJustification":stage===7&&updated.plans.length>next.plans.length?"plans."+updated.plans[next.plans.length].id+".description":undefined;
+            record(updated,stage,refs,field);
           }
         }
-        updated.ishikawa = classifyCauses(updated.causeItems);
       }
-      if(suggestion.step===5 && updated.rootCause !== current.rootCause) {
-        updated.rootCauseCauseId = updated.rootCause.trim() ? crypto.randomUUID() : undefined;
-      }
-      const accepted = toA3Analysis(updated);
-      requestSnapshots.current = stepLabels.map((_,i) => stageSnapshot(accepted,i));
-      setDraft(updated);
-      return true;
+      if (!changes.length) throw new Error("La IA no encontró cambios fundamentados para incorporar.");
+      setDraft(next); setReviews(existing=>[...existing,...changes]);
+    } catch(error) { setAiError(controller.signal.aborted ? "Espera cancelada." : error instanceof Error ? error.message : "No fue posible consultar la IA."); }
+    finally { aiController.current=null; setAiLoading(false); }
+  };
+  const undo = (change:AiReview) => {
+    try {
+      const values = change.keys.map(key => [key,revertAiValue(change.before[key],change.after[key],draft[key])]);
+      const restored = {...draft,...Object.fromEntries(values)} as A3Draft;
+      const removed = draft.causeItems.filter(item => !restored.causeItems.some(c=>c.id===item.id));
+      if(removed.some(item=>causeInUse(restored,item.id))) throw new Error();
+      setDraft(restored);
+    } catch {
+      setAiError("Hay ediciones posteriores en estos campos. Se conservaron. Puedes revisarlos manualmente."); return;
     }
-    catch(error){setAiError(error instanceof Error?error.message:"No se incorporó la propuesta.");return false;}
+    setReviews(rows=>rows.filter(row=>row.id!==change.id));
   };
 
   const completeAnalysis = async () => {
@@ -559,6 +573,11 @@ function DraftEditor({onCancel,onComplete,session,initialClaim,onCustomerCatalog
 
   };
 
+  function reviewControls(target?:string) {
+    return reviews.filter(change=>change.stage===step && change.target===target).map(change=><A3ProposalReview key={change.id} accepted={change.accepted} references={change.references}
+      onAccept={()=>setReviews(rows=>rows.map(row=>row.id===change.id?{...row,accepted:true}:row))} onRevert={()=>undo(change)}/>);
+  }
+
   return (
     <section className="a3-workbench">
       <header className="a3-workbench-header">
@@ -592,7 +611,8 @@ function DraftEditor({onCancel,onComplete,session,initialClaim,onCustomerCatalog
       </nav>
 
       <fieldset className="a3-stage" style={{border:0,margin:0,minWidth:0}} disabled={finalizing || opening}>
-        <StageHelp.Provider value={<button className="button button-secondary" type="button" disabled={aiDisabled || opening} onClick={()=>void requestAiSuggestions("step")}><Sparkles size={14}/> Ayuda IA</button>}>
+        <FieldHelp.Provider value={name=><><button type="button" className="button button-ghost" disabled={aiDisabled || opening || draft.reviewedSteps?.includes(step)} onClick={()=>void requestAiSuggestions("step",name)}>Editar con IA</button>{reviewControls(name)}</>}>
+        <StageHelp.Provider value={<><button className="button button-secondary" type="button" disabled={aiDisabled || opening} onClick={()=>void requestAiSuggestions("step")}><Sparkles size={14}/> Ayuda IA</button>{reviewControls()}</>}>
         {step === 0 ? <><OpeningStage draft={draft} setDraft={setDraft} setOrigin={setOrigin} customers={customers} customerError={customerError} session={session} />{draft.origin==="customer"&&draft.relatedPartyId&&canPerformModuleAction(session,"customers","create")?<button className="button button-secondary" type="button" onClick={()=>{void claimsRequest<ClaimsCatalog>().then(setClaimEditorCatalog).catch(e=>setCustomerError((e as Error).message));}}>Registrar reclamo sin perder el avance del A3</button>:null}</> : null}
         {claimEditorCatalog?<ClaimEditor onCustomerCatalog={onCustomerCatalog} catalog={claimEditorCatalog} customerId={draft.relatedPartyId} title={draft.title} description={draft.problem} administrator={session.userType==="Administrador"} onClose={()=>setClaimEditorCatalog(null)} onSaved={async claim=>{const result=await loadRootCauseCustomers();setCustomers(result.customers);setDraft(current=>({...current,relatedPartyId:claim.external_organization_id,relatedParty:result.customers.find(c=>c.id===claim.external_organization_id)?.name??"",qualityCaseId:claim.id}));setClaimEditorCatalog(null);}}/>:null}
 
@@ -606,12 +626,10 @@ function DraftEditor({onCancel,onComplete,session,initialClaim,onCustomerCatalog
         {step === 5 ? <CausesStage draft={draft} setDraft={setDraft} /> : null}
         {step === 6 ? <WhysStage draft={draft} setDraft={setDraft} /> : null}
         {step === 7 ? <PlansStage draft={draft} setDraft={setDraft} updatePlan={updatePlan} responsibleUsers={responsibleUsers} loadingResponsibleUsers={loadingResponsibleUsers} responsibleUsersError={responsibleUsersError} /> : null}
-        <A3StepEvidence key={`${draft.evidenceId}:${step}`} evidenceId={draft.evidenceId} step={step} processId={draft.processId} persisted={Boolean(draftRevision) && confirmedScope === JSON.stringify([draft.evidenceId,draft.processId ?? "",getCorrectiveSource(draft.origin),draft.relatedPartyId ?? ""])}/>
-        </StageHelp.Provider>
+        </StageHelp.Provider></FieldHelp.Provider>
       </fieldset>
       {isAiLoading && <div role="status"><LoaderCircle size={15} className="spin"/> Consultando IA… <button type="button" onClick={()=>aiController.current?.abort()}>Cancelar espera</button></div>}
       {aiError && <p role="alert"><ShieldAlert size={16}/> {aiError}</p>}
-      {proposal && <A3ProposalReview key={JSON.stringify(proposal)} proposal={proposal} reviewed={[]} onAccept={acceptSuggestion} onReject={()=>setProposal(undefined)}/>}
 
       <footer className="a3-footer">
         <button className="button button-ghost" type="button" disabled={isSaving} onClick={()=>{if(confirmLeaving())onCancel();}}>Salir al listado</button>
@@ -628,6 +646,75 @@ function DraftEditor({onCancel,onComplete,session,initialClaim,onCustomerCatalog
       {saveError ? <p role="alert">{saveError} {cacheError ? "" : "Los cambios permanecen en el editor."} {(draftId || syncError) && draft.evidenceId && <button type="button" disabled={isSaving} onClick={()=>void resumeSavedDraft(draft.evidenceId!)}>Abrir revisión de Supabase</button>}</p> : null}
     </section>
   );
+}
+
+// Revert only the values introduced by one edit. Later manual edits to adjacent fields survive.
+export function revertAiValue(before:unknown,after:unknown,current:unknown):unknown {
+  const equal=(a:unknown,b:unknown)=>JSON.stringify(a)===JSON.stringify(b);
+  if(equal(before,after))return current;
+  if(equal(after,current))return before;
+  if(Array.isArray(before)&&Array.isArray(after)&&Array.isArray(current)){
+    if(before.length===after.length && after.length===current.length) return current.map((v,i)=>revertAiValue(before[i],after[i],v));
+    if(before.length<=after.length && before.every((v,i)=>equal(v,after[i])) && after.every((v,i)=>equal(v,current[i]))) {
+      return [...current.slice(0,before.length),...current.slice(after.length)];
+    }
+  } else if(before && after && current && [before,after,current].every(v=>typeof v==="object")){
+    const b=before as Record<string,unknown>,a=after as Record<string,unknown>,c=current as Record<string,unknown>;
+    return {...c,...Object.fromEntries([...new Set([...Object.keys(a),...Object.keys(b)])].map(k=>[k,revertAiValue(b[k],a[k],c[k])]))};
+  }
+  throw new Error("Hay cambios posteriores en el mismo campo.");
+}
+type AiReview = {id:string;stage:number;target?:string;keys:(keyof A3Draft)[];before:A3Draft;after:A3Draft;accepted:boolean;references:string[]};
+const FieldHelp = createContext<((key:string)=>React.ReactNode) | undefined>(undefined);
+function FieldAi({name}:{name:string}) { return useContext(FieldHelp)?.(name) ?? null; }
+
+export function editField(draft:A3Draft,key:string,value:string):A3Draft {
+  if (["title","problem","severityJustification","nonDetectionCause"].includes(key)) return {...draft,[key]:value};
+  if (key==="rootCause") return draft.rootCauseCauseId && draft.causeItems.some(item=>item.id===draft.rootCauseCauseId)
+    ? changeCause(draft,draft.rootCauseCauseId,{text:value}) : {...draft,rootCause:value,rootCauseCauseId:draft.rootCauseCauseId??crypto.randomUUID()};
+  const [field,id,property] = key.split(".");
+  if (field==="fiveW2H" && Object.hasOwn(draft.fiveW2H,id)) return {...draft,fiveW2H:{...draft.fiveW2H,[id]:value}};
+  if (field==="nonDetectionWhys" || field==="rootCauseWhys") return {...draft,[field]:draft[field].map((v,i)=>String(i)===id?value:v)};
+  if (field==="causeItems") return changeCause(draft,id,{text:value});
+  if (field==="brainstorm") {
+    const linked=draft.causeItems.find(c=>c.sourceIdeaId===id);
+    return linked ? changeCause(draft,linked.id,{text:value}) : {...draft,brainstorm:draft.brainstorm.map((v,i)=>draft.brainstormIds[i]===id?value:v)};
+  }
+  if (field==="plans" && ["description","expectedResult","completionEvidence","effectivenessMethod"].includes(property)) return {...draft,plans:draft.plans.map(plan=>plan.id===id?{...plan,[property]:value}:plan)};
+  throw new Error("El recuadro solicitado ya no existe.");
+}
+function applySuggestion(current:A3Draft,suggestion:StageSuggestion):A3Draft {
+  const analysis=toA3Analysis(current);
+  const next=applyStageSuggestion(analysis,suggestion,stageSnapshot(analysis,suggestion.step));
+  if (suggestion.step===0 && !eventTypes[current.origin].includes(next.eventType)) next.eventType=current.eventType;
+      const {descriptiveTitle,...fields}=next;
+      let updated: A3Draft = {...current,...fields,title:suggestion.step===0 && descriptiveTitle?descriptiveTitle:current.title,brainstormIds:current.brainstormIds,causeItems:current.causeItems};
+      if(suggestion.step===3){
+        const additions = [...new Set(next.brainstorm)].filter(text => !current.brainstorm.includes(text));
+        const ideas = additions.map(text => ({ text, id: crypto.randomUUID(), sourceIdeaId: crypto.randomUUID(), category: null }));
+        updated = { ...updated, brainstorm: [...current.brainstorm, ...additions], brainstormIds: [...current.brainstormIds, ...ideas.map(idea => idea.sourceIdeaId)], causeItems: [...current.causeItems, ...ideas] };
+      }
+      if(suggestion.step===4){
+        for (const category of ishikawaCategories) {
+          for (const text of next.ishikawa[category]) {
+            const matches = updated.causeItems.filter(item => item.text === text);
+            if (matches.some(item => item.category === category)) continue;
+            if (matches.length > 1 || ishikawaCategories.some(other => other !== category && next.ishikawa[other].includes(text))) {
+              throw new Error("La propuesta contiene una causa ambigua. Revisa su clasificación antes de incorporarla.");
+            }
+            if (matches.length) updated = changeCause(updated, matches[0].id, {category});
+            else updated = {...updated, causeItems:[...updated.causeItems,{id:crypto.randomUUID(),text,category}]};
+          }
+        }
+        updated.ishikawa = classifyCauses(updated.causeItems);
+      }
+      if(suggestion.step===5 && updated.rootCause !== current.rootCause) {
+        const match = current.causeItems.find(item => item.text === updated.rootCause);
+        if (current.rootCauseCauseId && current.causeItems.some(item=>item.id===current.rootCauseCauseId) && !match) {
+          updated = changeCause(updated,current.rootCauseCauseId,{text:updated.rootCause});
+        } else updated.rootCauseCauseId = match?.id ?? current.rootCauseCauseId ?? crypto.randomUUID();
+      }
+      return updated;
 }
 
 function OpeningStage({ draft, setDraft, setOrigin, customers, customerError, session }: { draft: A3Draft; setDraft: React.Dispatch<React.SetStateAction<A3Draft>>; setOrigin: (origin: A3Draft["origin"]) => void; customers: RootCauseCustomer[]; customerError: string; session: ActiveSession }) {
@@ -654,8 +741,8 @@ function OpeningStage({ draft, setDraft, setOrigin, customers, customerError, se
       {draft.origin === "customer" && draft.relatedPartyId ? <label><span>Número de reclamación del cliente (opcional)</span><input value={draft.externalClaimReference} onChange={event => setDraft(current => ({ ...current, externalClaimReference: event.target.value }))} maxLength={120} placeholder="Referencia proporcionada por el cliente" /></label> : null}
       {draft.origin === "customer" ? <label><span>Área o proceso</span><input value={draft.area} onChange={(event) => setDraft((current) => ({ ...current, area: event.target.value }))} placeholder="Ej. Tejido" /></label> : null}
       <label><span>Responsable del análisis</span><input value={draft.owner} onChange={(event) => setDraft((current) => ({ ...current, owner: event.target.value }))} /></label>
-      <label className="wide"><span>Título</span><input value={draft.title} onChange={(event) => setDraft((current) => ({ ...current, title: event.target.value }))} placeholder="Resumen breve del problema" /></label>
-      <label className="wide"><span>Descripción del problema</span><textarea rows={4} value={draft.problem} onChange={(event) => setDraft((current) => ({ ...current, problem: event.target.value }))} placeholder="Qué ocurrió, dónde, cuándo y con qué evidencia" /></label>
+      <label className="wide"><span>Título</span><input value={draft.title} onChange={(event) => setDraft((current) => ({ ...current, title: event.target.value }))} placeholder="Resumen breve del problema" /><FieldAi name="title"/></label>
+      <label className="wide"><span>Descripción del problema</span><textarea rows={4} value={draft.problem} onChange={(event) => setDraft((current) => ({ ...current, problem: event.target.value }))} placeholder="Qué ocurrió, dónde, cuándo y con qué evidencia" /><FieldAi name="problem"/></label>
       <div className="wide"><label><span>Proceso autorizado para consulta documental</span><select value={draft.processId??""} onChange={e=>setDraft(d=>({...d,processId:e.target.value}))}><option value="">Seleccionar proceso</option>{processCatalog.filter(p=>canAccessProcess(session,p.id)).map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label></div>
       <label><span>Fecha compromiso</span><input type="date" value={draft.dueDate} onChange={(event) => setDraft((current) => ({ ...current, dueDate: event.target.value }))} /></label>
     </div>
@@ -665,7 +752,7 @@ function OpeningStage({ draft, setDraft, setOrigin, customers, customerError, se
 function SeverityStage({ draft, setDraft }: { draft: A3Draft; setDraft: React.Dispatch<React.SetStateAction<A3Draft>> }) {
   return <StageHeading icon={<AlertTriangle size={20} />} title="2. Evaluación de severidad" description="Clasifica el impacto y documenta el criterio utilizado.">
     <div className="a3-severity-grid">{severityOptions.map((option) => <button className={draft.severity === option.value ? `active severity-${option.value}` : ""} key={option.value} type="button" onClick={() => setDraft((current) => ({ ...current, severity: option.value }))}><strong>{option.label}</strong><span>{option.description}</span></button>)}</div>
-    <label className="a3-single-field"><span>Justificación de severidad</span><textarea rows={5} value={draft.severityJustification} onChange={(event) => setDraft((current) => ({ ...current, severityJustification: event.target.value }))} /></label>
+    <label className="a3-single-field"><span>Justificación de severidad</span><textarea rows={5} value={draft.severityJustification} onChange={(event) => setDraft((current) => ({ ...current, severityJustification: event.target.value }))} /><FieldAi name="severityJustification"/></label>
   </StageHeading>;
 }
 
@@ -676,20 +763,20 @@ function FiveW2HStage({ value, onChange }: { value: A3Analysis["fiveW2H"]; onCha
     { key: "who", label: "¿Quién?", prompt: "Personas o roles involucrados" }, { key: "how", label: "¿Cómo?", prompt: "Forma en que ocurrió o se detectó" },
     { key: "howMuch", label: "¿Cuánto?", prompt: "Cantidad, frecuencia, costo o alcance" },
   ];
-  return <StageHeading icon={<Target size={20} />} title="3. Definición 5W2H" description="Acota el problema con información verificable antes de buscar causas."><div className="a3-question-grid">{fields.map((field) => <label key={field.key}><span>{field.label}</span><textarea rows={3} value={value[field.key]} onChange={(event) => onChange({ ...value, [field.key]: event.target.value })} placeholder={field.prompt} /></label>)}</div></StageHeading>;
+  return <StageHeading icon={<Target size={20} />} title="3. Definición 5W2H" description="Acota el problema con información verificable antes de buscar causas."><div className="a3-question-grid">{fields.map((field) => <label key={field.key}><span>{field.label}</span><textarea rows={3} value={value[field.key]} onChange={(event) => onChange({ ...value, [field.key]: event.target.value })} placeholder={field.prompt} /><FieldAi name={"fiveW2H."+field.key}/></label>)}</div></StageHeading>;
 }
 
 function BrainstormStage({ ideas, ids, onEdit, newIdea, setNewIdea, addIdea }: { ideas: string[]; ids: string[]; onEdit: (index: number, text: string) => void; newIdea: string; setNewIdea: (value: string) => void; addIdea: () => void }) {
-  return <StageHeading icon={<Lightbulb size={20} />} title="4. Lluvia de ideas" description="Registra causas potenciales sin evaluarlas todavía; cada idea se transfiere al Ishikawa como candidata."><div className="a3-inline-entry"><input value={newIdea} onChange={(event) => setNewIdea(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); addIdea(); } }} placeholder="Agregar una causa posible" /><button className="button button-secondary" type="button" onClick={addIdea}><Plus size={15} /> Agregar</button></div><div className="a3-idea-list">{ideas.map((idea, index) => <div key={ids[index] ?? `${idea}-${index}`}><span>{index + 1}</span><input aria-label={`Idea ${index + 1}`} value={idea} onChange={event => onEdit(index, event.target.value)} /></div>)}</div><p className="a3-stage-hint">Se requieren al menos tres ideas. Las ideas se conservan y pueden editarse sin perder su vínculo con Ishikawa.</p></StageHeading>;
+  return <StageHeading icon={<Lightbulb size={20} />} title="4. Lluvia de ideas" description="Registra causas potenciales sin evaluarlas todavía; cada idea se transfiere al Ishikawa como candidata."><div className="a3-inline-entry"><input value={newIdea} onChange={(event) => setNewIdea(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); addIdea(); } }} placeholder="Agregar una causa posible" /><button className="button button-secondary" type="button" onClick={addIdea}><Plus size={15} /> Agregar</button></div><div className="a3-idea-list">{ideas.map((idea, index) => <div key={ids[index] ?? `${idea}-${index}`}><span>{index + 1}</span><input aria-label={`Idea ${index + 1}`} value={idea} onChange={event => onEdit(index, event.target.value)} /><FieldAi name={"brainstorm."+ids[index]}/></div>)}</div><p className="a3-stage-hint">Se requieren al menos tres ideas. Las ideas se conservan y pueden editarse sin perder su vínculo con Ishikawa.</p></StageHeading>;
 }
 
 function IshikawaStage({ value, items, inputs, setInputs, addCause, updateCause, linked, retire }: { value: A3Analysis["ishikawa"]; items: NonNullable<A3Analysis["causeItems"]>; inputs: Record<IshikawaKey, string>; setInputs: React.Dispatch<React.SetStateAction<Record<IshikawaKey, string>>>; addCause: (key: IshikawaKey) => void; linked: (id: string) => boolean; retire: (id: string) => void; updateCause: (id: string, changes: Partial<NonNullable<A3Analysis["causeItems"]>[number]>) => void }) {
   const removeButton = (id: string) => <button type="button" disabled={linked(id)} title={linked(id) ? "La causa está vinculada a una conclusión o un plan" : "Retirar del Ishikawa"} onClick={() => retire(id)}>Retirar causa</button>;
-  return <StageHeading icon={<GitBranch size={20} />} title="5. Ishikawa 6M" description="Las ideas anteriores aparecen como causas candidatas. Asígnalas, edítalas o cambia su categoría sin perder su relación."><div className="ishikawa-grid">{(Object.keys(ishikawaLabels) as IshikawaKey[]).map((key) => <section key={key}><h5>{ishikawaLabels[key]} <span>{value[key].length}</span></h5><div><input value={inputs[key]} onChange={(event) => setInputs((current) => ({ ...current, [key]: event.target.value }))} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); addCause(key); } }} placeholder="Agregar causa" /><button type="button" title={`Agregar a ${ishikawaLabels[key]}`} aria-label={`Agregar a ${ishikawaLabels[key]}`} onClick={() => addCause(key)}><Plus size={14} /></button></div><ul>{items.filter(item => item.category === key).map(item => <li key={item.id}><input aria-label={`Causa en ${ishikawaLabels[key]}`} value={item.text} onChange={event => updateCause(item.id, { text: event.target.value })} /><select aria-label="Reclasificar causa" value={item.category ?? ""} onChange={event => updateCause(item.id, { category: (event.target.value || null) as IshikawaKey | null })}><option value="">Sin clasificar</option>{(Object.keys(ishikawaLabels) as IshikawaKey[]).map(category => <option key={category} value={category}>{ishikawaLabels[category]}</option>)}</select>{removeButton(item.id)}</li>)}</ul></section>)}</div><section className="a3-cause-candidates"><h5>Causas candidatas sin clasificar</h5>{items.filter(item => !item.category).map(item => <div key={item.id}><input aria-label="Causa candidata" value={item.text} onChange={event => updateCause(item.id, { text: event.target.value })} /><select aria-label="Clasificación 6M" value="" onChange={event => updateCause(item.id, { category: (event.target.value || null) as IshikawaKey | null })}><option value="">Seleccionar 6M</option>{(Object.keys(ishikawaLabels) as IshikawaKey[]).map(category => <option key={category} value={category}>{ishikawaLabels[category]}</option>)}</select>{removeButton(item.id)}</div>)}</section></StageHeading>;
+  return <StageHeading icon={<GitBranch size={20} />} title="5. Ishikawa 6M" description="Las ideas anteriores aparecen como causas candidatas. Asígnalas, edítalas o cambia su categoría sin perder su relación."><div className="ishikawa-grid">{(Object.keys(ishikawaLabels) as IshikawaKey[]).map((key) => <section key={key}><h5>{ishikawaLabels[key]} <span>{value[key].length}</span></h5><div><input value={inputs[key]} onChange={(event) => setInputs((current) => ({ ...current, [key]: event.target.value }))} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); addCause(key); } }} placeholder="Agregar causa" /><button type="button" title={`Agregar a ${ishikawaLabels[key]}`} aria-label={`Agregar a ${ishikawaLabels[key]}`} onClick={() => addCause(key)}><Plus size={14} /></button></div><ul>{items.filter(item => item.category === key).map(item => <li key={item.id}><input aria-label={`Causa en ${ishikawaLabels[key]}`} value={item.text} onChange={event => updateCause(item.id, { text: event.target.value })} /><select aria-label="Reclasificar causa" value={item.category ?? ""} onChange={event => updateCause(item.id, { category: (event.target.value || null) as IshikawaKey | null })}><option value="">Sin clasificar</option>{(Object.keys(ishikawaLabels) as IshikawaKey[]).map(category => <option key={category} value={category}>{ishikawaLabels[category]}</option>)}</select><FieldAi name={"causeItems."+item.id}/>{removeButton(item.id)}</li>)}</ul></section>)}</div><section className="a3-cause-candidates"><h5>Causas candidatas sin clasificar</h5>{items.filter(item => !item.category).map(item => <div key={item.id}><input aria-label="Causa candidata" value={item.text} onChange={event => updateCause(item.id, { text: event.target.value })} /><select aria-label="Clasificación 6M" value="" onChange={event => updateCause(item.id, { category: (event.target.value || null) as IshikawaKey | null })}><option value="">Seleccionar 6M</option>{(Object.keys(ishikawaLabels) as IshikawaKey[]).map(category => <option key={category} value={category}>{ishikawaLabels[category]}</option>)}</select><FieldAi name={"causeItems."+item.id}/>{removeButton(item.id)}</div>)}</section></StageHeading>;
 }
 
 function CausesStage({ draft, setDraft }: { draft: A3Draft; setDraft: React.Dispatch<React.SetStateAction<A3Draft>> }) {
-  return <StageHeading icon={<Brain size={20} />} title="6. Causa de no detección y causa raíz" description="Separa por qué ocurrió el problema de por qué el sistema no lo detectó. Puedes partir de una causa candidata del Ishikawa."><div className="a3-causes-grid"><label><span>Causa de no detección</span><textarea rows={7} value={draft.nonDetectionCause} onChange={(event) => setDraft((current) => ({ ...current, nonDetectionCause: event.target.value }))} placeholder="¿Qué control faltó o falló?" /></label><label><span>Causa raíz de ocurrencia</span><select value={draft.rootCauseCauseId ?? ""} onChange={event => { const candidate=draft.causeItems.find(item=>item.id===event.target.value);setDraft(current=>({...current,rootCauseCauseId:candidate?.id,rootCause:candidate?.text??current.rootCause})); }}><option value="">Escribir una conclusión propia</option>{draft.causeItems.map(item=><option key={item.id} value={item.id}>{item.text}</option>)}</select><textarea rows={7} value={draft.rootCause} onChange={(event) => setDraft((current) => ({ ...current, rootCause: event.target.value, rootCauseCauseId: current.causeItems.some(item=>item.id===current.rootCauseCauseId) ? crypto.randomUUID() : current.rootCauseCauseId ?? (event.target.value.trim() ? crypto.randomUUID() : undefined) }))} placeholder="¿Qué condición sistémica originó el problema?" /></label></div></StageHeading>;
+  return <StageHeading icon={<Brain size={20} />} title="6. Causa de no detección y causa raíz" description="Separa por qué ocurrió el problema de por qué el sistema no lo detectó. Puedes partir de una causa candidata del Ishikawa."><div className="a3-causes-grid"><label><span>Causa de no detección</span><textarea rows={7} value={draft.nonDetectionCause} onChange={(event) => setDraft((current) => ({ ...current, nonDetectionCause: event.target.value }))} placeholder="¿Qué control faltó o falló?" /><FieldAi name="nonDetectionCause"/></label><label><span>Causa raíz de ocurrencia</span><select value={draft.rootCauseCauseId ?? ""} onChange={event => { const candidate=draft.causeItems.find(item=>item.id===event.target.value);setDraft(current=>({...current,rootCauseCauseId:candidate?.id,rootCause:candidate?.text??current.rootCause})); }}><option value="">Escribir una conclusión propia</option>{draft.causeItems.map(item=><option key={item.id} value={item.id}>{item.text}</option>)}</select><textarea rows={7} value={draft.rootCause} onChange={(event) => setDraft((current) => ({ ...current, rootCause: event.target.value, rootCauseCauseId: current.causeItems.some(item=>item.id===current.rootCauseCauseId) ? crypto.randomUUID() : current.rootCauseCauseId ?? (event.target.value.trim() ? crypto.randomUUID() : undefined) }))} placeholder="¿Qué condición sistémica originó el problema?" /><FieldAi name="rootCause"/></label></div></StageHeading>;
 }
 
 function WhysStage({ draft, setDraft }: { draft: A3Draft; setDraft: React.Dispatch<React.SetStateAction<A3Draft>> }) {
@@ -697,13 +784,14 @@ function WhysStage({ draft, setDraft }: { draft: A3Draft; setDraft: React.Dispat
 }
 
 function WhysEditor({ title, source, values, onChange }: { title: string; source: string; values: string[]; onChange: (values: string[]) => void }) {
-  return <section><header><strong>{title}</strong><small>{source}</small></header>{values.map((value, index) => <label key={index}><span>¿Por qué {index + 1}?</span><textarea rows={2} value={value} onChange={(event) => onChange(values.map((item, itemIndex) => itemIndex === index ? event.target.value : item))} /></label>)}</section>;
+  return <section><header><strong>{title}</strong><small>{source}</small></header>{values.map((value, index) => <label key={index}><span>¿Por qué {index + 1}?</span><textarea rows={2} value={value} onChange={(event) => onChange(values.map((item, itemIndex) => itemIndex === index ? event.target.value : item))} /><FieldAi name={(title==="No detección"?"nonDetectionWhys.":"rootCauseWhys.")+index}/></label>)}</section>;
 }
 
 export function PlansStage({ draft, setDraft, updatePlan, responsibleUsers, loadingResponsibleUsers, responsibleUsersError }: { draft: A3Draft; setDraft: React.Dispatch<React.SetStateAction<A3Draft>>; updatePlan: (id: string, changes: Partial<A3Analysis["plans"][number]>) => void; responsibleUsers: RootCauseResponsible[]; loadingResponsibleUsers: boolean; responsibleUsersError: string }) {
   const causes = draft.causeItems.filter(item => Boolean(item.category));
   const responsibleIds = new Set(responsibleUsers.map(user => user.id));
-  return <StageHeading icon={<ClipboardCheck size={20} />} title="8. Plan de acción" description="Asigna cada acción a una M del Ishikawa y a una persona del catálogo interno." headingAction={<button className="button button-secondary" type="button" onClick={() => setDraft(current => ({ ...current, plans: appendBlankActionPlan(current.plans, crypto.randomUUID()) }))}><Plus size={15} /> Agregar acción</button>}><div className="a3-analysis-summary"><div><small>Clasificación</small><strong>{draft.origin === "customer" ? "Externa" : draft.origin === "system" ? "SGC" : "Interna"}</strong></div><div><small>Causa raíz</small><strong>{draft.rootCause}</strong></div><div><small>Causas 6M</small><strong>{causes.length}</strong></div></div><div className="a3-plan-list">{draft.plans.map((plan, index) => <section key={plan.id}><header><strong>Acción {index + 1}</strong>{draft.plans.length > 1 ? <button type="button" title="Eliminar acción" aria-label="Eliminar acción" onClick={() => setDraft(current => ({ ...current, plans: removeActionPlan(current.plans, plan.id) }))}><Trash2 size={14} /></button> : null}</header><div><label className="wide"><span>Acción correctiva</span><textarea rows={3} value={plan.description} onChange={event => updatePlan(plan.id, { description: event.target.value })} /></label><label><span>M del Ishikawa</span><select value={plan.causeCategory ?? ""} onChange={event => { const category = event.target.value as IshikawaKey | ""; const linkedCause = causes.find(item => item.id === plan.causeId); updatePlan(plan.id, { causeCategory: category || undefined, ...(linkedCause && linkedCause.category !== category ? { causeId: undefined, cause: undefined } : {}) }); }}><option value="">Seleccionar M</option>{ishikawaCategories.map(category => <option key={category} value={category}>{ishikawaLabels[category]}</option>)}</select></label><label><span>Responsable del catálogo interno</span><select value={plan.ownerUserId ?? ""} disabled={loadingResponsibleUsers} onChange={event => { const selected = responsibleUsers.find(user => user.id === event.target.value); updatePlan(plan.id, { ownerUserId: selected?.id, owner: selected?.fullName ?? "" }); }}><option value="">{loadingResponsibleUsers ? "Consultando usuarios…" : "Seleccionar responsable"}</option>{plan.ownerUserId && !responsibleIds.has(plan.ownerUserId) ? <option value={plan.ownerUserId} disabled>{plan.owner || "Responsable guardado no disponible"}</option> : null}{responsibleUsers.map(user => <option key={user.id} value={user.id}>{user.fullName}</option>)}</select>{plan.owner && !plan.ownerUserId ? <small>Responsable guardado: {plan.owner}. Selecciona una cuenta del catálogo para validar la asignación.</small> : null}</label><label><span>Fecha compromiso</span><input type="date" value={plan.dueDate} onChange={event => updatePlan(plan.id, { dueDate: event.target.value })} /></label></div></section>)}</div>{responsibleUsersError ? <p role="alert">{responsibleUsersError}</p> : null}{!loadingResponsibleUsers && !responsibleUsers.length && !responsibleUsersError ? <p className="a3-stage-hint">No hay usuarios internos autorizados disponibles en el catálogo de esta organización.</p> : null}</StageHeading>;
+  return <StageHeading icon={<ClipboardCheck size={20} />} title="8. Plan de acción" description="Asigna cada acción a una M del Ishikawa y a una persona del catálogo interno." headingAction={<button className="button button-secondary" type="button" onClick={() => setDraft(current => ({ ...current, plans: appendBlankActionPlan(current.plans, crypto.randomUUID()) }))}><Plus size={15} /> Agregar acción</button>}><div className="a3-analysis-summary"><div><small>Clasificación</small><strong>{draft.origin === "customer" ? "Externa" : draft.origin === "system" ? "SGC" : "Interna"}</strong></div><div><small>Causa raíz</small><strong>{draft.rootCause}</strong></div><div><small>Causas 6M</small><strong>{causes.length}</strong></div></div><div className="a3-plan-list">{draft.plans.map((plan, index) => <section key={plan.id}><header><strong>Acción {index + 1}</strong>{draft.plans.length > 1 ? <button type="button" title="Eliminar acción" aria-label="Eliminar acción" onClick={() => setDraft(current => ({ ...current, plans: removeActionPlan(current.plans, plan.id) }))}><Trash2 size={14} /></button> : null}</header><div><label className="wide"><span>Acción correctiva</span><textarea rows={3} value={plan.description} onChange={event => updatePlan(plan.id, { description: event.target.value })} /><FieldAi name={"plans."+plan.id+".description"}/></label>{(["expectedResult","completionEvidence","effectivenessMethod"] as const).map((field,i)=><label key={field}><span>{["Resultado esperado","Evidencia requerida","Método de efectividad"][i]}</span><textarea value={plan[field]??""} onChange={e=>updatePlan(plan.id,{[field]:e.target.value})}/><FieldAi name={"plans."+plan.id+"."+field}/></label>)}<label><span>M del Ishikawa</span><select value={plan.causeCategory ?? ""} onChange={event => { const category = event.target.value as IshikawaKey | ""; const linkedCause = causes.find(item => item.id === plan.causeId); updatePlan(plan.id, { causeCategory: category || undefined, ...(linkedCause && linkedCause.category !== category ? { causeId: undefined, cause: undefined } : {}) }); }}><option value="">Seleccionar M</option>{ishikawaCategories.map(category => <option key={category} value={category}>{ishikawaLabels[category]}</option>)}</select></label><label><span>Causa relacionada</span><select value={plan.causeId??""} onChange={event=>{const cause=causes.find(c=>c.id===event.target.value);updatePlan(plan.id,{causeId:cause?.id,cause:cause?.text,causeCategory:cause?.category??plan.causeCategory});}}>
+    <option value="">{plan.cause??"Elegir causa"}</option>{causes.filter(c=>!plan.causeCategory||c.category===plan.causeCategory).map(c=><option key={c.id} value={c.id}>{c.text}</option>)}</select></label><label><span>Responsable del catálogo interno</span><select value={plan.ownerUserId ?? ""} disabled={loadingResponsibleUsers} onChange={event => { const selected = responsibleUsers.find(user => user.id === event.target.value); updatePlan(plan.id, { ownerUserId: selected?.id, owner: selected?.fullName ?? "" }); }}><option value="">{loadingResponsibleUsers ? "Consultando usuarios…" : "Seleccionar responsable"}</option>{plan.ownerUserId && !responsibleIds.has(plan.ownerUserId) ? <option value={plan.ownerUserId} disabled>{plan.owner || "Responsable guardado no disponible"}</option> : null}{responsibleUsers.map(user => <option key={user.id} value={user.id}>{user.fullName}</option>)}</select>{plan.owner && !plan.ownerUserId ? <small>Responsable guardado: {plan.owner}. Selecciona una cuenta del catálogo para validar la asignación.</small> : null}</label><label><span>Fecha compromiso</span><input type="date" value={plan.dueDate} onChange={event => updatePlan(plan.id, { dueDate: event.target.value })} /></label></div></section>)}</div>{responsibleUsersError ? <p role="alert">{responsibleUsersError}</p> : null}{!loadingResponsibleUsers && !responsibleUsers.length && !responsibleUsersError ? <p className="a3-stage-hint">No hay usuarios internos autorizados disponibles en el catálogo de esta organización.</p> : null}</StageHeading>;
 }
 
 function StageHeading({ icon, title, description, children, headingAction }: { icon: React.ReactNode; title: string; description: string; children: React.ReactNode; headingAction?: React.ReactNode }) {

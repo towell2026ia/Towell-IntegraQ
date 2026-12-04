@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { appendBlankActionPlan, isActionPlanReady, removeActionPlan } from "@/lib/root2cause/action-plan";
 import { applyStageSuggestion, stageSnapshot, type StageSuggestion } from "@/lib/root2cause/assistant";
 import type { A3Analysis, A3ActionPlanItem } from "@/lib/types";
-import { PlansStage } from "@/components/modules/a3-analysis-workbench";
+import { PlansStage,editField,revertAiValue } from "@/components/modules/a3-analysis-workbench";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
@@ -43,9 +43,9 @@ describe("Root2Cause P0-04 action plan", () => {
     expect(html).toContain("Seleccionar M");
     expect(html).not.toContain("Seleccionar causa del Ishikawa");
     expect(html).toContain("Responsable del catálogo interno");
-    expect(html).not.toContain("Resultado esperado");
-    expect(html).not.toContain("Evidencia de cumplimiento");
-    expect(html).not.toContain("Verificación de efectividad");
+    expect(html).toContain("Resultado esperado");
+    expect(html).toContain("Evidencia requerida");
+    expect(html).toContain("Método de efectividad");
   });
 
   it("T04.3 removes only the selected action and preserves the others", () => {
@@ -69,4 +69,12 @@ describe("Root2Cause P0-04 action plan", () => {
     expect(edited.id).toBe(twice.plans[0].id);
     expect(edited.description).toBe("Acción revisada por Calidad");
   });
+});
+
+it("edits exactly one why and preserves a subsequent correction to its neighbor on undo",()=>{
+  const draft={rootCauseWhys:["A","B","C"],nonDetectionWhys:["D","E"],plans:[manualPlan]};
+  const next=editField(draft as never,"rootCauseWhys.1","B2");
+  expect(next).toEqual({...draft,rootCauseWhys:["A","B2","C"]});
+  expect(revertAiValue(draft.rootCauseWhys,next.rootCauseWhys,["A2","B2","C"])).toEqual(["A2","B","C"]);
+  expect(()=>revertAiValue(draft.rootCauseWhys,next.rootCauseWhys,["A","B3","C"])).toThrow();
 });

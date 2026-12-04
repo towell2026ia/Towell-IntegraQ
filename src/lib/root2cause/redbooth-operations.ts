@@ -1,0 +1,104 @@
+import "server-only";
+import {createHash} from "node:crypto";
+import type {Client} from "@modelcontextprotocol/sdk/client/index.js";
+import {ConnectionError} from "./redbooth-mcp-auth";
+import {listOfficialTools} from "./redbooth-mcp";
+import {ROOT2CAUSE_REDBOOTH_TARGET as target} from "./redbooth-target";
+import {operationLedger,type LinkedEntity} from "./redbooth-ledger";
+
+type Row = Record<string,unknown>;
+const api="https://redbooth.com/api/3/";
+const numericId=(value:unknown)=>{const id=Number(value);if(!Number.isSafeInteger(id)||id<=0)throw new Error("Identificador externo inválido.");return id;};
+export const hash=(value:string|Buffer)=>createHash("sha256").update(value).digest("hex");
+export class RedboothHttpError extends ConnectionError {
+  constructor(readonly remoteStatus:number) {super("Redbooth respondió HTTP "+remoteStatus+".",remoteStatus===401||remoteStatus===403?remoteStatus:502);}
+}
+
+export async function redboothOperations(access:string,client:Client) {
+  const catalog=await listOfficialTools(client);
+  async function rest(path:string,method="GET",body?:Row|FormData):Promise<unknown> {
+    const form=body instanceof FormData;
+    const response=await fetch(api+path,{method,cache:"no-store",redirect:"error",signal:AbortSignal.timeout(12000),
+      headers:{Authorization:"Bearer "+access,Accept:"application/json",...(!form&&body?{"Content-Type":"application/json"}:{})},
+      body:form?body:body?JSON.stringify(body):undefined});
+    if(!response.ok)throw new RedboothHttpError(response.status);
+    return response.json();
+  }
+  async function list(path:string,params:Record<string,string|number>) {
+    const rows:Row[]=[];
+    for(let page=1;page<=50;page++){
+      const query=new URLSearchParams(Object.entries({...params,page,per_page:100}).map(([k,v])=>[k,String(v)]));
+      const batch=await rest(path+"?"+query);
+      if(!Array.isArray(batch))throw new Error("Listado incompleto de Redbooth.");
+      rows.push(...batch); if(batch.length<100)return rows;
+    }
+    throw new Error("Redbooth devolvió un listado demasiado extenso para comprobarlo.");
+  }
+  async function write(toolName:string,path:string,method:"POST"|"PUT",body:Row,id?:number) {
+    const tool=catalog.find(entry=>entry.name===toolName);
+    if(tool){
+      const props=tool.inputSchema.properties??{};
+      const args:Row={...body};
+      if(id)args[toolName.endsWith("subtask")?"subtask_id":"task_id"]=id;
+      if("workspace_id" in props && !("project_id" in props) && "project_id" in args){args.workspace_id=args.project_id;delete args.project_id;}
+      if("title" in props && !("name" in props) && "name" in args){args.title=args.name;delete args.name;}
+      if(Object.keys(args).every(key=>key in props) && (tool.inputSchema.required??[]).every(key=>key in args)){
+        const result=await client.callTool({name:tool.name,arguments:args},undefined,{timeout:15000});
+        if(result.isError)throw new Error("Redbooth rechazó "+tool.name+". Consulta el avance antes de reintentar.");
+        return;
+      }
+    }
+    await rest(path,method,body);
+  }
+  async function projectMembers() {
+    const people=await list("people",{project_id:target.projectId});
+    const ids=new Set(people.filter(row=>Number(row.project_id)===target.projectId).map(row=>numericId(row.user_id)));
+    const users=await list("users",{});
+    return users.filter(user=>ids.has(Number(user.id))&&!user.deleted).map(user=>({id:numericId(user.id),name:[user.first_name,user.last_name].filter(Boolean).join(" "),email:String(user.email??"")}));
+  }
+  async function task(id:number) {
+    const row=await rest("tasks/"+numericId(id)) as Row;
+    if(Number(row.id)!==id || Number(row.project_id)!==target.projectId || Number(row.task_list_id)!==target.listId)throw new Error("La tarea ya no pertenece a la lista QTW autorizada.");
+    return row;
+  }
+  async function assertList(){
+    const row=await rest("task_lists/"+target.listId) as Row;
+    if(Number(row.id)!==target.listId||Number(row.project_id)!==target.projectId)throw new Error("La lista no pertenece al proyecto QTW.");
+  }
+  return {list,rest,write,task,assertList,projectMembers};
+}
+
+export function linked(row:Row,parent?:number,kind:"task"|"subtask"|"file"="task"):LinkedEntity {
+  const id=numericId(row.id);
+  if(kind==="task" && (Number(row.project_id)!==target.projectId||Number(row.task_list_id)!==target.listId) ||
+    kind==="subtask" && (!parent||Number(row.task_id)!==parent) ||
+    kind==="file" && (!parent||Number(row.project_id)!==target.projectId)) throw new Error("La respuesta no corresponde al expediente en QTW.");
+  return {id,projectId:target.projectId,listId:target.listId,parentId:parent,url:"https://redbooth.com/a/#!/projects/"+target.projectId+"/tasks/"+(parent??id),
+    status:kind==="subtask"?(row.resolved?"resuelta":"abierta"):String(row.status??"confirmado")};
+}
+
+export async function syncEntity(ledger:ReturnType<typeof operationLedger>,item:string,fingerprint:string,
+  lookup:(id?:number)=>Promise<LinkedEntity|undefined>,mutate:(id?:number)=>Promise<void>){
+  const previous=await ledger.read(item);
+  if(previous?.state==="reserved" && Date.now()-Date.parse(previous.updated_at)<120000)throw new Error("Hay una operación en curso. Actualiza el avance antes de reintentar.");
+  const existing=await lookup(previous?.task?.id);
+  if(previous?.task?.id && !existing)throw new Error("El vínculo existente no pudo verificarse en QTW.");
+  if(previous?.state==="done" && previous.fingerprint===fingerprint && existing)return existing;
+  if(previous && !existing && !previous.task?.retryable)throw new Error("Redbooth aún no confirma la operación anterior. La creación sigue pendiente de conciliación.");
+  const lease=await ledger.claim(item,previous,fingerprint);
+  let known=existing;
+  try{
+    await ledger.audit("iniciada",item,existing?.id);
+    if(!existing || !item.startsWith("pdf-")) await mutate(existing?.id);
+    known=await lookup(existing?.id);
+    if(!known)throw new Error("La escritura todavía no aparece en la consulta de Redbooth.");
+    await ledger.audit("confirmada",item,known.id);
+    await ledger.finish(item,lease,true,known);
+    return known;
+  } catch(error){
+    const retryable=error instanceof RedboothHttpError && [400,401,403,404,422,429].includes(error.remoteStatus);
+    await ledger.finish(item,lease,false,{...known,retryable});
+    await ledger.audit("error: "+(error instanceof Error?error.message:"operación incierta"),item,known?.id);
+    throw error;
+  }
+}

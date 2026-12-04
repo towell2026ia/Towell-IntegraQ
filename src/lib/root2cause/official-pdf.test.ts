@@ -13,15 +13,17 @@ describe("Root2Cause official PDF renderer", () => {
         nonDetectionCause: "Causa de detección", rootCause: "Causa de ocurrencia", nonDetectionWhys: ["1", "2"], rootCauseWhys: ["1", "2"],
       },
       plans: [{ description: "Revisar tensión", cause_text: "Tensión", owner_name: "Responsable registrado", due_date: "2026-11-30", expected_result: "Reducir defectos", completion_evidence: "Registro", effectiveness_method: "Inspección" }],
-      evidence: [],
     });
     expect(new TextDecoder().decode(bytes.slice(0, 8))).toContain("%PDF");
+    const raw=new TextDecoder().decode(bytes);
+    expect(raw).toContain("/Subject (IntegraQ A3 analysis v2)");
+    expect(raw).not.toContain("/Subtype /Image");
     expect(bytes.byteLength).toBeGreaterThan(1000);
   });
 });
 
 it("adds pages for long fields instead of writing past the footer", () => {
-  const common = {folio:"AC-QA", title:"QA", problem:"", source:"internal", severity:"medium", area:"", process:"", owner:"", reportDate:"", dueDate:"", customer:"", externalReference:"",analysis:{},plans:[],evidence:[]};
+  const common = {folio:"AC-QA", title:"QA", problem:"", source:"internal", severity:"medium", area:"", process:"", owner:"", reportDate:"", dueDate:"", customer:"", externalReference:"",analysis:{},plans:[]};
   const countPages = (text:string) => [...new TextDecoder().decode(buildRootCauseOfficialPdf({...common,problem:text})).matchAll(/\/Type \/Page\b/g)].length;
   expect(countPages("Línea de análisis. ".repeat(3400))).toBeGreaterThan(countPages("Breve")+4);
 });

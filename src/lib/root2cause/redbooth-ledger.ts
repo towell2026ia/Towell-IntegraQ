@@ -50,3 +50,36 @@ export async function readConfirmedTaskLinks(org:string,action:string,records:Sy
   }
   return records.map(r=>({...r,url:links.get(r.item)}));
 }
+
+export type LinkedEntity = {id:number; projectId:number; listId:number; parentId?:number; url:string; status:string; displayTitle?:string;sourceTitle?:string;ownerId?:number;sourceOwner?:string};
+export interface ReservedEntity {
+  correlation:string;fingerprint:string;state:string;updated_at:string;task:(Partial<LinkedEntity>&{retryable?:boolean})|null;
+}
+export function operationLedger(org:string,action:string,actor:string) {
+  const db=createAdminClient();
+  const table="root2cause_redbooth_reservations";
+  function key(item:string) { return [org,action,item,ROOT2CAUSE_REDBOOTH_TARGET.projectId,ROOT2CAUSE_REDBOOTH_TARGET.listId].join(":"); }
+  async function read(item:string) {
+    const {data,error}=await db.from(table).select("correlation,fingerprint,state,updated_at,task").eq("correlation",key(item)).maybeSingle();
+    if(error) throw new Error("No se pudo verificar el vínculo de "+item+".");
+    return data as ReservedEntity|null;
+  }
+  async function claim(item:string,previous:ReservedEntity|null,fingerprint:string) {
+    const now=new Date().toISOString();
+    const values={fingerprint,state:"reserved",updated_at:now,task:previous?.task?.id?previous.task:null};
+    const result=previous ? await db.from(table).update(values).eq("correlation",key(item)).eq("updated_at",previous.updated_at).eq("state",previous.state).select("correlation").maybeSingle()
+      :await db.from(table).insert({...values,correlation:key(item)}).select("correlation").single();
+    if(result.error||!result.data) throw new Error("Otra sincronización está procesando esta operación. Actualiza el avance.");
+    return now;
+  }
+  async function finish(item:string,lease:string,ok:boolean,entity:Partial<LinkedEntity>&{retryable?:boolean}) {
+    const result=await db.from(table).update({state:ok?"done":"uncertain",task:entity,updated_at:new Date().toISOString()})
+      .eq("correlation",key(item)).eq("updated_at",lease).eq("state","reserved").select("correlation").maybeSingle();
+    if(result.error||!result.data) throw new Error("No se pudo confirmar el registro de la operación.");
+  }
+  async function audit(result:string,item:string,remoteId?:number) {
+    const {error}=await db.from("audit_log").insert({actor_id:actor,organization_id:org,module:"corrective-actions",action:"root2cause.redbooth.sync",resource_type:"corrective_action",resource_id:action,metadata:{item,result,remoteId,projectId:ROOT2CAUSE_REDBOOTH_TARGET.projectId,listId:ROOT2CAUSE_REDBOOTH_TARGET.listId}});
+    if(error) throw new Error("No se pudo registrar la operación en la bitácora.");
+  }
+  return {read,claim,finish,audit};
+}

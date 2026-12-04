@@ -1,6 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
-import sharp from "sharp";
 import { canPerformModuleAction } from "@/lib/module-permissions";
 import { isAdministrator } from "@/lib/session-data";
 import { buildRootCauseOfficialPdf } from "@/lib/root2cause/official-pdf";
@@ -11,7 +10,6 @@ import { createClient } from "@/lib/supabase/server";
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const bucket = "integraq-private";
 const headers = { "Cache-Control": "private, no-store" };
-const evidenceLimitBytes = 18 * 1024 * 1024;
 type ActionRecord = {
   id: string; folio: string; title: string; problem: string; source: string; severity: string; area: string | null;
   process_id: string | null; owner_name: string | null; due_date: string | null; created_at: string; updated_at: string;
@@ -84,39 +82,7 @@ export async function POST(_request: Request, context: { params: Promise<{ actio
   const analysisRow = Array.isArray(action.corrective_action_a3) ? action.corrective_action_a3[0] : action.corrective_action_a3;
   const plans = (action.corrective_action_plans ?? []) as Record<string, unknown>[];
   const workflow = (analysisRow?.workflow_metadata ?? {}) as Record<string, unknown>;
-  const evidenceId = typeof workflow.evidenceId === "string" ? workflow.evidenceId : action.id;
-  if (!uuid.test(evidenceId)) return NextResponse.json({ error: "El análisis no tiene una referencia de evidencias válida." }, { status: 409, headers });
-  const keys = Array.from(new Set([`${evidenceId}_step_0`, `${evidenceId}_step_1`, `${evidenceId}_step_2`, `${evidenceId}_step_3`, `${evidenceId}_step_4`, `${evidenceId}_step_5`, `${evidenceId}_step_6`, `${evidenceId}_step_7`, ...plans.map(plan => `${evidenceId}_plan_${String(plan.id)}`)]));
-  const filesResult = action.process_id
-    ? await admin.from("file_objects").select("id,bucket_id,object_path,original_name,mime_type,size_bytes,sha256,workspace_id,process_id,module_id,audience,resource_type,resource_key,deleted_at")
-      .eq("workspace_id", organizationId).eq("process_id", action.process_id).eq("module_id", "corrective-actions").eq("audience", "internal")
-      .eq("resource_type", "root2cause_evidence").in("resource_key", keys).eq("is_current", true).is("deleted_at", null).order("created_at", { ascending: true }).limit(101)
-    : { data: [], error: null };
-  if (filesResult.error) return NextResponse.json({ error: "No fue posible consultar las evidencias autorizadas." }, { status: 503, headers });
-  if ((filesResult.data?.length ?? 0) > 100) return NextResponse.json({ error: "El expediente supera las 100 evidencias por PDF. No se registró una versión parcial." }, { status: 422, headers });
-  if (!analysisRow) return NextResponse.json({ error: "Falta el análisis persistido del expediente." }, {status:409,headers});
-  const evidence: Array<{ name: string; mime: string; sha256: string; imagePng?: Uint8Array }> = [];
-  let bytesRead = 0;
-  for (const file of filesResult.data ?? []) {
-    const key = String(file.resource_key ?? "");
-    if (file.bucket_id !== bucket || !keys.includes(key) || !file.object_path.includes(`/attachments/corrective-actions/root2cause_evidence/${key}/`) || file.process_id !== action.process_id || file.workspace_id !== organizationId || !/^[a-f0-9]{64}$/i.test(String(file.sha256 ?? ""))) {
-      return NextResponse.json({ error: "Una evidencia no cumple el alcance o la integridad del expediente." }, { status: 403, headers });
-    }
-    const access = await userDb.rpc("iq_root2cause_evidence_access", { p_key: key, p_process: action.process_id, p_write: false, p_uploader: session.authUserId });
-    if (access.error || access.data !== true) return NextResponse.json({ error: "No se pudo verificar el permiso de una evidencia. No se generó el PDF." }, { status: 503, headers });
-    const download = await admin.storage.from(bucket).download(file.object_path);
-    if (download.error || !download.data) return NextResponse.json({ error: "No se pudo leer una evidencia privada autorizada." }, { status: 503, headers });
-    const raw = Buffer.from(await download.data.arrayBuffer());
-    bytesRead += raw.byteLength;
-    const sha256 = createHash("sha256").update(raw).digest("hex");
-    if (bytesRead > evidenceLimitBytes || sha256 !== String(file.sha256).toLowerCase()) return NextResponse.json({ error: "La evidencia excede el límite o su SHA-256 no coincide." }, { status: 422, headers });
-    const entry: { name: string; mime: string; sha256: string; imagePng?: Uint8Array } = { name: String(file.original_name), mime: String(file.mime_type), sha256 };
-    if (String(file.mime_type).startsWith("image/")) {
-      try { entry.imagePng = new Uint8Array(await sharp(raw).rotate().png().toBuffer()); }
-      catch { return NextResponse.json({ error: "Una fotografía no pudo procesarse para el PDF; el original permanece intacto." }, { status: 422, headers }); }
-    }
-    evidence.push(entry);
-  }
+  if (!analysisRow) return NextResponse.json({error:"Falta el análisis persistido del expediente."},{status:409,headers});
   const a3 = {
     severityJustification: analysisRow?.severity_justification, fiveW2H: analysisRow?.five_w_two_h,
     brainstorm: analysisRow?.brainstorm, ishikawa: analysisRow?.ishikawa,
@@ -126,7 +92,7 @@ export async function POST(_request: Request, context: { params: Promise<{ actio
   const pdf = buildRootCauseOfficialPdf({ folio: String(action.folio), title: String(workflow.descriptiveTitle ?? action.title), problem: String(action.problem), source: String(action.source),
     severity: String(action.severity), area: String(action.area ?? ""), process: String(processResult.data?.name ?? ""), owner: String(action.owner_name ?? ""), reportDate: String(action.created_at ?? ""),
     dueDate: String(action.due_date ?? ""), customer: String(customerResult.data?.name ?? ""), externalReference: String(action.external_reference ?? ""),
-    analysis: { ...a3, ...(workflow as Record<string, unknown>), eventType: analysisRow?.event_type }, plans, evidence });
+    analysis: { ...a3, ...(workflow as Record<string, unknown>), eventType: analysisRow?.event_type }, plans });
   if (!pdf.byteLength || pdf.byteLength > 20 * 1024 * 1024) return NextResponse.json({ error: "El PDF oficial supera el límite permitido." }, { status: 422, headers });
   const sha256 = createHash("sha256").update(pdf).digest("hex");
   const path = `root2cause-official-pdf/${organizationId}/${actionId}/${sha256}.pdf`;

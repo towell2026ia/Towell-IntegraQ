@@ -3,7 +3,7 @@ import {Client} from "@modelcontextprotocol/sdk/client/index.js";
 import {StreamableHTTPClientTransport} from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import {mcpResource,ConnectionError} from "./redbooth-mcp-auth";
 
-export async function discoverRedboothTools(access:string) {
+export async function withRedboothClient<T>(access:string,run:(client:Client)=>Promise<T>) {
   const client=new Client({name:"IntegraQ Root2Cause",version:"1.0"});
   const transport=new StreamableHTTPClientTransport(new URL(mcpResource),{
     requestInit:{headers:{Authorization:"Bearer "+access},cache:"no-store",redirect:"error"},
@@ -15,6 +15,14 @@ export async function discoverRedboothTools(access:string) {
   const signal=AbortSignal.timeout(15000);
   try {
     await client.connect(transport,{signal});
+    return await run(client);
+  } finally {
+    await client.close();
+  }
+}
+
+export async function listOfficialTools(client:Client) {
+  const signal=AbortSignal.timeout(15000);
     const tools=[];
     const seen=new Set<string>();
     let cursor:string|undefined;
@@ -26,7 +34,8 @@ export async function discoverRedboothTools(access:string) {
       if(cursor) seen.add(cursor);
     } while(cursor);
     return tools;
-  } finally {
-    await client.close();
-  }
+}
+
+export function discoverRedboothTools(access:string) {
+  return withRedboothClient(access,listOfficialTools);
 }

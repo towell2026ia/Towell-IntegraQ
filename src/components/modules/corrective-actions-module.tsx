@@ -22,12 +22,15 @@ import {
   Sparkles,
   Trash2,
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import {
   A3AnalysisWorkbench,
   type A3Submission,
 } from "@/components/modules/a3-analysis-workbench";
+import { A3ReportEvidence } from "./a3-report-evidence";
+import { A3StepEvidence } from "./a3-step-evidence";
+import { A3RedboothPlan } from "./a3-redbooth-plan";
 import { A3ActionReport } from "@/components/modules/a3-action-report";
 import { matchesCorrectiveListScope, type CorrectiveListScope } from "@/lib/corrective-action-list";
 import { RetiredCorrectiveActions } from "@/components/modules/retired-corrective-actions";
@@ -87,7 +90,8 @@ export function CorrectiveActionsModule({
   onNavigateCustomers,
 }: CorrectiveActionsModuleProps) {
   const today = toIsoDate(new Date());
-  const focusedAction = actions.find((action) => action.id === focusId && action.source !== "supplier");
+  const [linkedId] = useState(() => typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("a3") : null);
+  const focusedAction = actions.find((action) => action.id === (linkedId ?? focusId) && action.source !== "supplier");
   const [selectedId, setSelectedId] = useContinuityState("root2cause:selected",focusedAction?.id ?? actions[0]?.id ?? "");
   const [query, setQuery] = useContinuityState("root2cause:query","");
   const [statusFilter, setStatusFilter] = useContinuityState("root2cause:status","all");
@@ -108,6 +112,11 @@ export function CorrectiveActionsModule({
   const phase = statusFilter === "closed" || group === "closed" ? "all" : statusFilter;
   const origin = listScope === "open" || listScope === "closed" ? "all" : listScope;
   const [registryView, setRegistryView] = useState<CorrectiveRegistryView>(focusedAction ? "report" : "index");
+  const openedLink=useRef<string|null>(null);
+  useEffect(()=>{
+    if(!linkedId || focusedAction?.id!==linkedId || openedLink.current===linkedId)return;
+    openedLink.current=linkedId;setSelectedId(linkedId);setRegistryView("report");
+  },[linkedId,focusedAction?.id,setSelectedId]);
   const [isAiLoading, setAiLoading] = useState(false);
   const [aiError, setAiError] = useState("");
   const [publicationError, setPublicationError] = useState("");
@@ -473,9 +482,16 @@ export function CorrectiveActionsModule({
             {hardDeleteEnabled && hasHardDeletePermission ? <button className="button button-secondary danger" type="button" onClick={() => requestHardDelete(selected)} title="Eliminar definitivamente"><Trash2 size={16} /> Eliminar definitivamente</button> : null}
             {isAdministrator(session) && session.workspaceMode !== "demo" && (/^[0-9a-f]{8}-[0-9a-f-]{27,}$/i.test(selected.id) || ["ca-001", "ca-002", "ca-003"].includes(selected.id)) ? <button className="button button-secondary" type="button" onClick={() => { setDeleteCandidateId(selected.id); setDeleteReason(""); setDeleteError(""); }}><Trash2 size={16} /> Borrar</button> : null}
           </A3ActionReport>
+          {selected.a3 && session.workspaceMode === "production" && <div className="print-hidden" key={selected.id}>
+            <A3RedboothPlan action={selected} administer={isAdministrator(session) && canEditSelected}/>
+            <details><summary>Evidencias del expediente</summary>
+              <A3ReportEvidence analysis={selected.a3}/>
+              {selected.a3.plans.map(plan => <section key={plan.id}><h4>{plan.description}</h4><A3StepEvidence evidenceId={selected.a3?.evidenceId} step={plan.id} processId={selected.processId} readOnly={selected.status==="closed"}/></section>)}
+            </details>
+          </div>}
           {selected.source === "customer" && isAdministrator(session) && !/^[0-9a-f]{8}-[0-9a-f-]{27,}$/i.test(selected.relatedPartyId ?? "") ? <p role="status">Para publicar, vincula primero un cliente real del catálogo.</p> : null}
           {publicationError ? <p role="alert">{publicationError}</p> : null}
-          <div className="ai-workbench">
+          {!selected.a3 && <div className="ai-workbench print-hidden">
             <div className="ai-workbench-heading">
               <div className="ai-icon">
                 <Sparkles size={18} />
@@ -530,7 +546,7 @@ export function CorrectiveActionsModule({
                 <span>El análisis aún no se ha iniciado.</span>
               </div>
             )}
-          </div>
+          </div>}
 
         </article> : null}
           </section>
