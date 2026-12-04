@@ -97,6 +97,7 @@ export interface AiContextSources {
 
 export interface CorrectiveAction {
   id: string;
+  updatedAt?: string;
   organizationId?: string;
   folio: string;
   title: string;

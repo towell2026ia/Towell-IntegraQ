@@ -13,7 +13,7 @@ const flowLifetime = 600;
 const sessionLifetime = 8 * 3600;
 
 export class ConnectionError extends Error {
-  constructor(message:string, readonly status:number) {super(message);}
+  constructor(message:string, readonly status:number, readonly mapping?: {key:string;owner:string;choices:{id:number;name:string}[]}) {super(message);}
 }
 export function connectionOrigin(request:Request) {
   const origin = new URL(request.url).origin;
@@ -36,7 +36,7 @@ function configuration() {
 }
 type Purpose = "flow"|"session";
 type Binding = {owner:string;origin:string;until:number};
-type Flow = Binding & {state:string;verifier:string};
+type Flow = Binding & {state:string;verifier:string;actionId?:string};
 type Grant = Binding & {access:string;refresh?:string;expires:number};
 function cookieSpec(purpose:Purpose,origin:string) {
   const secure = origin.startsWith("https://");
@@ -65,14 +65,14 @@ async function read<T extends Binding>(purpose:Purpose,origin:string,owner:strin
   } catch { /* Expiry and invalid credentials both require a new authorization. */ }
   throw new ConnectionError("Conecta tu sesión de IntegraQ con Redbooth.",401);
 }
-export async function beginConsent(origin:string,owner:string) {
+export async function beginConsent(origin:string,owner:string,actionId?:string) {
   const {clientId}=configuration();
   const verifier=randomBytes(48).toString("base64url"), state=randomBytes(32).toString("base64url");
   const url=new URL("/oauth2/authorize",issuer);
   url.search=new URLSearchParams({client_id:clientId,response_type:"code",redirect_uri:origin+callbackPath,
     resource:mcpResource,scope:scopes,state,code_challenge_method:"S256",
     code_challenge:createHash("sha256").update(verifier).digest("base64url")}).toString();
-  await save("flow",{origin,owner,until:Date.now()+flowLifetime*1000,state,verifier});
+  await save("flow",{origin,owner,until:Date.now()+flowLifetime*1000,state,verifier,actionId});
   return url;
 }
 async function exchange(params:Record<string,string>) {
@@ -100,6 +100,7 @@ export async function finishConsent(url:URL,owner:string) {
   if(!code || url.searchParams.has("error")) throw new ConnectionError("Redbooth no concedió el acceso.",403);
   const tokens=await exchange({grant_type:"authorization_code",code,code_verifier:flow.verifier,redirect_uri:url.origin+callbackPath});
   await save("session",{origin:url.origin,owner,until:Date.now()+sessionLifetime*1000,...tokens});
+  return flow.actionId;
 }
 export async function accessForDiscovery(origin:string,owner:string) {
   const current=await read<Grant>("session",origin,owner);

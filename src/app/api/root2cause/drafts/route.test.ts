@@ -43,3 +43,18 @@ describe("Root2Cause draft persistence API", () => {
     expect(response.status).toBe(409);
   });
 });
+
+describe("retiring an unregistered A3",()=>{
+  const remove=async()=> (await import("./route")).DELETE(new Request("https://integraq.test/api/root2cause/drafts",{method:"DELETE",body:JSON.stringify({id:draftId,revision:3})}));
+  beforeEach(()=>{mock.rpc.mockReset();mock.session=session;});
+  it("does not allow a signed-out user to retire a draft", async()=>{
+    mock.session=null;
+    expect((await remove()).status).toBe(403);
+    expect(mock.rpc).not.toHaveBeenCalled();
+  });
+  it("rejects a stale revision without finalizing or obtaining a folio",async()=>{
+    mock.rpc.mockResolvedValue({data:null,error:{code:"40001"}});
+    expect((await remove()).status).toBe(409);
+    expect(mock.rpc.mock.calls).toEqual([["iq_root2cause_delete_draft",{p_id:draftId,p_revision:3}]]);
+  });
+});

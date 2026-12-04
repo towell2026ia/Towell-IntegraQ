@@ -1,3 +1,4 @@
+import {orderedA3Plans} from "@/lib/corrective-action-query";
 import type { A3Analysis, CorrectiveAction } from "@/lib/types";
 
 export async function loadStoredCorrectiveActions(): Promise<CorrectiveAction[]> {
@@ -8,7 +9,7 @@ export async function loadStoredCorrectiveActions(): Promise<CorrectiveAction[]>
 }
 
 export function mapStoredAction(row: Record<string, unknown>): CorrectiveAction {
-  const a3Row = row.corrective_action_a3 as Record<string, unknown> | null;
+  const a3Row = (Array.isArray(row.corrective_action_a3) ? row.corrective_action_a3[0] : row.corrective_action_a3) as Record<string, unknown> | null;
   const plans = (row.corrective_action_plans ?? []) as Record<string, unknown>[];
   const metadata = a3Row?.workflow_metadata && typeof a3Row.workflow_metadata === "object" ? a3Row.workflow_metadata as Record<string, unknown> : {};
   const a3: A3Analysis | undefined = a3Row ? {
@@ -23,7 +24,7 @@ export function mapStoredAction(row: Record<string, unknown>): CorrectiveAction 
     nonDetectionCause: String(a3Row.non_detection_cause ?? ""),
     nonDetectionWhys: (a3Row.non_detection_whys ?? []) as string[], rootCause: String(a3Row.root_cause ?? ""),
     rootCauseWhys: (a3Row.root_cause_whys ?? []) as string[],
-    plans: plans.map(plan => ({ id: String(plan.id), description: String(plan.description),
+    plans: orderedA3Plans(plans,metadata.planOrder).map(plan => ({ id: String(plan.id), description: String(plan.description),
       owner: String(plan.owner_name ?? ""), dueDate: String(plan.due_date),
       ownerUserId: typeof plan.owner_id === "string" ? plan.owner_id : undefined,
       causeCategory: plan.cause_category as A3Analysis["plans"][number]["causeCategory"] ?? undefined,
@@ -41,6 +42,8 @@ export function mapStoredAction(row: Record<string, unknown>): CorrectiveAction 
     source: row.source as CorrectiveAction["source"], severity: row.severity as CorrectiveAction["severity"],
     processId: row.process_id ? String(row.process_id) : undefined, area: String(row.area ?? ""),
     owner: String(row.owner_name ?? ""), ownerId: row.owner_id ? String(row.owner_id) : undefined,
+    updatedAt: typeof row.updated_at === "string" ? row.updated_at : undefined,
+    aiDraft: a3Row?.ai_draft as CorrectiveAction["aiDraft"] ?? undefined,
     createdAt: String(row.created_at).slice(0, 10), dueDate: String(row.due_date),
     status: row.status as CorrectiveAction["status"], progress: Number(row.progress ?? 0),
     evidenceCount: plans.filter(plan => plan.evidence_file_id).length,

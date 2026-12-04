@@ -150,3 +150,15 @@ export async function POST(request: Request) {
   }
   return NextResponse.json(saved.data, { headers: noStore });
 }
+
+export async function DELETE(request:Request) {
+  const current=await actor();
+  if(current instanceof NextResponse)return current;
+  if(!isAdministrator(current.session))return NextResponse.json({error:"Se requiere administración de Root2Cause."},{status:403,headers:noStore});
+  const body=await request.json().catch(()=>null);
+  if(!body || !uuid.test(body.id) || !Number.isInteger(body.revision) || body.revision<1)return NextResponse.json({error:"Borrador o revisión inválidos."},{status:400,headers:noStore});
+  const db=await createClient();
+  const result=await db.rpc("iq_root2cause_delete_draft",{p_id:body.id,p_revision:body.revision});
+  if(result.error || result.data!==true)return NextResponse.json({error:"No se confirmó la eliminación. Actualiza la lista de borradores."},{status:result.error?.code==="42501"?403:409,headers:noStore});
+  return NextResponse.json({deleted:true},{headers:noStore});
+}

@@ -1,3 +1,4 @@
+import {canPerformModuleAction} from "@/lib/module-permissions";
 import { NextResponse } from "next/server";
 
 import { canHardDeleteCorrectiveAction, validateHardDeleteConfirmation } from "@/lib/root2cause/hard-delete";
@@ -100,4 +101,20 @@ export async function DELETE(request: Request, context: { params: Promise<{ acti
     return NextResponse.json({ error: "Storage se limpió, pero PostgreSQL no confirmó el borrado. El expediente no se reporta como eliminado; reintenta la operación pendiente.", cleanupPending: true }, { status: 503, headers: noStore });
   }
   return NextResponse.json({ ...(completed.data as Record<string, unknown>), folio: body.folio }, { headers: noStore });
+}
+
+export async function PATCH(request:Request,context:{params:Promise<{actionId:string}>}) {
+  const session=await getAuthenticatedSession();
+  if(session?.workspaceMode!=="production" || session.userType!=="Administrador" || !canPerformModuleAction(session,"corrective-actions","update")) {
+    return NextResponse.json({error:"No tienes permiso para editar este A3."},{status:403,headers:noStore});
+  }
+  const {actionId}=await context.params;
+  const body=await request.json().catch(()=>null);
+  if(!body?.values?.a3 || body.values.draftId!==actionId || typeof body.expectedUpdatedAt!=="string" || JSON.stringify(body.values).length>200000) {
+    return NextResponse.json({error:"Revisa los datos y la revisión del expediente."},{status:400,headers:noStore});
+  }
+  const db=await createClient();
+  const result=await db.rpc("iq_root2cause_edit_registered",{p_id:actionId,p_expected:body.expectedUpdatedAt,p_values:body.values});
+  if(result.error)return NextResponse.json({error:result.error.code==="40001"?"Otro cambio se guardó en este expediente. Vuelve a abrirlo antes de editar.":result.error.code==="42501"?"El servidor denegó la edición.":"No se pudo guardar el análisis. "+result.error.message},{status:result.error.code==="42501"?403:result.error.code==="40001"?409:422,headers:noStore});
+  return NextResponse.json(result.data,{headers:noStore});
 }

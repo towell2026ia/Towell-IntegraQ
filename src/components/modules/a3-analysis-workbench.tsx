@@ -41,6 +41,7 @@ import type { ActiveSession } from "@/lib/session-data";
 import type {
   A3Analysis,
   AiRootCauseDraft,
+  CorrectiveAction,
   CorrectiveActionSeverity,
   CorrectiveActionSource,
 } from "@/lib/types";
@@ -181,7 +182,7 @@ async function payloadHash(payload: unknown) {
   return Array.from(new Uint8Array(bytes), byte => byte.toString(16).padStart(2, "0")).join("");
 }
 
-type WorkbenchProps = { onCancel: () => void; onComplete: (submission: A3Submission) => Promise<void>; session: ActiveSession; initialClaim?: CustomerClaim; onCustomerCatalog?: () => void };
+type WorkbenchProps = { editing?: CorrectiveAction; onCancel: () => void; onComplete: (submission: A3Submission) => Promise<void>; session: ActiveSession; initialClaim?: CustomerClaim; onCustomerCatalog?: () => void };
 export function A3AnalysisWorkbench(props: WorkbenchProps) {
   const claim = props.initialClaim;
   const linkedId = claim?.selectedDraftId ?? claim?.linkedDraftIds?.[0];
@@ -200,11 +201,11 @@ export function A3AnalysisWorkbench(props: WorkbenchProps) {
   },[linkedId,claim?.id,claim?.external_organization_id,retry]);
   if (linkedId && stored?.id !== linkedId) return <section><p role={error?"alert":"status"}>{error || "Recuperando el borrador vinculado…"}</p>
     {error && <button type="button" onClick={()=>setRetry(value=>value+1)}>Reintentar</button>}<button type="button" onClick={props.onCancel}>Volver</button></section>;
-  return <DraftEditor key={linkedId ?? claim?.id ?? "new"} {...props} stored={linkedId ? stored : undefined}/>;
+  return <DraftEditor key={props.editing?.id ?? linkedId ?? claim?.id ?? "new"} {...props} stored={linkedId ? stored : undefined}/>;
 }
 
-function DraftEditor({onCancel,onComplete,session,initialClaim,onCustomerCatalog,stored}: WorkbenchProps & {stored?:RootCauseStoredDraft}) {
-  const storageKey = initialClaim ? `${draftStorageKey}.claim.${initialClaim.id}` : draftStorageKey;
+function DraftEditor({onCancel,onComplete,session,initialClaim,onCustomerCatalog,stored,editing}: WorkbenchProps & {stored?:RootCauseStoredDraft}) {
+  const storageKey = editing ? `${draftStorageKey}.edit.${editing.id}` : initialClaim ? `${draftStorageKey}.claim.${initialClaim.id}` : draftStorageKey;
   type CachedDraft = { revision?: number; confirmedHash?: string; step: number; draft: A3Draft; aiDraft?: AiRootCauseDraft; newIdea?: string; causeInputs?: Record<IshikawaKey,string> };
   const currentCache = useScopedDraft<CachedDraft>(storageKey);
   const otherCaches = useScopedDraft<Record<string, CachedDraft>>(storageKey + ".pending");
@@ -226,7 +227,13 @@ function DraftEditor({onCancel,onComplete,session,initialClaim,onCustomerCatalog
   const [availableLocal, setAvailableLocal] = useState<CachedDraft[]>([]);
   const [claimEditorCatalog,setClaimEditorCatalog]=useState<ClaimsCatalog|null>(null);
   const [step, setStep] = useState(stored?.currentStep ?? 0);
-  const [initialDraft] = useState(() => stored ? normalizeDraft(stored.payload.draft as Partial<A3Draft>) : createInitialDraft(initialClaim));
+  const [initialDraft] = useState(() => editing ? normalizeDraft({
+    ...editing.a3, evidenceId:editing.a3?.evidenceId ?? editing.id, title:editing.a3?.descriptiveTitle ?? editing.title,
+    problem:editing.problem, severity:editing.severity, area:editing.area, owner:editing.owner, dueDate:editing.dueDate,
+    origin:editing.source==="customer"?"customer":editing.source==="internal"?"internal":"system",
+    processId:editing.processId, externalClaimReference:editing.externalReference, relatedParty:editing.relatedParty??"",
+    relatedPartyId:editing.relatedPartyId,qualityCaseId:editing.qualityCaseId
+  }) : stored ? normalizeDraft(stored.payload.draft as Partial<A3Draft>) : createInitialDraft(initialClaim));
   const [draft, setDraft] = useState<A3Draft>(initialDraft);
   const [draftId, setDraftId] = useState(stored?.id);
   const [draftRevision, setDraftRevision] = useState(stored?.revision ?? 0);
@@ -242,7 +249,7 @@ function DraftEditor({onCancel,onComplete,session,initialClaim,onCustomerCatalog
   const [loaded, setLoaded] = useState(false);
   const [newIdea, setNewIdea] = useState(stored?.payload.newIdea ?? "");
   const [causeInputs, setCauseInputs] = useState<Record<IshikawaKey, string>>(stored?.payload.causeInputs as Record<IshikawaKey,string> ?? { workforce: "", machinery: "", method: "", material: "", environment: "", measurement: "" });
-  const [aiDraft, setAiDraft] = useState<AiRootCauseDraft | undefined>(stored?.payload.aiDraft as AiRootCauseDraft | undefined);
+  const [aiDraft, setAiDraft] = useState<AiRootCauseDraft | undefined>(editing?.aiDraft ?? stored?.payload.aiDraft as AiRootCauseDraft | undefined);
   const [isAiLoading, setAiLoading] = useState(false);
   const [aiError, setAiError] = useState("");
   const [reviews,setReviews] = useState<AiReview[]>([]);
@@ -251,7 +258,7 @@ function DraftEditor({onCancel,onComplete,session,initialClaim,onCustomerCatalog
   const aiController = useRef<AbortController | null>(null);
   useEffect(() => () => aiController.current?.abort(), []);
   const snapshot = JSON.stringify({step, draft, aiDraft, newIdea, causeInputs});
-  const [confirmedSnapshot, setConfirmedSnapshot] = useState(stored ? snapshot : "");
+  const [confirmedSnapshot, setConfirmedSnapshot] = useState(stored || editing ? snapshot : "");
   const draftSaved = session.workspaceMode !== "demo" && confirmedSnapshot === snapshot;
   const aiDisabled = isAiLoading || !draft.processId || draft.problem.trim().length < 15;
   const [customers, setCustomers] = useState<RootCauseCustomer[]>([]);
@@ -297,10 +304,11 @@ function DraftEditor({onCancel,onComplete,session,initialClaim,onCustomerCatalog
   useEffect(() => {
     if (session.workspaceMode === "demo") return;
     let active = true;
+    if (editing) return;
     void listRootCauseDrafts().then(result => { if (active) { setDrafts(result); setDraftListError(""); } })
       .catch(error => { if (active) setDraftListError(error instanceof Error ? error.message : "No se pudieron consultar los borradores guardados."); });
     return () => { active = false; };
-  }, [session.workspaceMode]);
+  }, [session.workspaceMode, editing]);
 
   const resumeSavedDraft = async (id: string) => {
     if (operation.current) return;
@@ -326,6 +334,22 @@ function DraftEditor({onCancel,onComplete,session,initialClaim,onCustomerCatalog
     } catch (error) { setSaveError(error instanceof Error ? error.message : "No se pudo reabrir el borrador."); }
     finally { operation.current = false; setOpening(false); setSaving(false); }
   };
+
+  async function deleteDraft(item:Omit<RootCauseStoredDraft,"payload">) {
+    if(operation.current || !window.confirm("¿Eliminar el borrador "+(item.title || item.id)+"?"))return;
+    operation.current=true;setSaving(true);setSaveError("");
+    try {
+      await readRootCauseJson(await fetch("/api/root2cause/drafts",{method:"DELETE",headers:{"Content-Type":"application/json"},body:JSON.stringify({id:item.id,revision:item.revision})}));
+      persistence.discard(item.id);
+      setAvailableLocal(rows=>rows.filter(row=>row.draft.evidenceId!==item.id));
+      if(draft.evidenceId===item.id){
+        setDraft(createInitialDraft(initialClaim));setDraftId(undefined);setDraftRevision(0);setStep(0);setReviews([]);setAiDraft(undefined);
+        setNewIdea("");setCauseInputs({workforce:"",machinery:"",method:"",material:"",environment:"",measurement:""});confirmedHash.current=undefined;setConfirmedSnapshot("");
+      }
+      await refreshSavedDrafts();
+    } catch(error){setSaveError(error instanceof Error?error.message:"No se pudo eliminar el borrador.");}
+    finally{operation.current=false;setSaving(false);}
+  }
 
   const persistDraft = async (targetStep = step, forFinalization = false) => {
     const id = draftId ?? draft.evidenceId ?? crypto.randomUUID();
@@ -411,6 +435,7 @@ function DraftEditor({onCancel,onComplete,session,initialClaim,onCustomerCatalog
   };
 
   useEffect(() => {
+    if (editing) {persistence.dirty(draft !== initialDraft);return;}
     if (loaded) {
       const hasText = step !== (stored?.currentStep ?? 0) || draft !== initialDraft || Boolean(draftRevision || saveError || aiDraft || newIdea) || Object.values(causeInputs).some(Boolean);
       if (hasText && !(stored && draft === initialDraft && draftSaved)) {
@@ -419,7 +444,7 @@ function DraftEditor({onCancel,onComplete,session,initialClaim,onCustomerCatalog
         setCacheError(stored ? "" : "El navegador no pudo conservar los cambios. Mantén abierto el editor.");
       }
     }
-  }, [aiDraft, draft, draftRevision, loaded, step, storageKey, newIdea, causeInputs, initialDraft,persistence,draftSaved,stored,saveError]);
+  }, [aiDraft, draft, draftRevision, loaded, step, storageKey, newIdea, causeInputs, initialDraft,persistence,draftSaved,stored,saveError,editing]);
 
 
   useEffect(()=>()=>persistence.dirty(false),[persistence]);
@@ -541,13 +566,14 @@ function DraftEditor({onCancel,onComplete,session,initialClaim,onCustomerCatalog
 
   const completeAnalysis = async () => {
     if (operation.current) return;
-    const missing = getMissingFinalRequirements(draft, responsibleIds);
+    const existingMissing = editing ? getMissingFinalRequirements(initialDraft,responsibleIds) : [];
+    const missing = getMissingFinalRequirements(draft, responsibleIds).filter(item=>!existingMissing.includes(item));
     if (missing.length) { setSaveError(`No se puede finalizar. Faltan: ${missing.join("; ")}.`); return; }
-    const source = getCorrectiveSource(draft.origin);
+    const source = editing?.source ?? getCorrectiveSource(draft.origin);
     operation.current = true; setFinalizing(true);
     setSaving(true); setSaveError(""); setSyncError(false);
     try {
-      const persisted = await persistDraft(step, true);
+      const persisted = editing ? {id:editing.id,revision:0} : await persistDraft(step, true);
       await onComplete({
       draftId: persisted.id,
       draftRevision: persisted.revision,
@@ -581,25 +607,26 @@ function DraftEditor({onCancel,onComplete,session,initialClaim,onCustomerCatalog
   return (
     <section className="a3-workbench">
       <header className="a3-workbench-header">
-        <div><p className="module-kicker">Metodología A3</p><h3>{draftId ? "Continuar análisis de acción correctiva" : "Nuevo análisis de acción correctiva"}</h3><p>{draftSaved ? "Borrador persistido en el expediente Root2Cause." : "Guarda el borrador para continuar desde otro inicio de sesión autorizado al proceso."}</p></div>
+        <div><p className="module-kicker">Metodología A3</p><h3>{editing ? "Editar " + editing.folio : draftId ? "Continuar análisis de acción correctiva" : "Nuevo análisis de acción correctiva"}</h3><p>{editing ? draft.title : draftSaved ? "Borrador persistido en el expediente Root2Cause." : "Guarda el borrador para continuar desde otro inicio de sesión autorizado al proceso."}</p></div>
 
         <div className="a3-header-actions">
           <button className="button button-ai" type="button" disabled={aiDisabled || finalizing || opening} onClick={()=>void requestAiSuggestions("full")}><Sparkles size={16}/> Llenar A3 con IA</button>
-          <button className="icon-button" type="button" title="Reiniciar borrador" aria-label="Reiniciar borrador" disabled={isSaving} onClick={resetDraft}><RotateCcw size={17} /></button>
+          {!editing && <button className="icon-button" type="button" title="Reiniciar borrador" aria-label="Reiniciar borrador" disabled={isSaving} onClick={resetDraft}><RotateCcw size={17} /></button>}
         </div>
       </header>
 
-      {availableLocal.some(entry => !initialClaim || entry.draft.qualityCaseId === initialClaim.id && (!stored || entry.draft.evidenceId === stored.id)) && <section className="a3-stage-hint" aria-label="Continuar en este dispositivo">
+      {!editing && availableLocal.some(entry => !initialClaim || entry.draft.qualityCaseId === initialClaim.id && (!stored || entry.draft.evidenceId === stored.id)) && <section className="a3-stage-hint" aria-label="Continuar en este dispositivo">
         <strong>Borradores de este dispositivo</strong>
         {availableLocal.filter(entry => !initialClaim || entry.draft.qualityCaseId === initialClaim.id && (!stored || entry.draft.evidenceId === stored.id)).map(entry => <button key={entry.draft.evidenceId} type="button" className="button button-secondary" disabled={isSaving} onClick={() => resumeLocal(entry)}>
           Continuar {entry.draft.title || "análisis sin título"} · etapa {entry.step + 1}
         </button>)}
       </section>}
-      {!initialClaim && session.workspaceMode !== "demo" ? <section className="a3-stage-hint" aria-label="Borradores guardados">
+      {!editing && !initialClaim && session.workspaceMode !== "demo" ? <section className="a3-stage-hint" aria-label="Borradores guardados">
         <strong>Continuar un borrador guardado</strong>
-        {draftListError ? <p role="alert">{draftListError}</p> : drafts.length ? <div>{drafts.map(item => <button className="button button-secondary" type="button" key={item.id} disabled={isSaving} onClick={() => void resumeSavedDraft(item.id)}>
-          {item.title || "Análisis sin título"} · {item.source === "customer" ? "Externa" : item.source === "sgc" ? "SGC" : "Interna"} · etapa {item.currentStep + 1} · revisión {item.revision}
-        </button>)}</div> : <p>No hay borradores guardados disponibles para tus permisos de proceso.</p>}
+        {draftListError ? <p role="alert">{draftListError}</p> : drafts.length ? <div>{drafts.map(item => <div key={item.id}>
+          <button className="button button-secondary" type="button"  disabled={isSaving} onClick={() => void resumeSavedDraft(item.id)}>{item.title || "Análisis sin título"} · Borrador · {item.id}</button>
+          {session.userType==="Administrador" && <button className="button button-ghost" type="button" disabled={isSaving} onClick={()=>void deleteDraft(item)}>Eliminar borrador</button>}
+        </div>)}</div> : <p>No hay borradores guardados disponibles para tus permisos de proceso.</p>}
       </section> : null}
 
       <nav className="a3-stepper" aria-label="Etapas del análisis A3">
@@ -613,7 +640,7 @@ function DraftEditor({onCancel,onComplete,session,initialClaim,onCustomerCatalog
       <fieldset className="a3-stage" style={{border:0,margin:0,minWidth:0}} disabled={finalizing || opening}>
         <FieldHelp.Provider value={name=><><button type="button" className="button button-ghost" disabled={aiDisabled || opening || draft.reviewedSteps?.includes(step)} onClick={()=>void requestAiSuggestions("step",name)}>Editar con IA</button>{reviewControls(name)}</>}>
         <StageHelp.Provider value={<><button className="button button-secondary" type="button" disabled={aiDisabled || opening} onClick={()=>void requestAiSuggestions("step")}><Sparkles size={14}/> Ayuda IA</button>{reviewControls()}</>}>
-        {step === 0 ? <><OpeningStage draft={draft} setDraft={setDraft} setOrigin={setOrigin} customers={customers} customerError={customerError} session={session} />{draft.origin==="customer"&&draft.relatedPartyId&&canPerformModuleAction(session,"customers","create")?<button className="button button-secondary" type="button" onClick={()=>{void claimsRequest<ClaimsCatalog>().then(setClaimEditorCatalog).catch(e=>setCustomerError((e as Error).message));}}>Registrar reclamo sin perder el avance del A3</button>:null}</> : null}
+        {step === 0 ? <><OpeningStage registered={Boolean(editing)} draft={draft} setDraft={setDraft} setOrigin={setOrigin} customers={customers} customerError={customerError} session={session} />{!editing&&draft.origin==="customer"&&draft.relatedPartyId&&canPerformModuleAction(session,"customers","create")?<button className="button button-secondary" type="button" onClick={()=>{void claimsRequest<ClaimsCatalog>().then(setClaimEditorCatalog).catch(e=>setCustomerError((e as Error).message));}}>Registrar reclamo sin perder el avance del A3</button>:null}</> : null}
         {claimEditorCatalog?<ClaimEditor onCustomerCatalog={onCustomerCatalog} catalog={claimEditorCatalog} customerId={draft.relatedPartyId} title={draft.title} description={draft.problem} administrator={session.userType==="Administrador"} onClose={()=>setClaimEditorCatalog(null)} onSaved={async claim=>{const result=await loadRootCauseCustomers();setCustomers(result.customers);setDraft(current=>({...current,relatedPartyId:claim.external_organization_id,relatedParty:result.customers.find(c=>c.id===claim.external_organization_id)?.name??"",qualityCaseId:claim.id}));setClaimEditorCatalog(null);}}/>:null}
 
         {step === 1 ? <SeverityStage draft={draft} setDraft={setDraft} /> : null}
@@ -625,7 +652,7 @@ function DraftEditor({onCancel,onComplete,session,initialClaim,onCustomerCatalog
         {step === 4 ? <IshikawaStage value={draft.ishikawa} items={draft.causeItems} inputs={causeInputs} setInputs={setCauseInputs} addCause={addCause} updateCause={updateCause} linked={id => causeInUse(draft, id)} retire={id => setDraft(current => removeCause(current, id))} /> : null}
         {step === 5 ? <CausesStage draft={draft} setDraft={setDraft} /> : null}
         {step === 6 ? <WhysStage draft={draft} setDraft={setDraft} /> : null}
-        {step === 7 ? <PlansStage draft={draft} setDraft={setDraft} updatePlan={updatePlan} responsibleUsers={responsibleUsers} loadingResponsibleUsers={loadingResponsibleUsers} responsibleUsersError={responsibleUsersError} /> : null}
+        {step === 7 ? <PlansStage persisted={editing?.a3?.plans} draft={draft} setDraft={setDraft} updatePlan={updatePlan} responsibleUsers={responsibleUsers} loadingResponsibleUsers={loadingResponsibleUsers} responsibleUsersError={responsibleUsersError} /> : null}
         </StageHelp.Provider></FieldHelp.Provider>
       </fieldset>
       {isAiLoading && <div role="status"><LoaderCircle size={15} className="spin"/> Consultando IA… <button type="button" onClick={()=>aiController.current?.abort()}>Cancelar espera</button></div>}
@@ -633,15 +660,15 @@ function DraftEditor({onCancel,onComplete,session,initialClaim,onCustomerCatalog
 
       <footer className="a3-footer">
         <button className="button button-ghost" type="button" disabled={isSaving} onClick={()=>{if(confirmLeaving())onCancel();}}>Salir al listado</button>
-        <span role="status">{syncError ? (cacheError ? "Error de sincronización; cambios en el editor" : "Error de sincronización; cambios conservados en este dispositivo") : draftSaved ? "Guardado confirmado en Supabase · revisión " + draftRevision : "Cambios pendientes de guardar"}</span>
+        <span role="status">{editing ? (draft === initialDraft ? "" : "Cambios pendientes de guardar") : syncError ? (cacheError ? "Error de sincronización; cambios en el editor" : "Error de sincronización; cambios conservados en este dispositivo") : draftSaved ? "Guardado confirmado en Supabase · revisión " + draftRevision : "Cambios pendientes de guardar"}</span>
         <div>
-          <button className="button button-secondary" type="button" disabled={isSaving} onClick={()=>void saveChanges()}><Save size={15}/> {isSaving ? "Guardando…" : "Guardar borrador"}</button>
+          <button className="button button-secondary" type="button" disabled={isSaving} onClick={()=>void (editing ? completeAnalysis() : saveChanges())}><Save size={15}/> {isSaving ? "Guardando…" : editing ? "Guardar cambios" : "Guardar borrador"}</button>
           <button className="button button-secondary" type="button" disabled={step === 0 || finalizing || opening} onClick={() => navigateToStep(step - 1)}><ChevronLeft size={16} /> Anterior</button>
-          {step < stepLabels.length - 1 ? <button className="button button-primary" type="button" disabled={finalizing || opening} onClick={() => navigateToStep(step + 1)}>Siguiente <ChevronRight size={16} /></button> : <button className="button button-primary" type="button" disabled={!canContinue || isSaving} onClick={() => void completeAnalysis()}><ClipboardCheck size={16} /> {isSaving ? "Guardando…" : "Crear acción A3"}</button>}
+          {step < stepLabels.length - 1 ? <button className="button button-primary" type="button" disabled={finalizing || opening} onClick={() => navigateToStep(step + 1)}>Siguiente <ChevronRight size={16} /></button> : editing ? null : <button className="button button-primary" type="button" disabled={!canContinue || isSaving} onClick={() => void completeAnalysis()}><ClipboardCheck size={16} /> {isSaving ? "Guardando…" : "Crear acción A3"}</button>}
 
         </div>
       </footer>
-      {getMissingFinalRequirements(draft, responsibleIds).length ? <details className="a3-stage-hint"><summary>Faltan estos datos para finalizar ({getMissingFinalRequirements(draft, responsibleIds).length})</summary><ul>{getMissingFinalRequirements(draft, responsibleIds).map(item => <li key={item}>{item}</li>)}</ul></details> : null}
+      {!editing && getMissingFinalRequirements(draft, responsibleIds).length ? <details className="a3-stage-hint"><summary>Faltan estos datos para finalizar ({getMissingFinalRequirements(draft, responsibleIds).length})</summary><ul>{getMissingFinalRequirements(draft, responsibleIds).map(item => <li key={item}>{item}</li>)}</ul></details> : null}
       {cacheError && <p role="alert">{cacheError}</p>}
       {saveError ? <p role="alert">{saveError} {cacheError ? "" : "Los cambios permanecen en el editor."} {(draftId || syncError) && draft.evidenceId && <button type="button" disabled={isSaving} onClick={()=>void resumeSavedDraft(draft.evidenceId!)}>Abrir revisión de Supabase</button>}</p> : null}
     </section>
@@ -717,7 +744,7 @@ function applySuggestion(current:A3Draft,suggestion:StageSuggestion):A3Draft {
       return updated;
 }
 
-function OpeningStage({ draft, setDraft, setOrigin, customers, customerError, session }: { draft: A3Draft; setDraft: React.Dispatch<React.SetStateAction<A3Draft>>; setOrigin: (origin: A3Draft["origin"]) => void; customers: RootCauseCustomer[]; customerError: string; session: ActiveSession }) {
+function OpeningStage({ registered, draft, setDraft, setOrigin, customers, customerError, session }: { registered?:boolean; draft: A3Draft; setDraft: React.Dispatch<React.SetStateAction<A3Draft>>; setOrigin: (origin: A3Draft["origin"]) => void; customers: RootCauseCustomer[]; customerError: string; session: ActiveSession }) {
   const [customerSearch, setCustomerSearch] = useState("");
   const [showCustomerOptions, setShowCustomerOptions] = useState(false);
   const selectedCustomer = customers.find(customer => customer.id === draft.relatedPartyId);
@@ -726,14 +753,14 @@ function OpeningStage({ draft, setDraft, setOrigin, customers, customerError, se
 
   return <StageHeading icon={<ClipboardCheck size={20} />} title="1. Apertura del caso" description="Define el origen, el problema y la responsabilidad del análisis.">
     <div className="a3-origin-switch" aria-label="Origen de la acción">
-      <button className={draft.origin === "customer" ? "active" : ""} type="button" onClick={() => setOrigin("customer")}>Externa / cliente</button>
-      <button className={draft.origin === "internal" ? "active" : ""} type="button" onClick={() => setOrigin("internal")}>Interna</button>
-      <button className={draft.origin === "system" ? "active" : ""} type="button" onClick={() => setOrigin("system")}>SGC</button>
+      <button className={draft.origin === "customer" ? "active" : ""} type="button" disabled={registered} onClick={() => setOrigin("customer")}>Externa / cliente</button>
+      <button className={draft.origin === "internal" ? "active" : ""} type="button" disabled={registered} onClick={() => setOrigin("internal")}>Interna</button>
+      <button className={draft.origin === "system" ? "active" : ""} type="button" disabled={registered} onClick={() => setOrigin("system")}>SGC</button>
     </div>
     {draft.origin === "customer" ? <div className="a3-portal-note"><ExternalLink size={16} /><span><strong>Cliente identificado</strong><small>La selección no publica el análisis. Un administrador debe autorizarlo expresamente.</small></span></div> : null}
     <div className="a3-form-grid">
       <label><span>Tipo de evento</span><select value={draft.eventType} onChange={(event) => setDraft((current) => ({ ...current, eventType: event.target.value }))}>{eventTypes[draft.origin].map((item) => <option key={item}>{item}</option>)}</select></label>
-      {draft.origin === "customer" ? <label className="a3-customer-picker"><span>Cliente relacionado</span><input type="search" role="combobox" aria-autocomplete="list" aria-expanded={showCustomerOptions} aria-controls="a3-customer-options" value={selectedCustomer?.name ?? customerSearch} onFocus={() => setShowCustomerOptions(true)} onChange={event => { setCustomerSearch(event.target.value); setShowCustomerOptions(true); setDraft(current => ({ ...current, relatedPartyId: "", relatedParty: "", qualityCaseId: "" })); }} placeholder="Buscar por nombre o abreviatura" />
+      {draft.origin === "customer" ? <label className="a3-customer-picker"><span>Cliente relacionado</span><input disabled={registered} type="search" role="combobox" aria-autocomplete="list" aria-expanded={showCustomerOptions} aria-controls="a3-customer-options" value={selectedCustomer?.name ?? customerSearch} onFocus={() => setShowCustomerOptions(true)} onChange={event => { setCustomerSearch(event.target.value); setShowCustomerOptions(true); setDraft(current => ({ ...current, relatedPartyId: "", relatedParty: "", qualityCaseId: "" })); }} placeholder="Buscar por nombre o abreviatura" />
         {showCustomerOptions ? <div id="a3-customer-options" className="a3-customer-options" role="listbox">{matchingCustomers.map(customer => <button key={customer.id} type="button" role="option" aria-selected={customer.id === draft.relatedPartyId} onClick={() => { setDraft(current => ({ ...current, relatedPartyId: customer.id, relatedParty: customer.name, qualityCaseId: "" })); setCustomerSearch(customer.name); setShowCustomerOptions(false); }}><strong>{customer.code}</strong><span>{customer.name}</span></button>)}{!matchingCustomers.length ? <p>No hay clientes que coincidan con la búsqueda.</p> : null}</div> : null}
       </label> : <label><span>Área o proceso</span><input value={draft.area} onChange={(event) => setDraft((current) => ({ ...current, area: event.target.value }))} placeholder="Ej. Tintorería" /></label>}
       {draft.origin === "customer" && customerError ? <p role="alert">{customerError}</p> : null}
@@ -743,7 +770,7 @@ function OpeningStage({ draft, setDraft, setOrigin, customers, customerError, se
       <label><span>Responsable del análisis</span><input value={draft.owner} onChange={(event) => setDraft((current) => ({ ...current, owner: event.target.value }))} /></label>
       <label className="wide"><span>Título</span><input value={draft.title} onChange={(event) => setDraft((current) => ({ ...current, title: event.target.value }))} placeholder="Resumen breve del problema" /><FieldAi name="title"/></label>
       <label className="wide"><span>Descripción del problema</span><textarea rows={4} value={draft.problem} onChange={(event) => setDraft((current) => ({ ...current, problem: event.target.value }))} placeholder="Qué ocurrió, dónde, cuándo y con qué evidencia" /><FieldAi name="problem"/></label>
-      <div className="wide"><label><span>Proceso autorizado para consulta documental</span><select value={draft.processId??""} onChange={e=>setDraft(d=>({...d,processId:e.target.value}))}><option value="">Seleccionar proceso</option>{processCatalog.filter(p=>canAccessProcess(session,p.id)).map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label></div>
+      <div className="wide"><label><span>Proceso autorizado para consulta documental</span><select disabled={registered} value={draft.processId??""} onChange={e=>setDraft(d=>({...d,processId:e.target.value}))}><option value="">Seleccionar proceso</option>{processCatalog.filter(p=>canAccessProcess(session,p.id)).map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label></div>
       <label><span>Fecha compromiso</span><input type="date" value={draft.dueDate} onChange={(event) => setDraft((current) => ({ ...current, dueDate: event.target.value }))} /></label>
     </div>
   </StageHeading>;
@@ -787,10 +814,10 @@ function WhysEditor({ title, source, values, onChange }: { title: string; source
   return <section><header><strong>{title}</strong><small>{source}</small></header>{values.map((value, index) => <label key={index}><span>¿Por qué {index + 1}?</span><textarea rows={2} value={value} onChange={(event) => onChange(values.map((item, itemIndex) => itemIndex === index ? event.target.value : item))} /><FieldAi name={(title==="No detección"?"nonDetectionWhys.":"rootCauseWhys.")+index}/></label>)}</section>;
 }
 
-export function PlansStage({ draft, setDraft, updatePlan, responsibleUsers, loadingResponsibleUsers, responsibleUsersError }: { draft: A3Draft; setDraft: React.Dispatch<React.SetStateAction<A3Draft>>; updatePlan: (id: string, changes: Partial<A3Analysis["plans"][number]>) => void; responsibleUsers: RootCauseResponsible[]; loadingResponsibleUsers: boolean; responsibleUsersError: string }) {
+export function PlansStage({ persisted, draft, setDraft, updatePlan, responsibleUsers, loadingResponsibleUsers, responsibleUsersError }: { persisted?:A3Analysis["plans"]; draft: A3Draft; setDraft: React.Dispatch<React.SetStateAction<A3Draft>>; updatePlan: (id: string, changes: Partial<A3Analysis["plans"][number]>) => void; responsibleUsers: RootCauseResponsible[]; loadingResponsibleUsers: boolean; responsibleUsersError: string }) {
   const causes = draft.causeItems.filter(item => Boolean(item.category));
   const responsibleIds = new Set(responsibleUsers.map(user => user.id));
-  return <StageHeading icon={<ClipboardCheck size={20} />} title="8. Plan de acción" description="Asigna cada acción a una M del Ishikawa y a una persona del catálogo interno." headingAction={<button className="button button-secondary" type="button" onClick={() => setDraft(current => ({ ...current, plans: appendBlankActionPlan(current.plans, crypto.randomUUID()) }))}><Plus size={15} /> Agregar acción</button>}><div className="a3-analysis-summary"><div><small>Clasificación</small><strong>{draft.origin === "customer" ? "Externa" : draft.origin === "system" ? "SGC" : "Interna"}</strong></div><div><small>Causa raíz</small><strong>{draft.rootCause}</strong></div><div><small>Causas 6M</small><strong>{causes.length}</strong></div></div><div className="a3-plan-list">{draft.plans.map((plan, index) => <section key={plan.id}><header><strong>Acción {index + 1}</strong>{draft.plans.length > 1 ? <button type="button" title="Eliminar acción" aria-label="Eliminar acción" onClick={() => setDraft(current => ({ ...current, plans: removeActionPlan(current.plans, plan.id) }))}><Trash2 size={14} /></button> : null}</header><div><label className="wide"><span>Acción correctiva</span><textarea rows={3} value={plan.description} onChange={event => updatePlan(plan.id, { description: event.target.value })} /><FieldAi name={"plans."+plan.id+".description"}/></label>{(["expectedResult","completionEvidence","effectivenessMethod"] as const).map((field,i)=><label key={field}><span>{["Resultado esperado","Evidencia requerida","Método de efectividad"][i]}</span><textarea value={plan[field]??""} onChange={e=>updatePlan(plan.id,{[field]:e.target.value})}/><FieldAi name={"plans."+plan.id+"."+field}/></label>)}<label><span>M del Ishikawa</span><select value={plan.causeCategory ?? ""} onChange={event => { const category = event.target.value as IshikawaKey | ""; const linkedCause = causes.find(item => item.id === plan.causeId); updatePlan(plan.id, { causeCategory: category || undefined, ...(linkedCause && linkedCause.category !== category ? { causeId: undefined, cause: undefined } : {}) }); }}><option value="">Seleccionar M</option>{ishikawaCategories.map(category => <option key={category} value={category}>{ishikawaLabels[category]}</option>)}</select></label><label><span>Causa relacionada</span><select value={plan.causeId??""} onChange={event=>{const cause=causes.find(c=>c.id===event.target.value);updatePlan(plan.id,{causeId:cause?.id,cause:cause?.text,causeCategory:cause?.category??plan.causeCategory});}}>
+  return <StageHeading icon={<ClipboardCheck size={20} />} title="8. Plan de acción" description="Asigna cada acción a una M del Ishikawa y a una persona del catálogo interno." headingAction={<button className="button button-secondary" type="button" onClick={() => setDraft(current => ({ ...current, plans: appendBlankActionPlan(current.plans, crypto.randomUUID()) }))}><Plus size={15} /> Agregar acción</button>}><div className="a3-analysis-summary"><div><small>Clasificación</small><strong>{draft.origin === "customer" ? "Externa" : draft.origin === "system" ? "SGC" : "Interna"}</strong></div><div><small>Causa raíz</small><strong>{draft.rootCause}</strong></div><div><small>Causas 6M</small><strong>{causes.length}</strong></div></div><div className="a3-plan-list">{draft.plans.map((plan, index) => <section key={plan.id}><header><strong>Acción {index + 1}</strong>{draft.plans.length > 1 && !persisted?.some(p=>p.id===plan.id) ? <button type="button" title="Eliminar acción" aria-label="Eliminar acción" onClick={() => setDraft(current => ({ ...current, plans: removeActionPlan(current.plans, plan.id) }))}><Trash2 size={14} /></button> : null}</header><div><label className="wide"><span>Acción correctiva</span><textarea rows={3} value={plan.description} onChange={event => updatePlan(plan.id, { description: event.target.value })} /><FieldAi name={"plans."+plan.id+".description"}/></label>{(["expectedResult","completionEvidence","effectivenessMethod"] as const).map((field,i)=><label key={field}><span>{["Resultado esperado","Evidencia requerida","Método de efectividad"][i]}</span><textarea value={plan[field]??""} onChange={e=>updatePlan(plan.id,{[field]:e.target.value})}/><FieldAi name={"plans."+plan.id+"."+field}/></label>)}<label><span>M del Ishikawa</span><select value={plan.causeCategory ?? ""} onChange={event => { const category = event.target.value as IshikawaKey | ""; const linkedCause = causes.find(item => item.id === plan.causeId); updatePlan(plan.id, { causeCategory: category || undefined, ...(linkedCause && linkedCause.category !== category ? { causeId: undefined, cause: undefined } : {}) }); }}><option value="">Seleccionar M</option>{ishikawaCategories.map(category => <option key={category} value={category}>{ishikawaLabels[category]}</option>)}</select></label><label><span>Causa relacionada</span><select value={plan.causeId??""} onChange={event=>{const cause=causes.find(c=>c.id===event.target.value);updatePlan(plan.id,{causeId:cause?.id,cause:cause?.text,causeCategory:cause?.category??plan.causeCategory});}}>
     <option value="">{plan.cause??"Elegir causa"}</option>{causes.filter(c=>!plan.causeCategory||c.category===plan.causeCategory).map(c=><option key={c.id} value={c.id}>{c.text}</option>)}</select></label><label><span>Responsable del catálogo interno</span><select value={plan.ownerUserId ?? ""} disabled={loadingResponsibleUsers} onChange={event => { const selected = responsibleUsers.find(user => user.id === event.target.value); updatePlan(plan.id, { ownerUserId: selected?.id, owner: selected?.fullName ?? "" }); }}><option value="">{loadingResponsibleUsers ? "Consultando usuarios…" : "Seleccionar responsable"}</option>{plan.ownerUserId && !responsibleIds.has(plan.ownerUserId) ? <option value={plan.ownerUserId} disabled>{plan.owner || "Responsable guardado no disponible"}</option> : null}{responsibleUsers.map(user => <option key={user.id} value={user.id}>{user.fullName}</option>)}</select>{plan.owner && !plan.ownerUserId ? <small>Responsable guardado: {plan.owner}. Selecciona una cuenta del catálogo para validar la asignación.</small> : null}</label><label><span>Fecha compromiso</span><input type="date" value={plan.dueDate} onChange={event => updatePlan(plan.id, { dueDate: event.target.value })} /></label></div></section>)}</div>{responsibleUsersError ? <p role="alert">{responsibleUsersError}</p> : null}{!loadingResponsibleUsers && !responsibleUsers.length && !responsibleUsersError ? <p className="a3-stage-hint">No hay usuarios internos autorizados disponibles en el catálogo de esta organización.</p> : null}</StageHeading>;
 }
 
@@ -838,7 +865,8 @@ function toA3Analysis(draft: A3Draft): A3Analysis {
 }
 
 function normalizeDraft(saved: Partial<A3Draft>): A3Draft {
-  const base = { ...createInitialDraft(), ...saved, evidenceId: saved.evidenceId ?? crypto.randomUUID() };
+  const defaults = createInitialDraft();
+  const base = { ...defaults, ...saved, fiveW2H:{...defaults.fiveW2H,...saved.fiveW2H}, ishikawa:{...defaults.ishikawa,...saved.ishikawa}, evidenceId: saved.evidenceId ?? crypto.randomUUID() };
   const brainstormIds = Array.isArray(saved.brainstormIds) && saved.brainstormIds.length === base.brainstorm.length
     ? saved.brainstormIds : base.brainstorm.map(() => crypto.randomUUID());
   const causeItems = Array.isArray(saved.causeItems) ? saved.causeItems : [

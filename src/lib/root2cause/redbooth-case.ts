@@ -1,3 +1,4 @@
+import {orderedA3Plans} from "@/lib/corrective-action-query";
 import "server-only";
 import {createClient} from "@/lib/supabase/server";
 import {operationLedger} from "./redbooth-ledger";
@@ -26,7 +27,7 @@ export async function caseOperation(operation:string,body:Row,owner:string,acces
   const action=result.data;
   const analysis=Array.isArray(action.corrective_action_a3)?action.corrective_action_a3[0]:action.corrective_action_a3;
   if(!analysis)throw new ConnectionError("El expediente carece de un análisis persistido.",409);
-  const plans=action.corrective_action_plans??[];
+  const plans=orderedA3Plans(action.corrective_action_plans??[],analysis.workflow_metadata?.planOrder);
   const ledger=operationLedger(org,actionId,actor);
   async function run(remote:ReturnType<typeof redboothOperations>){
     await remote.assertList();
@@ -34,9 +35,8 @@ export async function caseOperation(operation:string,body:Row,owner:string,acces
     const record=await ledger.read("principal");
     const planRecords=new Map(await Promise.all(plans.map(async plan=>[plan.id,await ledger.read(plan.id)] as const)));
     const caseTitle=string(analysis.workflow_metadata?.descriptiveTitle)||action.title;
-    const storedTitle=(item:string,source:string)=>{const link=item==="principal"?record:planRecords.get(item);return link?.task?.sourceTitle===source?link.task.displayTitle:undefined;};
-    const titles=Object.fromEntries(plans.map(p=>[p.id,storedTitle(p.id,p.description)??p.description]));
-    const mainTitle=storedTitle("principal",caseTitle)??caseTitle;
+    const titles=Object.fromEntries(plans.map(p=>[p.id,p.description]));
+    const mainTitle=caseTitle;
     const fileResult=await db.from("file_objects").select("id,bucket_id,object_path,sha256,size_bytes,version,created_at")
       .eq("workspace_id",org).eq("resource_type","root2cause_official_pdf").eq("resource_id",actionId).eq("is_current",true).is("deleted_at",null).maybeSingle();
     const file=fileResult.data;
@@ -69,11 +69,15 @@ export async function caseOperation(operation:string,body:Row,owner:string,acces
     const mappings=(body.members && typeof body.members==="object"?body.members:{}) as Record<string,number>;
     const assignee=(key:string,name:string)=>{
       const previous=key==="principal"?record?.task:planRecords.get(key)?.task;
-      return resolveRedboothOwner(name,members,mappings[key]??(previous?.sourceOwner===name?previous.ownerId:undefined));
+      try {
+        return resolveRedboothOwner(name,members,mappings[key]??(previous?.sourceOwner===name?previous.ownerId:undefined));
+      } catch {
+        throw new ConnectionError("Selecciona el responsable de esta acción.",422,{key,owner:name,choices:members.map(({id,name})=>({id,name}))});
+      }
     };
     const mainOwner=assignee("principal",action.owner_name??"");
     const children=plans.map(plan=>({plan,member:assignee(plan.id,plan.owner_name??"")}));
-    const title=string(body.title)||mainTitle;
+    const title=mainTitle;
     if(title.length>240)throw new ConnectionError("El título supera 240 caracteres.",422);
     const required=[action.folio,title,action.problem,process?.data?.name,action.owner_name,action.due_date,analysis.root_cause,
       ...plans.flatMap(p=>[p.description,p.owner_name,p.due_date,p.cause_text,p.expected_result,p.completion_evidence,p.effectiveness_method])];
@@ -99,8 +103,7 @@ export async function caseOperation(operation:string,body:Row,owner:string,acces
     });
     const subtasks=[];
     for(const [i,{plan,member}] of children.entries()){
-      const overrides=body.titles && typeof body.titles==="object"?body.titles as Row:{};
-      const subTitle=string(overrides[plan.id])||titles[plan.id];
+      const subTitle=titles[plan.id];
       if(!subTitle||subTitle.length>1000)throw new ConnectionError("Revisa el título de la subtarea.",422);
       const suffix=" [IntegraQ "+plan.id+"]";
       const sub={task_id:parent.id,name:subTitle+suffix,position:i+1,resolved:["completed","effective","closed"].includes(plan.status)};

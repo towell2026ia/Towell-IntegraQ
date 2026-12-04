@@ -1,7 +1,7 @@
 "use client";
 
 import { ArrowLeft, Download, FileText } from "lucide-react";
-import {useEffect,useState,type ReactNode} from "react";
+import {type ReactNode} from "react";
 
 import { A3ClaimEvidence } from "./a3-claim-evidence";
 import type { ActiveSession } from "@/lib/session-data";
@@ -36,33 +36,21 @@ const ishikawaLabels: Record<keyof A3Analysis["ishikawa"], string> = {
   environment: "Medio ambiente",
   measurement: "Medición",
 };
-type OfficialPdfVersion = { id: string; version: number; sha256: string; sizeBytes: number; createdAt: string; current: boolean };
 
 export function A3ActionReport({
   action,
   onBack,
   children,
+  management,
   session,
 }: {
   action: CorrectiveAction;
   session?: ActiveSession;
   onBack: () => void;
   children?: ReactNode;
+  management?: ReactNode;
 }) {
-  const [officialPdfBusy,setOfficialPdfBusy]=useState(false);
-  const [officialPdfMessage,setOfficialPdfMessage]=useState("");
-  const [officialPdfVersions,setOfficialPdfVersions]=useState<OfficialPdfVersion[]>([]);
-  const [selectedPdfId,setSelectedPdfId]=useState("");
-
-  useEffect(() => {
-    if (!session || session.workspaceMode === "demo" || !/^[0-9a-f]{8}-[0-9a-f-]{27,}$/i.test(action.id)) return;
-    let active = true;
-    void fetch(`/api/root2cause/published-actions/${encodeURIComponent(action.id)}/pdf`, { cache: "no-store" })
-      .then(async response => { const body = await response.json() as { files?: OfficialPdfVersion[]; error?: string }; if (!response.ok) throw new Error(body.error ?? "No se consultaron las versiones PDF."); return body.files ?? []; })
-      .then(files => { if (active) { setOfficialPdfVersions(files); setSelectedPdfId(files.find(file => file.current)?.id ?? files[0]?.id ?? ""); } })
-      .catch(error => { if (active) setOfficialPdfMessage(error instanceof Error ? error.message : "No se consultaron las versiones PDF."); });
-    return () => { active = false; };
-  }, [action.id,session]);
+  const pdfUrl = "/api/root2cause/published-actions/" + encodeURIComponent(action.id) + "/pdf";
   const analysis = action.a3;
   const fiveW2H = analysis
     ? [
@@ -83,44 +71,12 @@ export function A3ActionReport({
           <ArrowLeft size={16} /> Volver al listado
         </button>
         <div>
+          {management}
+          {session?.workspaceMode === "production" && action.a3 && <>
+            <a className="button button-secondary" href={pdfUrl + "?current=view"} target="_blank" rel="noreferrer"><FileText size={16} /> Ver PDF</a>
+            <a className="button button-secondary" href={pdfUrl + "?current=download"} download><Download size={16} /> Descargar PDF</a>
+          </>}
           {children}
-          {session && session.workspaceMode !== "demo" && /^[0-9a-f]{8}-[0-9a-f-]{27,}$/i.test(action.id) ? <button className="button button-secondary" type="button" disabled={officialPdfBusy} onClick={() => void (async () => {
-            setOfficialPdfBusy(true); setOfficialPdfMessage("");
-            try {
-              const response = await fetch(`/api/root2cause/published-actions/${encodeURIComponent(action.id)}/pdf`, { method: "POST", cache: "no-store" });
-              const body = await response.json() as { error?: string; signedUrl?: string; version?: number };
-              if (!response.ok || !body.signedUrl) throw new Error(body.error ?? "No se pudo generar el PDF oficial.");
-              const link = document.createElement("a"); link.href = body.signedUrl; link.rel = "noopener"; link.click();
-              const versionsResponse = await fetch(`/api/root2cause/published-actions/${encodeURIComponent(action.id)}/pdf`, { cache: "no-store" });
-              const versionsBody = await versionsResponse.json() as { files?: OfficialPdfVersion[] };
-              if (versionsResponse.ok && versionsBody.files) { setOfficialPdfVersions(versionsBody.files); setSelectedPdfId(versionsBody.files.find(file => file.current)?.id ?? ""); }
-              setOfficialPdfMessage(`PDF oficial V${body.version} generado y descargado.`);
-            } catch (error) { setOfficialPdfMessage(error instanceof Error ? error.message : "No se pudo generar el PDF oficial."); }
-            finally { setOfficialPdfBusy(false); }
-          })()}>{officialPdfBusy ? "Generando PDF…" : "Generar y descargar PDF oficial"}</button> : null}
-          {session && officialPdfVersions.length ? <>
-            <label className="a3-report-version-picker">Versión PDF oficial
-              <select value={selectedPdfId} onChange={event => setSelectedPdfId(event.target.value)}>
-                {officialPdfVersions.map(file => <option key={file.id} value={file.id}>V{file.version}{file.current ? " · vigente" : " · histórica"}</option>)}
-              </select>
-            </label>
-            <button className="button button-secondary" type="button" disabled={!selectedPdfId || officialPdfBusy} onClick={() => void (async () => {
-              setOfficialPdfBusy(true); setOfficialPdfMessage("");
-              try {
-                const response = await fetch(`/api/root2cause/published-actions/${encodeURIComponent(action.id)}/pdf?fileId=${encodeURIComponent(selectedPdfId)}`, { cache: "no-store" });
-                const body = await response.json() as { error?: string; signedUrl?: string; version?: number };
-                if (!response.ok || !body.signedUrl) throw new Error(body.error ?? "No se pudo consultar la versión seleccionada.");
-                const link = document.createElement("a"); link.href = body.signedUrl; link.rel = "noopener"; link.click();
-                setOfficialPdfMessage(`PDF oficial V${body.version} descargado.`);
-              } catch (error) { setOfficialPdfMessage(error instanceof Error ? error.message : "No se pudo consultar la versión seleccionada."); }
-              finally { setOfficialPdfBusy(false); }
-            })()}>Descargar versión seleccionada</button>
-              {selectedPdfId && <a className="button button-secondary" target="_blank" rel="noreferrer" href={`/api/root2cause/published-actions/${encodeURIComponent(action.id)}/pdf?fileId=${encodeURIComponent(selectedPdfId)}&preview=1`}>Ver versión seleccionada</a>}
-          </> : null}
-          <button className="button button-primary" type="button" onClick={() => window.print()}>
-            <Download size={16} /> Exportar PDF
-          </button>
-          {officialPdfMessage ? <p role="status">{officialPdfMessage}</p> : null}
         </div>
       </div>
 
@@ -136,7 +92,6 @@ export function A3ActionReport({
           </div>
           <dl>
             <div><dt>Folio</dt><dd>{action.folio}</dd></div>
-            <div><dt>Versión</dt><dd>V0</dd></div>
             <div><dt>Estado</dt><dd>{getCorrectiveActionLabel(action.status)}</dd></div>
           </dl>
         </header>
