@@ -27,8 +27,7 @@ export async function caseOperation(operation:string,body:Row,owner:string,acces
   if(!analysis)throw new ConnectionError("El expediente carece de un análisis persistido.",409);
   const plans=action.corrective_action_plans??[];
   const ledger=operationLedger(org,actionId,actor);
-  return withRedboothClient(access,async client=>{
-    const remote=await redboothOperations(access,client);
+  async function run(remote:ReturnType<typeof redboothOperations>){
     await remote.assertList();
     const members=await remote.projectMembers();
     const record=await ledger.read("principal");
@@ -119,5 +118,8 @@ export async function caseOperation(operation:string,body:Row,owner:string,acces
       await remote.rest("files","POST",form);
     });
     return {task:parent,subtasks,files:[{id:pdf.id,name}],members,state:"confirmada"};
-  });
+  }
+  const runWithRest=()=>run(redboothOperations(access));
+  if(operation==="progress") return runWithRest();
+  return withRedboothClient(access,tools=>run(redboothOperations(access,tools)),runWithRest);
 }

@@ -8,7 +8,7 @@ vi.mock("next/headers",()=>({cookies:async()=>({
 })}));
 vi.mock("@/lib/supabase/auth-session",()=>({getAuthenticatedSession:vi.fn()}));
 import {beginConsent,finishConsent,accessForDiscovery,connectionOrigin,mcpResource,callbackPath} from "./redbooth-mcp-auth";
-import {discoverRedboothTools} from "./redbooth-mcp";
+import {discoverRedboothTools, withRedboothClient} from "./redbooth-mcp";
 const origin="https://towell-integraq.netlify.app";
 beforeEach(()=>{jar.clear();vi.stubEnv("ROOT2CAUSE_REDBOOTH_MCP_CLIENT_ID","public-client");vi.stubEnv("ROOT2CAUSE_REDBOOTH_MCP_SESSION_KEY","01".repeat(32));});
 afterEach(()=>{vi.unstubAllGlobals();vi.unstubAllEnvs();});
@@ -56,6 +56,17 @@ describe("Redbooth oficial",()=>{
     const tools=await discoverRedboothTools("unit-access");
     expect(tools.map(tool=>tool.name)).toEqual(["fixture_only"]);
     expect(methods).toEqual(["initialize","notifications/initialized","tools/list","tools/list"]);
+    const fallback=vi.fn();
+    await expect(withRedboothClient("unit-access",async()=>{throw new Error("escritura incierta");},fallback)).rejects.toThrow("escritura incierta");
+    expect(fallback).not.toHaveBeenCalled();
+  });
+  it("usa REST cuando falla la negociación MCP antes de operar",async()=>{
+    vi.stubGlobal("fetch",vi.fn(async()=>new Response(null,{status:503})));
+    const operate=vi.fn();
+    const fallback=vi.fn().mockResolvedValue("resultado REST");
+    await expect(withRedboothClient("unit-access",operate,fallback)).resolves.toBe("resultado REST");
+    expect(fallback).toHaveBeenCalledOnce();
+    expect(operate).not.toHaveBeenCalled();
   });
 });
 

@@ -1,8 +1,7 @@
 import "server-only";
 import {createHash} from "node:crypto";
-import type {Client} from "@modelcontextprotocol/sdk/client/index.js";
 import {ConnectionError} from "./redbooth-mcp-auth";
-import {listOfficialTools} from "./redbooth-mcp";
+import type {RedboothTools} from "./redbooth-mcp";
 import {ROOT2CAUSE_REDBOOTH_TARGET as target} from "./redbooth-target";
 import {operationLedger,type LinkedEntity} from "./redbooth-ledger";
 
@@ -11,17 +10,16 @@ const api="https://redbooth.com/api/3/";
 const numericId=(value:unknown)=>{const id=Number(value);if(!Number.isSafeInteger(id)||id<=0)throw new Error("Identificador externo inválido.");return id;};
 export const hash=(value:string|Buffer)=>createHash("sha256").update(value).digest("hex");
 export class RedboothHttpError extends ConnectionError {
-  constructor(readonly remoteStatus:number) {super("Redbooth respondió HTTP "+remoteStatus+".",remoteStatus===401||remoteStatus===403?remoteStatus:502);}
+  constructor(readonly remoteStatus:number,resource:string) {super("Redbooth respondió HTTP "+remoteStatus+" al consultar u operar "+resource+".",remoteStatus===401||remoteStatus===403?remoteStatus:502);}
 }
 
-export async function redboothOperations(access:string,client:Client) {
-  const catalog=await listOfficialTools(client);
+export function redboothOperations(access:string,tools?:RedboothTools) {
   async function rest(path:string,method="GET",body?:Row|FormData):Promise<unknown> {
     const form=body instanceof FormData;
     const response=await fetch(api+path,{method,cache:"no-store",redirect:"error",signal:AbortSignal.timeout(12000),
       headers:{Authorization:"Bearer "+access,Accept:"application/json",...(!form&&body?{"Content-Type":"application/json"}:{})},
       body:form?body:body?JSON.stringify(body):undefined});
-    if(!response.ok)throw new RedboothHttpError(response.status);
+    if(!response.ok)throw new RedboothHttpError(response.status,path.split(/[/?]/,1)[0]);
     return response.json();
   }
   async function list(path:string,params:Record<string,string|number>) {
@@ -35,15 +33,15 @@ export async function redboothOperations(access:string,client:Client) {
     throw new Error("Redbooth devolvió un listado demasiado extenso para comprobarlo.");
   }
   async function write(toolName:string,path:string,method:"POST"|"PUT",body:Row,id?:number) {
-    const tool=catalog.find(entry=>entry.name===toolName);
-    if(tool){
+    const tool=tools?.catalog.find(entry=>entry.name===toolName);
+    if(tool && tools){
       const props=tool.inputSchema.properties??{};
       const args:Row={...body};
       if(id)args[toolName.endsWith("subtask")?"subtask_id":"task_id"]=id;
       if("workspace_id" in props && !("project_id" in props) && "project_id" in args){args.workspace_id=args.project_id;delete args.project_id;}
       if("title" in props && !("name" in props) && "name" in args){args.title=args.name;delete args.name;}
       if(Object.keys(args).every(key=>key in props) && (tool.inputSchema.required??[]).every(key=>key in args)){
-        const result=await client.callTool({name:tool.name,arguments:args},undefined,{timeout:15000});
+        const result=await tools.client.callTool({name:tool.name,arguments:args},undefined,{timeout:15000});
         if(result.isError)throw new Error("Redbooth rechazó "+tool.name+". Consulta el avance antes de reintentar.");
         return;
       }

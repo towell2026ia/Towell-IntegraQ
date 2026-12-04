@@ -3,7 +3,9 @@ import {Client} from "@modelcontextprotocol/sdk/client/index.js";
 import {StreamableHTTPClientTransport} from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import {mcpResource,ConnectionError} from "./redbooth-mcp-auth";
 
-export async function withRedboothClient<T>(access:string,run:(client:Client)=>Promise<T>) {
+export type RedboothTools = {client:Client;catalog:Awaited<ReturnType<typeof listOfficialTools>>};
+
+export async function withRedboothClient<T>(access:string,run:(tools:RedboothTools)=>Promise<T>,onUnavailable?:()=>Promise<T>) {
   const client=new Client({name:"IntegraQ Root2Cause",version:"1.0"});
   const transport=new StreamableHTTPClientTransport(new URL(mcpResource),{
     requestInit:{headers:{Authorization:"Bearer "+access},cache:"no-store",redirect:"error"},
@@ -14,8 +16,16 @@ export async function withRedboothClient<T>(access:string,run:(client:Client)=>P
   });
   const signal=AbortSignal.timeout(15000);
   try {
-    await client.connect(transport,{signal});
-    return await run(client);
+    let catalog:RedboothTools["catalog"];
+    try {
+      await client.connect(transport,{signal});
+      catalog=await listOfficialTools(client);
+    } catch(error) {
+      if(onUnavailable) return await onUnavailable();
+      throw error;
+    }
+    // Once an operation starts, a transport error can mean the write already succeeded.
+    return await run({client,catalog});
   } finally {
     await client.close();
   }
@@ -37,5 +47,5 @@ export async function listOfficialTools(client:Client) {
 }
 
 export function discoverRedboothTools(access:string) {
-  return withRedboothClient(access,listOfficialTools);
+  return withRedboothClient(access,async ({catalog})=>catalog);
 }
