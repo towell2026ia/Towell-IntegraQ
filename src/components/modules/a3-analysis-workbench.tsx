@@ -335,11 +335,13 @@ function DraftEditor({onCancel,onComplete,session,initialClaim,onCustomerCatalog
     finally { operation.current = false; setOpening(false); setSaving(false); }
   };
 
+  const [draftToDelete,setDraftToDelete]=useState<Omit<RootCauseStoredDraft,"payload">>();
   async function deleteDraft(item:Omit<RootCauseStoredDraft,"payload">) {
-    if(operation.current || !window.confirm("¿Eliminar el borrador "+(item.title || item.id)+"?"))return;
+    if(operation.current)return;
     operation.current=true;setSaving(true);setSaveError("");
     try {
       await readRootCauseJson(await fetch("/api/root2cause/drafts",{method:"DELETE",headers:{"Content-Type":"application/json"},body:JSON.stringify({id:item.id,revision:item.revision})}));
+      setDraftToDelete(undefined);
       persistence.discard(item.id);
       setAvailableLocal(rows=>rows.filter(row=>row.draft.evidenceId!==item.id));
       if(draft.evidenceId===item.id){
@@ -627,10 +629,16 @@ function DraftEditor({onCancel,onComplete,session,initialClaim,onCustomerCatalog
         <strong>Continuar un borrador guardado</strong>
         {draftListError ? <p role="alert">{draftListError}</p> : drafts.length ? <div>{drafts.map(item => <div key={item.id}>
           <button className="button button-secondary" type="button"  disabled={isSaving} onClick={() => void resumeSavedDraft(item.id)}>{item.title || "Análisis sin título"} · Borrador · {item.id}</button>
-          {session.userType==="Administrador" && <button className="button button-ghost" type="button" disabled={isSaving} onClick={()=>void deleteDraft(item)}>Eliminar borrador</button>}
+          {session.userType==="Administrador" && <button className="button button-ghost" type="button" disabled={isSaving} onClick={()=>setDraftToDelete(item)}>Eliminar borrador</button>}
         </div>)}</div> : <p>No hay borradores guardados disponibles para tus permisos de proceso.</p>}
       </section> : null}
 
+      {draftToDelete && <div className="corrective-delete-backdrop"><section role="dialog" aria-modal="true" aria-label="Confirmar eliminación del borrador">
+        <h3>Eliminar borrador</h3><p>{draftToDelete.title || "Análisis sin título"}</p><p>{draftToDelete.id}</p>
+        {saveError && <p role="alert">{saveError}</p>}
+        <div><button type="button" className="button button-secondary" autoFocus disabled={isSaving} onClick={()=>setDraftToDelete(undefined)}>Cancelar</button>
+        <button type="button" className="button button-primary" disabled={isSaving} onClick={()=>void deleteDraft(draftToDelete)}>Confirmar eliminación</button></div>
+      </section></div>}
       <nav className="a3-stepper" aria-label="Etapas del análisis A3">
         {stepLabels.map((label, index) => (
           <button className={`${index === step ? "active" : ""} ${completedSteps[index] ? "complete" : ""}`} key={label} type="button" disabled={finalizing || opening} onClick={() => navigateToStep(index)}>
