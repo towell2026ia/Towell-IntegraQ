@@ -121,6 +121,10 @@ describe("RNCP effectiveness source fields", () => {
 });
 
 describe("photo draft retry key",()=>{
+ it("lets a newly created draft continue to PDF and registration",async()=>{
+   state.rpc.mockResolvedValueOnce({data:{id:"new",folio:"TEST-2",status:"draft"},error:null,status:201});
+   expect(await (await POST(request())).json()).toMatchObject({report:{id:"new"},requiresReload:false});
+ });
  const request=()=>new Request("https://local.test/api/suppliers/rncp",{method:"POST",body:JSON.stringify({action:"draft",draftKey:"11111111-1111-4111-a111-111111111111",values:{classification:"QAC",description:"Synthetic"}})});
  it("forwards the same creation key to the guarded draft RPC on retry",async()=>{const a=await(await POST(request())).json(),b=await(await POST(request())).json();expect(a.report.id).toBe(b.report.id);expect(a.requiresReload).toBe(true);expect(b.requiresReload).toBe(true);expect(state.rpc).toHaveBeenCalledTimes(2);expect(state.rpc.mock.calls.every(c=>c[0]==="iq_rncp_initial_photo_draft"&&c[1].p_request==="11111111-1111-4111-a111-111111111111")).toBe(true);});
  it("does not fall back to a second unkeyed creation if activation is absent",async()=>{state.rpc.mockResolvedValue({data:null,error:{code:"PGRST202",message:"missing"}});expect((await POST(request())).status).toBe(503);expect(state.rpc).toHaveBeenCalledTimes(1);expect(state.rpc.mock.calls[0][0]).toBe("iq_rncp_initial_photo_draft");});

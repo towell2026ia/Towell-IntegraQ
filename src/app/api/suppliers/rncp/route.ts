@@ -181,13 +181,12 @@ export async function POST(request: Request) {
     requested_reason: typeof payload.reason === "string" ? payload.reason : null,
   });
   if (result.error) {
-    if(keyedDraft){try{photoRpcError(result.error);}catch(error){return photoFailure(error);}}
-    if (keyedDraft && result.error.code === "PGRST202") return NextResponse.json({error:"La recuperación de borradores con fotografías requiere la propuesta SQL específica revisada."},{status:503});
+    if(keyedDraft){try{photoRpcError(result.error,"guardar el borrador");}catch(error){return photoFailure(error);}}
     return rncpError(result.error.message);
   }
   const report = mutationIdentity(result.data);
   if (!report) return NextResponse.json({ error: "No se pudo confirmar el folio y el estado guardados. Consulta el expediente antes de reintentar." }, { status: 502 });
-  return NextResponse.json({ report, ...(keyedDraft?{requiresReload:true}:{}) });
+  return NextResponse.json({ report, ...(keyedDraft ? { requiresReload: result.status !== 201 || report.status !== "draft" } : {}) });
 }
 
 export async function PATCH(request: Request) {

@@ -3,10 +3,11 @@ import { createHash } from "node:crypto";
 import sharp from "sharp";
 import { rncpContext, RncpError, type RncpContext } from "./server";
 import { INITIAL_PHOTO_RESOURCE, MAX_INITIAL_PHOTO_PIXELS, MAX_INITIAL_PHOTO_BYTES, validatePhotoEnvelope, validatePhotoDimensions, type InitialPhotoManifest } from "./initial-photos";
-export function photoRpcError(error: {code?:string;message?:string}|null) {
+export function photoRpcError(error: {code?:string;message?:string}|null, operation: string) {
  if (!error) return;
  const message=error.message??"";
- if (["PGRST202","42P01","42883","42703"].includes(error.code??"")) throw new RncpError("Fotografías pendientes de activación: se requiere el contrato SQL V2 completo.",503);
+ if (error.code==="PGRST202") throw new RncpError(`La función de fotografías para ${operation} no está disponible (PGRST202).`,503);
+ if (["42P01","42883","42703"].includes(error.code??"")) throw new RncpError(`Error SQL al ${operation} (${error.code}). Conserva la captura para reintentar.`,503);
  if (message.includes("PHOTO_REPORT_PREPARED_QUOTA")) throw new RncpError("Se agotó la cuota de fotografías preparadas de este RNCP (24 archivos o 48 MiB). Los archivos conservados no se eliminan; solicita revisión de capacidad.",409);
  if (message.includes("PHOTO_ORG_PREPARED_QUOTA")) throw new RncpError("Se agotó la cuota de fotografías preparadas de la organización (240 archivos o 480 MiB). Solicita revisión de capacidad; no se eliminaron documentos.",409);
  if (message.includes("PHOTO_CONFLICT")) throw new RncpError("La revisión de fotografías cambió. Consulta la versión guardada y concilia antes de volver a guardar.",409);
@@ -23,12 +24,12 @@ export async function requirePhotoV2(context:Pick<RncpContext,"supabase"|"admin"
  if (process.env.RNCP_FLOW_ENABLED !== "true") throw new RncpError("Las fotografías iniciales están pendientes de activación.",503);
  const reserve=await context.supabase.rpc("iq_rncp_initial_photo_reserve",{p_report:null,p_file:null});
  if(reserve.error?.code!=="42501" || reserve.error.message!=="PHOTO_FORBIDDEN") {
-  if(reserve.error)photoRpcError(reserve.error);
+  if(reserve.error)photoRpcError(reserve.error,"comprobar la reserva");
   throw new RncpError("El protocolo de reserva SQL V2 no está disponible; no se cargaron archivos.",503);
  }
  const attest=await context.admin.rpc("iq_rncp_initial_photo_attest",{p_file_id:null,p_verified:null});
  if(attest.error?.code!=="P0001" || attest.error.message!=="PHOTO_VERIFICATION_MISMATCH") {
-  if(attest.error)photoRpcError(attest.error);
+  if(attest.error)photoRpcError(attest.error,"comprobar la verificación");
   throw new RncpError("La verificación privilegiada SQL V2 no está disponible; no se cargaron archivos.",503);
  }
 }
@@ -58,7 +59,7 @@ export async function photoReport(reportId:string,edit=false) {
 }
 export async function photoManifest(context:RncpContext,reportId:string|null) {
  const r=await context.supabase.rpc("iq_rncp_initial_photo_manifest",{p_report:reportId});
- photoRpcError(r.error);
+ photoRpcError(r.error,"consultar las fotografías");
  if(reportId!==null && (!r.data || !Number.isSafeInteger(r.data.revision) || r.data.revision<0 || !Array.isArray(r.data.files))) throw new RncpError("El manifiesto privado recibido no es válido.",503);
  return r.data as InitialPhotoManifest;
 }

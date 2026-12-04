@@ -120,6 +120,18 @@ sql.push(definition(supplierCalendar,/create policy supplier_audit_settings_read
 sql.push(read(migration+"20261203183448_prd_seg_01_1_r3_scoped_reads.sql"));
 sql.push(read("supabase/tests/prd-seg-01-r3.sql"));
 sql.push(read("supabase/tests/prd-seg-01-r2-catalog.sql").replace("/* editable catalogue */",catalogue));
+// Exercise the deployed photo RPC bodies with the scoped internal reader.
+sql.push("begin;");
+const photos = "docs/database/proposals/IQ-PROV-MEJORAS-02-initial-photos.sql";
+const photoKey = "docs/database/proposals/IQ-PROV-RNCP-PHOTO-KEY.sql";
+for (const table of ["supplier_rncp_initial_photo_reservations", "supplier_rncp_photo_draft_requests"])
+  sql.push(definition(photos, new RegExp("create table public\\." + table + " \\([\\s\\S]*?\\n\\);")));
+for (const name of ["reserve","attest","commit"]) routine(photos,"iq_rncp_initial_photo_" + name);
+routine(photoKey,"iq_rncp_initial_photo_stage");
+routine(photoKey,"iq_rncp_initial_photo_file_guard");
+sql.push(definition(photos,/create trigger rncp_initial_photo_file_guard[\s\S]*?;/));
+sql.push(read(migration+"20261204191118_rncp_photo_stage_reservation_lookup.sql"));
+sql.push(read("supabase/tests/rncp-initial-photo-retry.sql"),"rollback;");
 const rollbackStart=sql.length;
 sql.push(read("supabase/operations/prd_seg_01_1_r3_rollback.sql"));
 sql.push(read("supabase/operations/prd_seg_01_1_r2_rollback.sql"));

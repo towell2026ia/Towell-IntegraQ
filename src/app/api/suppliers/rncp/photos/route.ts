@@ -24,7 +24,7 @@ export async function POST(request:Request) {
   const identity=photoObjectIdentity(c.organizationId,id,info.sha256,info.mime);
   const candidate={...identity,...info,name:file.name,size:bytes.length};
   const reserved=await c.supabase.rpc("iq_rncp_initial_photo_reserve",{p_report:id,p_file:candidate});
-  photoRpcError(reserved.error);
+  photoRpcError(reserved.error,"reservar la fotografía");
   if(reserved.data?.id!==identity.id || reserved.data.path!==identity.path || typeof reserved.data.verified!=="boolean")throw new RncpError("La reserva no coincide con el archivo autorizado. No se inició la carga.",409);
   const storage=c.admin.storage.from("integraq-private");
   // Never overwrite. Both success and an existing/lost upload MUST be read back.
@@ -43,9 +43,9 @@ export async function POST(request:Request) {
   // Derived only from bytes read by this backend, NEVER from browser attestations.
   const verified={...photoObjectIdentity(c.organizationId,id,actual.sha256,actual.mime),...actual,name:file.name,size:actualBytes.length};
   const attested=await c.admin.rpc("iq_rncp_initial_photo_attest",{p_file_id:identity.id,p_verified:verified});
-  photoRpcError(attested.error);
+  photoRpcError(attested.error,"verificar la fotografía");
   const staged=await c.supabase.rpc("iq_rncp_initial_photo_stage",{p_report:id,p_file:verified});
-  photoRpcError(staged.error);
+  photoRpcError(staged.error,"registrar la fotografía verificada");
   if(staged.data!==identity.id)throw new RncpError("El registro no devolvió la identidad reservada. Conserva la selección para revisar.",409);
   return Response.json({id:staged.data},{headers:{"Cache-Control":"private, no-store"}});
  }catch(e){return photoFailure(e);}
@@ -55,7 +55,8 @@ export async function PUT(request:Request) {
   const b=await request.json();if(!Array.isArray(b.fileIds)||b.fileIds.length>12||new Set(b.fileIds).size!==b.fileIds.length||b.fileIds.some((id:unknown)=>typeof id!=="string"||!/^[a-f0-9-]{36}$/i.test(id))||!Number.isSafeInteger(b.revision)||b.revision<0||typeof b.reason!=="string"||b.reason.trim().length<5||b.reason.trim().length>1000)throw new RncpError("Orden, revisión o motivo de fotografías no válidos.");
   const c=await photoReport(String(b.reportId??""),true);
   await requirePhotoV2(c);
-  const r=await c.supabase.rpc("iq_rncp_initial_photo_commit",{p_report:b.reportId,p_ids:b.fileIds,p_revision:b.revision,p_reason:b.reason.trim()});photoRpcError(r.error);
+  const r=await c.supabase.rpc("iq_rncp_initial_photo_commit",{p_report:b.reportId,p_ids:b.fileIds,p_revision:b.revision,p_reason:b.reason.trim()});
+  photoRpcError(r.error,"guardar el orden de las fotografías");
   return Response.json(r.data,{headers:{"Cache-Control":"private, no-store"}});
  }catch(e){return photoFailure(e);}
 }
