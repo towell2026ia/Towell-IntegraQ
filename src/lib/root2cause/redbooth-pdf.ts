@@ -16,12 +16,16 @@ function receiptFor(folio:string,version:number,digest:string) {
   return "PDF oficial "+folio+" · V"+version+" ["+digest+"]";
 }
 
-async function attachedInComment(remote:Remote,parent:number,receipt:string,uploadId:number) {
+async function findReceipt(remote:Remote,parent:number,receipt:string) {
   const comments=await remote.list("comments",{target_type:"Task",target_id:parent});
   const entries=comments.filter(r=>Number(r.project_id)===target.projectId && Number(r.target_id)===parent &&
     r.target_type==="Task" && r.body===receipt);
-  return entries.some(r=>Array.isArray(r.upload_ids) && r.upload_ids.map(Number).includes(uploadId)) ? "attached" :
-    entries.length ? "pending" : "absent";
+  if(entries.length>1)throw new Error("Hay más de un comentario de entrega del mismo PDF en la tarea.");
+  return entries[0];
+}
+
+function hasFile(entry:FileRow|undefined,id:number) {
+  return Boolean(entry && Array.isArray(entry.file_ids) && entry.file_ids.map(Number).includes(id));
 }
 
 export async function confirmedPdfInComment(remote:Remote,parent:number,id:number,folio:string,version:number,digest:string,size:number) {
@@ -29,7 +33,7 @@ export async function confirmedPdfInComment(remote:Remote,parent:number,id:numbe
   const name=folio+"-A3-V"+version+"-"+digest+".pdf";
   if(Number(row.id)!==id || Number(row.project_id)!==target.projectId || Number(row.size)!==size ||
     row.name!==name || row.backend!=="redbooth" || row.is_dir!==false)return;
-  if(await attachedInComment(remote,parent,receiptFor(folio,version,digest),Number(row.backend_id))==="attached")return {id,name};
+  if(hasFile(await findReceipt(remote,parent,receiptFor(folio,version,digest)),id))return {id,name};
 }
 
 export async function syncOfficialPdf(remote:Remote,ledger:ReturnType<typeof operationLedger>,parent:number,folio:string,version:number,digest:string,bytes:Buffer,publishedAt:string) {
@@ -38,7 +42,6 @@ export async function syncOfficialPdf(remote:Remote,ledger:ReturnType<typeof ope
   const fileMatches=(row:FileRow)=>row.name===name && Number(row.project_id)===target.projectId &&
     Number(row.size)===bytes.length && row.is_dir===false && row.backend==="redbooth";
   let uploadedId:number|undefined;
-  let uploadId=0;
   const binary=await syncEntity(ledger,"pdf-"+digest,digest,async knownId=>{
     let id=knownId??uploadedId;
     if(!id){
@@ -54,7 +57,6 @@ export async function syncOfficialPdf(remote:Remote,ledger:ReturnType<typeof ope
     if(!Number.isSafeInteger(id)||id<=0)throw new Error("Identificador de archivo inválido.");
     const row=fileRecord(await remote.rest("files/"+id));
     if(Number(row.id)!==id || !fileMatches(row))throw new Error("El archivo encontrado no corresponde al PDF oficial en QTW.");
-    uploadId=Number(row.backend_id);
     return linked(row,parent,"file");
   },async()=>{
     await remote.task(parent);
@@ -70,22 +72,24 @@ export async function syncOfficialPdf(remote:Remote,ledger:ReturnType<typeof ope
     return files.some(row=>Number(row.id)===binary.id && fileMatches(row));
   };
   const receipt=receiptFor(folio,version,digest);
-  const confirmedComment=async()=>{
-    const state=await attachedInComment(remote,parent,receipt,uploadId);
-    if(state==="pending"){
-      throw new Error("El comentario del PDF existe, pero Redbooth aún no confirma el adjunto.");
-    }
-    return state==="attached";
-  };
+  const delivery=()=>findReceipt(remote,parent,receipt);
   await syncEntity(ledger,"attachment-"+digest,digest,async()=>{
-    if(await attached() || await confirmedComment())return binary;
-  },async existing=>{
-    if(existing)return;
+    if(await attached() || hasFile(await delivery(),binary.id))return binary;
+  },async()=>{
     await remote.task(parent);
-    await remote.rest("files/"+binary.id,"PUT",{...taskFilter,name,backend:"redbooth",is_dir:false});
     if(await attached())return;
-    if(!Number.isSafeInteger(uploadId)||uploadId<=0)throw new Error("Redbooth no confirmó el identificador de la carga.");
-    await remote.rest("comments","POST",{target_type:"Task",target_id:parent,body:receipt,upload_ids:[uploadId]});
+    const entry=await delivery();
+    if(hasFile(entry,binary.id))return;
+    const payload={target_type:"Task",target_id:parent,body:receipt,file_ids:[binary.id]};
+    if(entry){
+      if(!Number.isSafeInteger(entry.id)||!Array.isArray(entry.file_ids)||entry.file_ids.length)throw new Error("El comentario de entrega contiene una referencia de archivo inesperada.");
+      await remote.rest("comments/"+entry.id,"PUT",payload);
+    } else {
+      await remote.rest("comments","POST",payload);
+    }
+  },async()=>{
+    // A confirmed receipt permits updating that comment even after an uncertain first response.
+    if(await delivery())return binary;
   });
   return {id:binary.id,name};
 }

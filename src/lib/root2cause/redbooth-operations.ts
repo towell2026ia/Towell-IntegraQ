@@ -91,12 +91,14 @@ export function linked(row:Row,parent?:number,kind:"task"|"subtask"|"file"="task
 }
 
 export async function syncEntity(ledger:ReturnType<typeof operationLedger>,item:string,fingerprint:string,
-  lookup:(id?:number)=>Promise<LinkedEntity|undefined>,mutate:(id?:number)=>Promise<void>){
+  lookup:(id?:number)=>Promise<LinkedEntity|undefined>,mutate:(id?:number)=>Promise<void>,
+  recoverIncomplete?:()=>Promise<LinkedEntity|undefined>){
   const previous=await ledger.read(item);
   if(previous?.state==="reserved" && Date.now()-Date.parse(previous.updated_at)<120000)throw new Error("Hay una operación en curso. Actualiza el avance antes de reintentar.");
-  const existing=await lookup(previous?.task?.id);
+  const confirmed=await lookup(previous?.task?.id);
+  const existing=confirmed??await recoverIncomplete?.();
   if(previous?.task?.id && !existing)throw new Error("El vínculo existente no pudo verificarse en QTW.");
-  if(previous?.state==="done" && previous.fingerprint===fingerprint && existing)return existing;
+  if(previous?.state==="done" && previous.fingerprint===fingerprint && confirmed)return confirmed;
   if(previous && !existing && !previous.task?.retryable)throw new Error("Redbooth aún no confirma la operación anterior. La creación sigue pendiente de conciliación.");
   const lease=await ledger.claim(item,previous,fingerprint);
   let known=existing;

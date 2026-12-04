@@ -28,23 +28,28 @@ it("rejects a moved task or a subtask on another parent",()=>{
   expect(()=>linked({id:201,task_id:100},101,"subtask")).toThrow();
 });
 
-it("recupera una carga anterior y vincula el mismo binario a la tarea una sola vez",async()=>{
+it.each([false,true])("recupera el binario sin duplicar el comentario (comentario previo: %s)",async(previousComment)=>{
   const digest="a".repeat(64),name="AC-1-A3-V1-"+digest+".pdf";
   const file={id:27,name,project_id:2233821,size:3,is_dir:false,backend:"redbooth",backend_id:"81"};
   const states=new Map<string,unknown>([["pdf-"+digest,{state:"uncertain",updated_at:"2020-01-01",task:{retryable:false}}]]);
   const ledger={read:async(k:string)=>states.get(k),claim:vi.fn(),audit:vi.fn(),
     finish:async(k:string,_lease:unknown,ok:boolean,task:unknown)=>states.set(k,{state:ok?"done":"uncertain",fingerprint:digest,task})};
   const comments:Record<string,unknown>[]=[];
+  if(previousComment){
+    states.set("attachment-"+digest,{state:"uncertain",updated_at:"2020-01-01",task:{retryable:false}});
+    comments.push({id:102,project_id:2233821,target_type:"Task",target_id:101,body:"PDF oficial AC-1 · V1 ["+digest+"]",file_ids:[]});
+  }
   const remote={task:vi.fn(),list:async(path:string,params:Record<string,unknown>)=>path==="files" && !params.target_id?[file]:path==="comments"?comments:[],
     rest:vi.fn(async(path:string,method?:string,body?:Record<string,unknown>)=>{
       if(path==="files/27")return file;
       if(path==="comments" && method==="POST"){comments.push({...body,id:102,project_id:2233821});return comments[0];}
+      if(path==="comments/102" && method==="PUT"){Object.assign(comments[0],body);return comments[0];}
       throw new Error("Operación inesperada");
     })};
   for(let i=0;i<2;i++){
     await expect(syncOfficialPdf(remote as never,ledger as never,101,"AC-1",1,digest,Buffer.from("pdf"),"2026-12-04")).resolves.toEqual({id:27,name});
   }
   expect(comments).toHaveLength(1);
-  expect(comments[0]).toMatchObject({target_id:101,upload_ids:[81]});
+  expect(comments[0]).toMatchObject({target_id:101,file_ids:[27]});
   expect(remote.rest.mock.calls.filter(([path])=>path==="files")).toHaveLength(0);
 });
