@@ -252,12 +252,15 @@ function UploadDialog({ currentFolderId, folders, mode, replace, onClose, onComp
   const [files, setFiles] = useState<File[]>([]);
   const [metadata, setMetadata] = useState<GeneralInformationDocumentInput[]>([]);
   const [progress, setProgress] = useState(0);
+  const [phase, setPhase] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [summary, setSummary] = useState<{ success: number; failed: number; batch: string }>();
 
   function chooseFiles(selected: File[]) {
     const accepted = mode === "single" || mode === "replace" ? selected.slice(0, 1) : selected;
+    if (busy) return;
+    setPhase(""); setError(""); setSummary(undefined);
     setFiles(accepted);
     setMetadata(accepted.map((file) => ({
       folderId: replace?.folderId || currentFolderId || "",
@@ -296,29 +299,31 @@ function UploadDialog({ currentFolderId, folders, mode, replace, onClose, onComp
 
   async function submit(selectedFiles = files, selectedMetadata = metadata) {
     if (!selectedFiles.length) return;
-    setBusy(true); setError(""); setProgress(0);
+    setBusy(true); setError(""); setSummary(undefined); setProgress(0); setPhase("Preparando archivo");
     try {
-      const result = await addGeneralInformationDocuments(selectedFiles, selectedMetadata, setProgress, replace?.id);
+      const result = await addGeneralInformationDocuments(selectedFiles, selectedMetadata, (percent, stage) => { setProgress(percent); setPhase(stage); }, replace?.id);
       setSummary({ success: result.successCount, failed: result.failureCount, batch: result.batchCode });
-      if (!result.failureCount) await onComplete(`Carga terminada: ${result.successCount} exitosos · ${result.batchCode}.`);
+      if (!result.failureCount) await onComplete(`Carga completada: ${result.successCount} exitosos · ${result.batchCode}.`);
       else {
+        setError(result.results.filter(item => !item.ok).map(item => selectedFiles[item.index].name + ": " + (item.error === "DUPLICATE" ? "Documento duplicado. Reintentar autoriza conservar ambos." : item.error)).join(" · "));
         const failedIndexes = result.results.filter((item) => !item.ok).map((item) => item.index);
         setFiles(failedIndexes.map((index) => selectedFiles[index]));
         setMetadata(failedIndexes.map((index) => ({ ...selectedMetadata[index], allowDuplicate: result.results.find((item) => item.index === index)?.error === "DUPLICATE" })));
       }
     } catch (uploadError) {
+      setPhase("Error de carga");
       setError(uploadError instanceof Error ? uploadError.message : "No fue posible cargar el lote.");
     } finally { setBusy(false); }
   }
 
-  return <div className={styles.backdrop} role="presentation" onMouseDown={onClose}><section className={styles.dialog} role="dialog" aria-modal="true" aria-label="Carga documental" onMouseDown={(event) => event.stopPropagation()}><header><div><UploadCloud size={19} /><span><strong>{mode === "bulk" ? "Carga masiva" : mode === "replace" ? `Reemplazar ${replace?.name}` : "Cargar documento"}</strong><small>Revisa metadata y destino antes de cargar.</small></span></div><button type="button" onClick={onClose}><X size={18} /></button></header>
-    <label className={styles.dropZone} onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); chooseFiles(Array.from(event.dataTransfer.files)); }}><UploadCloud size={28} /><strong>Selecciona o arrastra {mode === "bulk" ? "varios archivos" : "un archivo"}</strong><span>PDF, Office, imágenes o TXT · máximo 50 MB por archivo</span><input multiple={mode === "bulk"} type="file" onChange={(event) => chooseFiles(Array.from(event.target.files || []))} /></label>
+  return <div className={styles.backdrop} role="presentation" onMouseDown={busy ? undefined : onClose}><section className={styles.dialog} role="dialog" aria-modal="true" aria-label="Carga documental" onMouseDown={(event) => event.stopPropagation()}><header><div><UploadCloud size={19} /><span><strong>{mode === "bulk" ? "Carga masiva" : mode === "replace" ? `Reemplazar ${replace?.name}` : "Cargar documento"}</strong><small>Revisa metadata y destino antes de cargar.</small></span></div><button type="button" disabled={busy} onClick={onClose}><X size={18} /></button></header>
+    <label className={styles.dropZone} onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); chooseFiles(Array.from(event.dataTransfer.files)); }}><UploadCloud size={28} /><strong>Selecciona o arrastra {mode === "bulk" ? "varios archivos" : "un archivo"}</strong><span>PDF, Office, imágenes o TXT · límite por archivo según Storage</span><input multiple={mode === "bulk"} type="file" onChange={(event) => chooseFiles(Array.from(event.target.files || []))} /></label>
     {mode === "bulk" && files.length ? <div className={styles.bulkTools}><select aria-label="Aplicar carpeta a todos" defaultValue="" onChange={(event) => event.target.value && applyToAll({ folderId: event.target.value })}><option value="">Aplicar carpeta a todos</option>{folders.map((folder) => <option key={folder.id} value={folder.id}>{folder.name}</option>)}</select><button type="button" onClick={() => applyToAll({ referenceType: "internal" })}>Todos internos</button><button type="button" onClick={() => applyToAll({ referenceType: "external" })}>Todos externos</button><button type="button" onClick={() => applyToAll({ validityStatus: "current" })}>Todos vigentes</button><button type="button" onClick={() => applyToAll({ validityStatus: "not_current" })}>Todos no vigentes</button></div> : null}
     {files.length ? <div className={styles.reviewTable}>{files.map((file, index) => <div className={styles.reviewRow} key={`${file.name}-${index}`}><span title={file.name}>{file.name}</span><input aria-label={`Nombre ${file.name}`} value={metadata[index]?.name || ""} onChange={(event) => changeRow(index, { name: event.target.value })} /><select aria-label={`Referencia ${file.name}`} value={metadata[index]?.referenceType || "internal"} onChange={(event) => changeRow(index, { referenceType: event.target.value as GeneralInformationReference })}><option value="internal">Interno</option><option value="external">Externo</option></select><select aria-label={`Vigencia ${file.name}`} value={metadata[index]?.validityStatus || "current"} onChange={(event) => changeRow(index, { validityStatus: event.target.value as GeneralInformationValidity })}><option value="current">Vigente</option><option value="not_current">No vigente</option></select><select aria-label={`Carpeta ${file.name}`} value={metadata[index]?.folderId || ""} onChange={(event) => changeRow(index, { folderId: event.target.value })}><option value="">Selecciona carpeta</option>{folders.map((folder) => <option key={folder.id} value={folder.id}>{folder.name}</option>)}</select>{metadata[index]?.referenceType === "external" ? <input aria-label={`Origen ${file.name}`} placeholder="Origen externo" value={metadata[index]?.externalOrigin || ""} onChange={(event) => changeRow(index, { externalOrigin: event.target.value })} /> : <span />}
       <button className={styles.metadataButton} type="button" onClick={() => editOptionalMetadata(index)}>Detalles</button>
     </div>)}</div> : null}
-    {busy || progress ? <div className={styles.progress}><div><span style={{ width: `${progress}%` }} /></div><strong>{progress}%</strong><small>{busy ? `Cargando ${files.length} documento(s)…` : "Carga terminada"}</small></div> : null}
-    {summary ? <div className={summary.failed ? "form-error" : "form-success"}>Carga terminada: {summary.success} exitosos · {summary.failed} fallidos · {summary.batch}</div> : null}
+    {phase ? <div className={styles.progress}><div><span style={{ width: `${progress}%` }} /></div><strong>{progress}%</strong><small>{phase}</small></div> : null}
+    {summary ? <div className={summary.failed ? "form-error" : "form-success"}>{summary.failed ? "Error de carga" : "Carga completada"}: {summary.success} exitosos · {summary.failed} fallidos · {summary.batch}</div> : null}
     {error ? <div className="form-error" role="alert">{error}</div> : null}
     <footer><button className="button button-secondary" disabled={busy} type="button" onClick={onClose}>Cancelar</button><button className="button button-primary" disabled={busy || !files.length} type="button" onClick={() => void submit()}>{summary?.failed ? <><RefreshCw size={15} /> Reintentar fallidos</> : <><Upload size={15} /> Cargar {files.length || ""}</>}</button></footer>
   </section></div>;

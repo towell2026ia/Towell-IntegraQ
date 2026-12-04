@@ -480,7 +480,7 @@ function CreateFormDialog({
 
   return (
     <div className="form-structure-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-      <form className="form-create-dialog" onSubmit={(event) => {
+      <form className="form-create-dialog" role="dialog" aria-modal="true" onSubmit={(event) => {
         event.preventDefault();
         const createdAt = new Date().toISOString();
         onCreate(createDraftAppForm({ id: `FORM-${Date.now()}`, registrationNumber, name, processId, createdAt }));

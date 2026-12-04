@@ -92,7 +92,6 @@ const allowedExtensions = new Set([
   "png", "jpg", "jpeg", "webp", "gif", "txt",
 ]);
 
-export const GENERAL_INFORMATION_MAX_FILE_SIZE = 50 * 1024 * 1024;
 export const GENERAL_INFORMATION_MAX_BATCH_FILES = 50;
 
 export function canViewGeneralInformation(session: ActiveSession | null) {
@@ -107,10 +106,11 @@ export function canDownloadGeneralInformation(session: ActiveSession | null) {
   return canManageGeneralInformation(session);
 }
 
-export function validateGeneralInformationFile(file: Pick<File, "name" | "size">) {
+export function validateGeneralInformationFile(file: Pick<File, "name" | "size">, limit?: number | null) {
   const extension = file.name.split(".").at(-1)?.toLocaleLowerCase("en-US") ?? "";
-  if (!file.size || file.size > GENERAL_INFORMATION_MAX_FILE_SIZE) {
-    return "El archivo debe pesar entre 1 byte y 50 MB.";
+  if (!Number.isSafeInteger(file.size) || file.size <= 0) return "Selecciona un archivo de al menos 1 byte.";
+  if (limit && file.size > limit) {
+    return "El límite por archivo es " + (limit / 1024 / 1024) + " MB.";
   }
   if (!allowedExtensions.has(extension)) {
     return "Formato no compatible. Usa PDF, Office, imagen o TXT.";

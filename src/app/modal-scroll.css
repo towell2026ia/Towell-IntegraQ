@@ -1,0 +1,16 @@
+/* Keep the document's scroll offset while any modal, including a nested one, is open. */
+html:has(:is([role="dialog"], dialog[open]):not([hidden])),
+body:has(:is([role="dialog"], dialog[open]):not([hidden])) {
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+:is([role="dialog"], dialog[open]):not([hidden]) {
+  max-block-size: min(94dvh, calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom)));
+  max-inline-size: 100%;
+  min-block-size: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+:is([role="dialog"], dialog[open]) :is(header, footer) {
+  flex-shrink: 0;
+}

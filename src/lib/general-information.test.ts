@@ -58,7 +58,7 @@ describe("general information policy", () => {
     expect(validateGeneralInformationFile({ name: "manual.pdf", size: 1024 })).toBeNull();
     expect(validateGeneralInformationFile({ name: "presentacion.pptx", size: 1024 })).toBeNull();
     expect(validateGeneralInformationFile({ name: "script.exe", size: 1024 })).toMatch(/formato/i);
-    expect(validateGeneralInformationFile({ name: "vacio.txt", size: 0 })).toMatch(/50 MB/i);
-    expect(validateGeneralInformationFile({ name: "enorme.pdf", size: 50 * 1024 * 1024 + 1 })).toMatch(/50 MB/i);
+    expect(validateGeneralInformationFile({ name: "vacio.txt", size: 0 })).toMatch(/1 byte/i);
+    expect(validateGeneralInformationFile({ name: "enorme.pdf", size: 50 * 1024 * 1024 + 1 },50 * 1024 * 1024)).toMatch(/50 MB/i);
   });
 });

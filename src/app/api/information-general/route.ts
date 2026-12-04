@@ -1,10 +1,8 @@
-import { createHash, randomUUID } from "node:crypto";
+import { generalUploadCommand } from "@/lib/general-information-upload-server";
 
 import { NextResponse } from "next/server";
 
 import {
-  GENERAL_INFORMATION_MAX_BATCH_FILES,
-  validateGeneralInformationFile,
   validateGeneralInformationMetadata,
   type GeneralInformationDocumentInput,
 } from "@/lib/general-information";
@@ -14,7 +12,6 @@ import {
   mapGeneralInformationDocument,
   mapGeneralInformationFolder,
   requireGeneralInformationActor,
-  safeGeneralInformationObjectName,
 } from "@/lib/general-information-server";
 import { createAdminClient } from "@/lib/supabase/admin";
 
@@ -110,9 +107,10 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   try {
     const actor = await requireGeneralInformationActor(true);
-    const contentType = request.headers.get("content-type") || "";
-    if (contentType.includes("multipart/form-data")) return uploadDocuments(request, actor);
     const body = await request.json().catch(() => null) as Record<string, unknown> | null;
+    if (body && ["resumeUpload","prepareUpload","registerUpload","uploadFailed"].includes(String(body.action))) {
+      return NextResponse.json(await generalUploadCommand(actor,body));
+    }
     if (!body || body.action !== "createFolder" || typeof body.name !== "string" || !body.name.trim()) {
       throw new GeneralInformationApiError("Datos de carpeta inválidos.", 400);
     }
@@ -205,133 +203,6 @@ export async function PATCH(request: Request) {
     const response = generalInformationErrorResponse(error);
     return NextResponse.json({ error: response.message }, { status: response.status });
   }
-}
-
-async function uploadDocuments(request: Request, actor: { id: string; workspaceId: string }) {
-  const form = await request.formData();
-  const files = form.getAll("files").filter((item): item is File => item instanceof File);
-  if (!files.length || files.length > GENERAL_INFORMATION_MAX_BATCH_FILES) {
-    throw new GeneralInformationApiError(`Selecciona entre 1 y ${GENERAL_INFORMATION_MAX_BATCH_FILES} archivos.`, 400);
-  }
-  let manifest: GeneralInformationDocumentInput[];
-  try {
-    manifest = JSON.parse(String(form.get("manifest") || "[]")) as GeneralInformationDocumentInput[];
-  } catch {
-    throw new GeneralInformationApiError("La metadata del lote no es válida.", 400);
-  }
-  if (!Array.isArray(manifest) || manifest.length !== files.length) {
-    throw new GeneralInformationApiError("Cada archivo requiere metadata.", 400);
-  }
-  const admin = createAdminClient();
-  const folderIds = [...new Set(manifest.map((item) => item.folderId))];
-  await Promise.all(folderIds.map((folderId) => requireFolder(admin, folderId, actor.workspaceId)));
-  const replaceDocumentId = String(form.get("replaceDocumentId") || "") || null;
-  if (replaceDocumentId && files.length !== 1) throw new GeneralInformationApiError("El reemplazo admite un archivo por operación.", 400);
-  const batchCode = `${files.length > 1 ? "BULK" : "UPLOAD"}-${new Date().toISOString().replace(/[-:TZ.]/g, "").slice(0, 14)}-${randomUUID().slice(0, 4).toUpperCase()}`;
-  const batch = await admin.from("document_upload_batches").insert({
-    batch_code: batchCode,
-    workspace_id: actor.workspaceId,
-    folder_id: manifest.every((item) => item.folderId === manifest[0].folderId) ? manifest[0].folderId : null,
-    total_count: files.length,
-    created_by: actor.id,
-  }).select("id").single();
-  if (batch.error) throw batch.error;
-
-  const results: Array<{ index: number; ok: boolean; document?: ReturnType<typeof mapGeneralInformationDocument>; error?: string; existingDocumentId?: string }> = [];
-  for (let index = 0; index < files.length; index += 1) {
-    const file = files[index];
-    try {
-      const fileError = validateGeneralInformationFile(file);
-      if (fileError) throw new GeneralInformationApiError(fileError, 400);
-      const metadata = normalizeMetadata(manifest[index]);
-      const bytes = Buffer.from(await file.arrayBuffer());
-      const sha256 = createHash("sha256").update(bytes).digest("hex");
-      const candidates = await admin.from("file_objects")
-        .select("id,sha256,original_name,size_bytes")
-        .eq("workspace_id", actor.workspaceId)
-        .eq("folder_id", metadata.folderId)
-        .eq("resource_type", "general_information_document")
-        .eq("is_current", true)
-        .is("deleted_at", null);
-      if (candidates.error) throw candidates.error;
-      const duplicate = (candidates.data ?? []).find((candidate) =>
-        candidate.sha256 === sha256 || (candidate.original_name === file.name && Number(candidate.size_bytes) === file.size));
-      if (duplicate && !metadata.allowDuplicate && duplicate.id !== replaceDocumentId) {
-        results.push({ index, ok: false, error: "DUPLICATE", existingDocumentId: duplicate.id });
-        continue;
-      }
-
-      let previous: Record<string, unknown> | null = null;
-      if (replaceDocumentId) previous = await requireDocument(admin, replaceDocumentId, actor.workspaceId);
-      const documentId = randomUUID();
-      const objectPath = `${actor.workspaceId}/information-general/${metadata.folderId}/${documentId}/${safeGeneralInformationObjectName(file.name)}`;
-      const stored = await admin.storage.from("integraq-private").upload(objectPath, bytes, {
-        cacheControl: "3600",
-        contentType: file.type || "application/octet-stream",
-        upsert: false,
-      });
-      if (stored.error) throw stored.error;
-      if (previous) {
-        const previousUpdate = await admin.from("file_objects").update({ is_current: false, updated_by: actor.id }).eq("id", previous.id);
-        if (previousUpdate.error) {
-          await admin.storage.from("integraq-private").remove([objectPath]);
-          throw previousUpdate.error;
-        }
-      }
-      const inserted = await admin.from("file_objects").insert({
-        id: documentId,
-        bucket_id: "integraq-private",
-        object_path: objectPath,
-        original_name: file.name,
-        mime_type: file.type || "application/octet-stream",
-        size_bytes: file.size,
-        sha256,
-        module_id: "documents",
-        audience: "internal",
-        resource_type: "general_information_document",
-        resource_id: documentId,
-        resource_key: documentId,
-        category: "information-general",
-        uploaded_by: actor.id,
-        workspace_id: actor.workspaceId,
-        batch_id: batch.data.id,
-        version: previous ? Number(previous.version || 1) + 1 : 1,
-        is_current: true,
-        replaces_file_id: previous?.id ?? null,
-        preview_status: file.type === "application/pdf" || file.type.startsWith("image/") ? "not_required" : "pending",
-        ...metadataToRow(metadata, actor.id),
-      }).select(documentSelect).single();
-      if (inserted.error) {
-        if (previous) await admin.from("file_objects").update({ is_current: true, updated_by: actor.id }).eq("id", previous.id);
-        await admin.storage.from("integraq-private").remove([objectPath]);
-        throw inserted.error;
-      }
-      results.push({ index, ok: true, document: mapGeneralInformationDocument(inserted.data as unknown as Record<string, unknown>) });
-    } catch (fileError) {
-      results.push({ index, ok: false, error: fileError instanceof Error ? fileError.message : "UPLOAD_FAILED" });
-    }
-  }
-  const successCount = results.filter((result) => result.ok).length;
-  const failureCount = results.length - successCount;
-  const status = successCount === 0 ? "failed" : failureCount ? "partial" : "completed";
-  const batchUpdate = await admin.from("document_upload_batches").update({
-    success_count: successCount,
-    failure_count: failureCount,
-    status,
-    failures: results.filter((result) => !result.ok).map(({ index, error, existingDocumentId }) => ({ index, error, existingDocumentId })),
-    completed_at: new Date().toISOString(),
-  }).eq("id", batch.data.id);
-  if (batchUpdate.error) throw batchUpdate.error;
-  if (files.length > 1) {
-    await admin.from("audit_log").insert({
-      actor_id: actor.id,
-      action: "BULK_UPLOAD",
-      resource_type: "document_upload_batch",
-      resource_id: batch.data.id,
-      metadata: { workspace_id: actor.workspaceId, batch_code: batchCode, total: files.length, success: successCount, failed: failureCount },
-    });
-  }
-  return NextResponse.json({ batchId: batch.data.id, batchCode, successCount, failureCount, results }, { status: 201 });
 }
 
 function normalizeMetadata(input: GeneralInformationDocumentInput) {

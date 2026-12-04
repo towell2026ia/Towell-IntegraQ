@@ -1,4 +1,5 @@
 "use client";
+import { sendFileForm } from "@/lib/repositories/direct-storage-upload";
 import { CustomerA3Detail } from "./customer-a3-detail";
 import { readCustomerLink } from "@/lib/customer-portal-link-client";
 import { SupplierEvidenceList } from "./supplier-evidence-list";
@@ -102,7 +103,7 @@ function PublicationLibrary({general, initialCustomerId, session}: {general: boo
   const upload = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault(); if (!recipient || loadedCustomer !== customerId) return; const form = event.currentTarget; const data = new FormData(form); if (general) data.set("scope","general"); else data.set("customerId", customerId); if (versionParent) data.set("previousPublicationId", versionParent.id);
     setBusy(true); setError(""); setMessage("");
-    try { const response = await fetch("/api/customer-portal/admin/documents", { method: "POST", body: data }); const body = await response.json() as { error?: string };
+    try { const response = await sendFileForm("/api/customer-portal/admin/documents", data); const body = await response.json() as { error?: string };
       if (!response.ok) { if ([403,503].includes(response.status)) reload(); throw new Error(body.error || "No fue posible cargar el documento."); } form.reset(); setVersionParent(null); reload(); setMessage("Documento cargado en privado como borrador. Aún no es visible para el cliente.");
     } catch (cause) { setError(cause instanceof Error ? cause.message : "No fue posible cargar el documento."); } finally { setBusy(false); }
   };

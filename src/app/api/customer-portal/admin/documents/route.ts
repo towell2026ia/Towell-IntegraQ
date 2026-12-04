@@ -1,3 +1,4 @@
+import { readUploadRequest, scopedUploadId, signScopedUpload, verifyScopedUpload } from "@/lib/scoped-direct-upload-server";
 import { createHash, randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
 import { resolveCustomerPortalActor } from "@/lib/customer-portal-server";
@@ -62,16 +63,13 @@ export async function POST(request: Request) {
   let uploadedPath: string | undefined;
   try {
     const actor = await requirePortalAdministrator();
-    const form = await request.formData();
-    const file = form.get("file");
+    const {form,file,direct} = await readUploadRequest(request);
     const customerId = String(form.get("customerId") ?? "");
     const name = String(form.get("name") ?? "").trim();
     const description = String(form.get("description") ?? "").trim();
-    if (!(file instanceof File) || !name || file.size <= 0 || file.size > maxBytes || file.type !== "application/pdf") {
+    if (!file || !name || file.size <= 0 || file.size > maxBytes || file.type !== "application/pdf") {
       return NextResponse.json({ error: "Selecciona un PDF válido de hasta 25 MB y proporciona su nombre." }, { status: 400 });
     }
-    const bytes = Buffer.from(await file.arrayBuffer());
-    if (bytes.subarray(0, 5).toString("ascii") !== "%PDF-") return NextResponse.json({ error: "El contenido no corresponde a un PDF válido." }, { status: 400 });
     const db = createAdminClient();
     const scope = form.get("scope") ?? "individual";
     const general = scope === "general";
@@ -81,11 +79,27 @@ export async function POST(request: Request) {
       .eq("owning_organization_id", actor.workspaceId).eq("active", true).maybeSingle();
     if (customer.error || !customer.data) return NextResponse.json({ error: "Cliente no autorizado." }, { status: 404 });
     }
-    const id = randomUUID();
+    const id = direct ? scopedUploadId(actor.id,actor.workspaceId,customerId,scope.toString(),direct.id,direct.sha256) : randomUUID();
     const objectPath = `customer-portal/${actor.workspaceId}/${general ? "general" : customerId}/${id}.pdf`;
+    if(direct?.step==="prepare") return signScopedUpload(objectPath);
+    const bytes=direct ? await verifyScopedUpload(objectPath,file.size,direct.sha256) : Buffer.from(await (file as File).arrayBuffer());
+    if (bytes.subarray(0, 5).toString("ascii") !== "%PDF-") return NextResponse.json({ error: "El contenido no corresponde a un PDF válido." }, { status: 400 });
     const sha256 = createHash("sha256").update(bytes).digest("hex");
+    if(!direct){
     const upload = await db.storage.from("integraq-private").upload(objectPath, bytes, { contentType: "application/pdf", upsert: false });
     if (upload.error) throw upload.error;
+    }
+    if(direct){
+      const existing=await db.from("file_objects").select("id").eq("workspace_id",actor.workspaceId)
+        .eq("uploaded_by",actor.id).eq("resource_type","customer_portal_document").eq("object_path",objectPath).maybeSingle();
+      if(existing.error) throw existing.error;
+      if(existing.data){
+        const publication=await db.from("customer_portal_document_publications").select("id,status,version")
+          .eq("workspace_id",actor.workspaceId).eq("file_id",existing.data.id).single();
+        if(publication.error) throw publication.error;
+        return NextResponse.json({publication:publication.data});
+      }
+    }
     const result = await db.rpc(general ? "iq_customer_portal_document_record_scoped" : "iq_customer_portal_document_record", {
       ...(general ? {p_scope:"general"} : {}),
       p_actor_id: actor.id, p_workspace_id: actor.workspaceId, p_customer_id: general ? null : customerId, p_object_path: objectPath,
@@ -96,7 +110,7 @@ export async function POST(request: Request) {
     if (result.error) {
       // A PostgreSQL error confirms the transaction rolled back. A transport
       // failure can arrive after commit, so keep the private object in that case.
-      if (/^[0-9A-Z]{5}$/.test(result.error.code ?? "")) uploadedPath = objectPath;
+      if (!direct && /^[0-9A-Z]{5}$/.test(result.error.code ?? "")) uploadedPath = objectPath;
       throw result.error;
     }
     return NextResponse.json({ publication: result.data }, { status: 201, headers: { "Cache-Control": "private, no-store" } });

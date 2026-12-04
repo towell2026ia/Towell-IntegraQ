@@ -10,6 +10,7 @@ import {
   getGeneralInformationFileUrl,
   patchGeneralInformation,
   uploadGeneralInformation,
+  type UploadPhase,
 } from "@/lib/repositories/general-information-repository";
 
 export { fetchGeneralInformation, getGeneralInformationFileUrl, patchGeneralInformation };
@@ -26,7 +27,7 @@ export async function addGeneralInformationFolder(input: {
 export async function addGeneralInformationDocuments(
   files: File[],
   metadata: GeneralInformationDocumentInput[],
-  onProgress?: (percent: number) => void,
+  onProgress?: (percent: number, phase: UploadPhase) => void,
   replaceDocumentId?: string,
 ) {
   if (!files.length || files.length > GENERAL_INFORMATION_MAX_BATCH_FILES || files.length !== metadata.length) {

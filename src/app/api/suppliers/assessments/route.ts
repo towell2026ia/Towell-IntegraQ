@@ -1,3 +1,4 @@
+import { readUploadRequest, scopedUploadId, signScopedUpload, verifyScopedUpload } from "@/lib/scoped-direct-upload-server";
 import { mayReadSupplier } from "@/lib/rncp/read-access";
 import { createHash } from "node:crypto";
 
@@ -59,8 +60,9 @@ export async function POST(request: Request) {
   if (!session) return NextResponse.json({ error: "Sesión no válida." }, { status: 401 });
   if (!canPerformModuleAction(session, "suppliers", "update")) return NextResponse.json({ error: "No tienes permiso para registrar evaluaciones." }, { status: 403 });
   if (!session.authUserId) return NextResponse.json({ error: "Sesión no válida." }, { status: 401 });
-  const form = await request.formData().catch(() => null);
-  if (!form) return NextResponse.json({ error: "Solicitud de evaluación no válida." }, { status: 400 });
+  const payload = await readUploadRequest(request).catch(() => null);
+  if (!payload) return NextResponse.json({ error: "Solicitud de evaluación no válida." }, { status: 400 });
+  const {form,file,direct}=payload;
   const supplierId = String(form.get("supplierId") ?? "");
   const siteId = String(form.get("siteId") ?? "") || null;
   const assessmentType = String(form.get("assessmentType") ?? "") as SupplierAssessmentType;
@@ -69,10 +71,10 @@ export async function POST(request: Request) {
   const scoreText = String(form.get("score") ?? "").trim();
   const score = scoreText ? Number(scoreText) : null;
   const portalVisible = String(form.get("portalVisible")) === "true";
-  const file = form.get("file");
+
   if (!supplierId || !/^\d{4}-\d{2}-\d{2}$/.test(assessmentDate) || !allowedTypes.has(assessmentType)) return NextResponse.json({ error: "Completa proveedor, tipo y fecha." }, { status: 400 });
   if (score !== null && (!Number.isFinite(score) || score < 0 || score > 100)) return NextResponse.json({ error: "La puntuación debe estar entre 0 y 100." }, { status: 400 });
-  if (file !== null && (!(file instanceof File) || !file.size)) return NextResponse.json({ error: "Selecciona un archivo válido." }, { status: 400 });
+  if (file !== null && (!file.size)) return NextResponse.json({ error: "Selecciona un archivo válido." }, { status: 400 });
   const admin = createAdminClient();
   const [companyResult, siteResult] = await Promise.all([
     admin.from("organizations").select("id,code,name,kind,active").eq("id", supplierId).eq("kind", "supplier").eq("active", true).maybeSingle(),
@@ -81,33 +83,45 @@ export async function POST(request: Request) {
   if (companyResult.error || !companyResult.data) return NextResponse.json({ error: "Selecciona un proveedor activo." }, { status: 400 });
   if (siteId && (siteResult.error || !siteResult.data)) return NextResponse.json({ error: "La sucursal no pertenece al proveedor seleccionado." }, { status: 400 });
 
-  const assessmentId = crypto.randomUUID();
+  const assessmentId = direct ? scopedUploadId(session.authUserId,supplierId,siteId??"",assessmentType,assessmentDate,direct.id,direct.sha256) : crypto.randomUUID();
   let sourceFileId: string | null = null;
   let objectPath = "";
-  if (file instanceof File) {
+  if (file) {
     const policy = await admin.from("file_upload_policies").select("max_size_bytes,allowed_mime_types").eq("resource_type", resourceType).maybeSingle();
     if (policy.error || !policy.data) return NextResponse.json({ error: "La política de carga no está disponible." }, { status: 503 });
     const extension = file.name.split(".").pop()?.toLocaleLowerCase("en-US") ?? "";
     const mimeType = extensionMime[extension];
     if (!mimeType || !policy.data.allowed_mime_types.includes(mimeType)) return NextResponse.json({ error: "Formato no permitido. Usa XLSX, XLS o CSV." }, { status: 400 });
     if (file.size > policy.data.max_size_bytes) return NextResponse.json({ error: `El archivo supera el máximo de ${formatMegabytes(policy.data.max_size_bytes)} MB.` }, { status: 400 });
-    const bytes = new Uint8Array(await file.arrayBuffer());
-    sourceFileId = crypto.randomUUID();
+    sourceFileId = direct ? scopedUploadId(assessmentId,"source") : crypto.randomUUID();
     objectPath = `${session.authUserId}/supplier-assessments/${assessmentId}/${sourceFileId}/${safeName(file.name)}`;
+    if(direct?.step==="prepare") return signScopedUpload(objectPath);
+    const bytes=direct ? await verifyScopedUpload(objectPath,file.size,direct.sha256) : new Uint8Array(await (file as File).arrayBuffer());
+    if(!direct){
     const uploaded = await admin.storage.from(privateBucket).upload(objectPath, bytes, { contentType: mimeType, cacheControl: "3600", upsert: false });
     if (uploaded.error) return NextResponse.json({ error: "No fue posible cargar el archivo de evaluación." }, { status: 500 });
-    const insertedFile = await admin.from("file_objects").insert({ id: sourceFileId, bucket_id: privateBucket, object_path: objectPath, original_name: file.name, mime_type: mimeType, size_bytes: file.size, sha256: createHash("sha256").update(bytes).digest("hex"), module_id: "suppliers", external_organization_id: supplierId, external_site_id: siteId, audience: portalVisible ? "supplier" : "internal", resource_type: resourceType, resource_id: assessmentId, resource_key: companyResult.data.code, category: `supplier-assessment:${sourceFileId}`, uploaded_by: session.authUserId, preview_status: "pending" }).select("id").single();
-    if (insertedFile.error) { await admin.storage.from(privateBucket).remove([objectPath]); return NextResponse.json({ error: "No fue posible registrar el archivo de evaluación." }, { status: 500 }); }
+    }
+    const row={ id: sourceFileId, bucket_id: privateBucket, object_path: objectPath, original_name: file.name, mime_type: mimeType, size_bytes: file.size, sha256: createHash("sha256").update(bytes).digest("hex"), module_id: "suppliers", external_organization_id: supplierId, external_site_id: siteId, audience: portalVisible ? "supplier" : "internal", resource_type: resourceType, resource_id: assessmentId, resource_key: companyResult.data.code, category: `supplier-assessment:${sourceFileId}`, uploaded_by: session.authUserId, preview_status: "pending" };
+    const table=admin.from("file_objects");
+    const insertedFile=await (direct ? table.upsert(row,{onConflict:"id",ignoreDuplicates:true}) : table.insert(row));
+    if (insertedFile.error) { if(!direct) await admin.storage.from(privateBucket).remove([objectPath]); return NextResponse.json({ error: "No fue posible registrar el archivo de evaluación." }, { status: 500 }); }
   }
 
-  const inserted = await admin.from("supplier_assessments").insert({ id: assessmentId, supplier_id: supplierId, site_id: siteId, assessment_type: assessmentType, assessment_date: assessmentDate, evaluator_name: text(form, "evaluatorName"), score, classification: text(form, "classification"), observations: text(form, "observations"), source_file_id: sourceFileId, portal_visible: portalVisible, created_by: session.authUserId, updated_by: session.authUserId }).select("id,supplier_id,site_id,assessment_type,assessment_date,evaluator_name,score,classification,observations,source_file_id,portal_visible,created_at").single();
-  if (inserted.error || !inserted.data) {
-    if (sourceFileId) await admin.from("file_objects").delete().eq("id", sourceFileId);
-    if (objectPath) await admin.storage.from(privateBucket).remove([objectPath]);
+  const row={ id: assessmentId, supplier_id: supplierId, site_id: siteId, assessment_type: assessmentType, assessment_date: assessmentDate, evaluator_name: text(form, "evaluatorName"), score, classification: text(form, "classification"), observations: text(form, "observations"), source_file_id: sourceFileId, portal_visible: portalVisible, created_by: session.authUserId, updated_by: session.authUserId };
+    const table=admin.from("supplier_assessments");
+    const inserted=await (direct ? table.upsert(row,{onConflict:"id",ignoreDuplicates:true}) : table.insert(row)).select("id,supplier_id,site_id,assessment_type,assessment_date,evaluator_name,score,classification,observations,source_file_id,portal_visible,created_at").single();
+  let assessment=inserted.data;
+  if (direct && !assessment) {
+    const existing=await admin.from("supplier_assessments").select("*").eq("id",assessmentId).eq("created_by",session.authUserId).eq("source_file_id",sourceFileId).maybeSingle();
+    if(existing.data) assessment=existing.data;
+  }
+  if (!assessment) {
+    if (!direct && sourceFileId) await admin.from("file_objects").delete().eq("id", sourceFileId);
+    if (!direct && objectPath) await admin.storage.from(privateBucket).remove([objectPath]);
     return NextResponse.json({ error: "No fue posible registrar la evaluación." }, { status: 500 });
   }
-  const sourceFile = sourceFileId && file instanceof File ? new Map([[sourceFileId, { id: sourceFileId, original_name: file.name, mime_type: extensionMime[file.name.split(".").pop()?.toLocaleLowerCase("en-US") ?? ""], size_bytes: file.size }]]) : new Map<string, FileRow>();
-  return NextResponse.json({ assessment: mapAssessment(inserted.data as AssessmentRow, new Map([[companyResult.data.id, companyResult.data as CompanyRow]]), new Map(siteResult.data ? [[siteResult.data.id, siteResult.data as SiteRow]] : []), sourceFile) }, { status: 201 });
+  const sourceFile = sourceFileId && file ? new Map([[sourceFileId, { id: sourceFileId, original_name: file.name, mime_type: extensionMime[file.name.split(".").pop()?.toLocaleLowerCase("en-US") ?? ""], size_bytes: file.size }]]) : new Map<string, FileRow>();
+  return NextResponse.json({ assessment: mapAssessment(assessment as AssessmentRow, new Map([[companyResult.data.id, companyResult.data as CompanyRow]]), new Map(siteResult.data ? [[siteResult.data.id, siteResult.data as SiteRow]] : []), sourceFile) }, { status: 201 });
 }
 
 function mapAssessment(row: AssessmentRow, companies: Map<string, CompanyRow>, sites: Map<string, SiteRow>, files: Map<string, FileRow>): SupplierAssessment {
