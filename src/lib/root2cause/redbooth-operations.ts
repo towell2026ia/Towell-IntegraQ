@@ -37,13 +37,13 @@ export function redboothOperations(access:string,tools?:RedboothTools) {
     if(!response.ok)throw new RedboothHttpError(response.status,path.split(/[/?]/,1)[0],await providerDetail(response));
     return response.json();
   }
-  async function list(path:string,params:Record<string,string|number>) {
+  async function list(path:string,params:Record<string,string|number>,complete?:(page:Row[])=>boolean) {
     const rows:Row[]=[];
     for(let page=1;page<=50;page++){
       const query=new URLSearchParams(Object.entries({...params,page,per_page:100}).map(([k,v])=>[k,String(v)]));
       const batch=await rest(path+"?"+query);
       if(!Array.isArray(batch))throw new Error("Listado incompleto de Redbooth.");
-      rows.push(...batch); if(batch.length<100)return rows;
+      rows.push(...batch); if(batch.length<100 || complete?.(batch))return rows;
     }
     throw new Error("Redbooth devolvió un listado demasiado extenso para comprobarlo.");
   }

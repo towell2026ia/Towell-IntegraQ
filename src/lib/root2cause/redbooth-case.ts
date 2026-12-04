@@ -6,6 +6,7 @@ import {ConnectionError} from "./redbooth-mcp-auth";
 import {linked,redboothOperations,syncEntity,hash} from "./redbooth-operations";
 import {ROOT2CAUSE_REDBOOTH_TARGET as target} from "./redbooth-target";
 import {resolveRedboothOwner} from "./redbooth";
+import {confirmedPdfInComment, syncOfficialPdf} from "./redbooth-pdf";
 
 const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 type Row=Record<string,unknown>;
@@ -36,18 +37,28 @@ export async function caseOperation(operation:string,body:Row,owner:string,acces
     const storedTitle=(item:string,source:string)=>{const link=item==="principal"?record:planRecords.get(item);return link?.task?.sourceTitle===source?link.task.displayTitle:undefined;};
     const titles=Object.fromEntries(plans.map(p=>[p.id,storedTitle(p.id,p.description)??p.description]));
     const mainTitle=storedTitle("principal",caseTitle)??caseTitle;
+    const fileResult=await db.from("file_objects").select("id,bucket_id,object_path,sha256,size_bytes,version,created_at")
+      .eq("workspace_id",org).eq("resource_type","root2cause_official_pdf").eq("resource_id",actionId).eq("is_current",true).is("deleted_at",null).maybeSingle();
+    const file=fileResult.data;
     if(operation==="progress"){
       const id=record?.task?.id;
       if(!id)return {titles,mainTitle,members,task:null,subtasks:[],files:[],state:record?.state??"pendiente"};
       const task=linked(await remote.task(id));
       const subtasks=(await remote.list("subtasks",{task_id:id})).map(row=>({...linked(row,id,"subtask"),name:string(row.name)}));
       const files=await remote.list("files",{project_id:target.projectId,target_type:"Task",target_id:id});
-      return {titles,mainTitle,members,task,subtasks,files:files.filter(f=>Number(f.project_id)===target.projectId).map(f=>({id:f.id,name:f.name})),state:record?.state};
+      const attachments=files.filter(f=>Number(f.project_id)===target.projectId).map(f=>({id:f.id,name:f.name}));
+      const upload=file ? await ledger.read("pdf-"+file.sha256) : null;
+      const pdfId=upload?.task?.id;
+      if(file && pdfId && !attachments.some(f=>Number(f.id)===pdfId)){
+        const pdf=await confirmedPdfInComment(remote,id,pdfId,action.folio,file.version,file.sha256,file.size_bytes);
+        if(pdf)attachments.push(pdf);
+      }
+      const allPlansPresent=plans.every(p=>subtasks.some(s=>s.id===planRecords.get(p.id)?.task?.id));
+      const pdfPresent=attachments.some(f=>Number(f.id)===pdfId);
+      const state=allPlansPresent && pdfPresent ? "confirmada" : "Sincronización parcial";
+      return {titles,mainTitle,members,task,subtasks,files:attachments,state};
     }
     if(!plans.length)throw new ConnectionError("El plan requiere al menos una acción correctiva.",422);
-    const fileResult=await db.from("file_objects").select("id,bucket_id,object_path,sha256,size_bytes,version")
-      .eq("workspace_id",org).eq("resource_type","root2cause_official_pdf").eq("resource_id",actionId).eq("is_current",true).is("deleted_at",null).maybeSingle();
-    const file=fileResult.data;
     if(fileResult.error||!file||file.bucket_id!=="integraq-private" || !/^[a-f0-9]{64}$/.test(file.sha256) ||
       file.object_path!=="root2cause-official-pdf/"+org+"/"+actionId+"/"+file.sha256+".pdf")throw new ConnectionError("Genera el PDF oficial vigente antes de sincronizar.",409);
     const download=await db.storage.from(file.bucket_id).download(file.object_path);
@@ -105,19 +116,8 @@ export async function caseOperation(operation:string,body:Row,owner:string,acces
       });
       subtasks.push(item);
     }
-    const name=action.folio+"-A3-V"+file.version+"-"+file.sha256+".pdf";
-    const pdf=await syncEntity(ledger,"pdf-"+file.sha256,file.sha256,async id=>{
-      const files=await remote.list("files",{project_id:target.projectId,target_type:"Task",target_id:parent.id});
-      const row=one(files.filter(r=>r.name===name && (!id||id===Number(r.id))&&Number(r.project_id)===target.projectId && Number(r.size)===bytes.length && !r.is_dir));
-      return row?linked(row,parent.id,"file"):undefined;
-    },async ()=>{
-      await remote.task(parent.id);
-      const form=new FormData();
-      form.set("project_id",String(target.projectId));form.set("target_type","Task");form.set("target_id",String(parent.id));
-      form.set("is_dir","false");form.set("name",name);form.set("backend","redbooth");form.set("asset",new Blob([new Uint8Array(bytes)],{type:"application/pdf"}),name);
-      await remote.rest("files","POST",form);
-    });
-    return {task:parent,subtasks,files:[{id:pdf.id,name}],members,state:"confirmada"};
+    const pdf=await syncOfficialPdf(remote,ledger,parent.id,action.folio,file.version,file.sha256,bytes,file.created_at);
+    return {task:parent,subtasks,files:[pdf],members,state:"confirmada"};
   }
   const runWithRest=()=>run(redboothOperations(access));
   if(operation==="progress") return runWithRest();

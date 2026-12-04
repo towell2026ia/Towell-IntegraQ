@@ -4,6 +4,7 @@ vi.mock("./redbooth-ledger",()=>({}));
 vi.mock("./redbooth-mcp-auth",()=>({ConnectionError:class extends Error{}}));
 vi.mock("./redbooth-mcp",()=>({listOfficialTools:async()=>[]}));
 import {syncEntity,linked} from "./redbooth-operations";
+import {syncOfficialPdf} from "./redbooth-pdf";
 const entity=linked({id:101,project_id:2233821,task_list_id:6673813,status:"open"});
 it("reuses a confirmed task and blocks a second create after an ambiguous provider response",async()=>{
   const last={state:"done",fingerprint:"v1",task:entity,updated_at:"2020-01-01"};
@@ -25,4 +26,25 @@ it("updates the linked ID and confirms it through an independent read",async()=>
 it("rejects a moved task or a subtask on another parent",()=>{
   expect(()=>linked({id:101,project_id:2233821,task_list_id:7})).toThrow();
   expect(()=>linked({id:201,task_id:100},101,"subtask")).toThrow();
+});
+
+it("recupera una carga anterior y vincula el mismo binario a la tarea una sola vez",async()=>{
+  const digest="a".repeat(64),name="AC-1-A3-V1-"+digest+".pdf";
+  const file={id:27,name,project_id:2233821,size:3,is_dir:false,backend:"redbooth",backend_id:"81"};
+  const states=new Map<string,unknown>([["pdf-"+digest,{state:"uncertain",updated_at:"2020-01-01",task:{retryable:false}}]]);
+  const ledger={read:async(k:string)=>states.get(k),claim:vi.fn(),audit:vi.fn(),
+    finish:async(k:string,_lease:unknown,ok:boolean,task:unknown)=>states.set(k,{state:ok?"done":"uncertain",fingerprint:digest,task})};
+  const comments:Record<string,unknown>[]=[];
+  const remote={task:vi.fn(),list:async(path:string,params:Record<string,unknown>)=>path==="files" && !params.target_id?[file]:path==="comments"?comments:[],
+    rest:vi.fn(async(path:string,method?:string,body?:Record<string,unknown>)=>{
+      if(path==="files/27")return file;
+      if(path==="comments" && method==="POST"){comments.push({...body,id:102,project_id:2233821});return comments[0];}
+      throw new Error("Operación inesperada");
+    })};
+  for(let i=0;i<2;i++){
+    await expect(syncOfficialPdf(remote as never,ledger as never,101,"AC-1",1,digest,Buffer.from("pdf"),"2026-12-04")).resolves.toEqual({id:27,name});
+  }
+  expect(comments).toHaveLength(1);
+  expect(comments[0]).toMatchObject({target_id:101,upload_ids:[81]});
+  expect(remote.rest.mock.calls.filter(([path])=>path==="files")).toHaveLength(0);
 });
