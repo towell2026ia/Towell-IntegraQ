@@ -227,7 +227,7 @@ function DraftEditor({onCancel,onComplete,session,initialClaim,onCustomerCatalog
   const [availableLocal, setAvailableLocal] = useState<CachedDraft[]>([]);
   const [claimEditorCatalog,setClaimEditorCatalog]=useState<ClaimsCatalog|null>(null);
   const [step, setStep] = useState(stored?.currentStep ?? 0);
-  const [initialDraft] = useState(() => editing ? normalizeDraft({
+  const [initialDraft,setInitialDraft] = useState(() => editing ? normalizeDraft({
     ...editing.a3, evidenceId:editing.a3?.evidenceId ?? editing.id, title:editing.a3?.descriptiveTitle ?? editing.title,
     problem:editing.problem, severity:editing.severity, area:editing.area, owner:editing.owner, dueDate:editing.dueDate,
     origin:editing.source==="customer"?"customer":editing.source==="internal"?"internal":"system",
@@ -343,7 +343,9 @@ function DraftEditor({onCancel,onComplete,session,initialClaim,onCustomerCatalog
       persistence.discard(item.id);
       setAvailableLocal(rows=>rows.filter(row=>row.draft.evidenceId!==item.id));
       if(draft.evidenceId===item.id){
-        setDraft(createInitialDraft(initialClaim));setDraftId(undefined);setDraftRevision(0);setStep(0);setReviews([]);setAiDraft(undefined);
+        const empty=createInitialDraft(initialClaim);
+        setInitialDraft(empty);setDraft(empty);setDraftId(undefined);setDraftRevision(0);setStep(0);setReviews([]);setAiDraft(undefined);
+        setSyncError(false);setCacheError("");persistence.dirty(false);
         setNewIdea("");setCauseInputs({workforce:"",machinery:"",method:"",material:"",environment:"",measurement:""});confirmedHash.current=undefined;setConfirmedSnapshot("");
       }
       await refreshSavedDrafts();
