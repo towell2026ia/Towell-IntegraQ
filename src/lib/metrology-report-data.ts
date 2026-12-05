@@ -78,7 +78,7 @@ export const lengthInspectionItems = ["Tope fijo", "Husillo", "Trinquete", "Fren
 export const inspectionLabels: Record<InspectionResult, string> = { accepted: "✓ Aceptable", not_accepted: "X No aceptable", na: "N/A No aplica" };
 
 export function getMetrologyReportTemplate(asset: MeasurementAsset): MetrologyReportTemplate {
-  if (asset.activity === "calibration") return "CALIBRATION";
+  if (asset.activity === "calibration" || asset.isReferenceStandard) return "CALIBRATION";
   const source = [asset.measurementCategory, asset.measurementType, asset.name].filter(Boolean).join(" ").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase("es");
   return /longitud|flexometro|cinta metrica|regla/.test(source) ? "F-CA-53" : "F-CA-51";
 }
@@ -96,10 +96,9 @@ export function normalizeMetrologyWorkspace(value: Partial<MetrologyWorkspaceSta
   };
 }
 
-export function buildReportIdentity(asset: MeasurementAsset, session: ActiveSession, template: MetrologyReportTemplate, completedAt: string, nextDueDate: string) {
-  const createdAt = new Date().toISOString();
+export function buildReportIdentity(asset: MeasurementAsset, session: ActiveSession, template: MetrologyReportTemplate, completedAt: string, nextDueDate: string, createdAt = new Date().toISOString(), id = crypto.randomUUID()) {
   return {
-    id: `MET-${asset.code}-${createdAt.replace(/\D/g, "").slice(0, 14)}`,
+    id: `MET-${asset.code}-${id}`,
     assetId: asset.id,
     assetCode: asset.code,
     template,
@@ -116,16 +115,36 @@ export function latestReportForAsset(reports: MetrologyReport[], assetId: string
   return reports.filter((report) => report.assetId === assetId).sort((a, b) => b.completedAt.localeCompare(a.completedAt) || b.createdAt.localeCompare(a.createdAt))[0];
 }
 
-export function calculateMetrologyNextDueDate(asset: MeasurementAsset, completedAt: string) {
+export function calculateMetrologyNextDueDate(asset: Pick<MeasurementAsset, "frequencyDays" | "frequencyMonths">, completedAt: string) {
+  if (!isMetrologyDate(completedAt)) return "";
+  const frequency = asset.frequencyDays ?? asset.frequencyMonths;
+  if (!Number.isInteger(frequency) || frequency < 1) return "";
   if (!asset.frequencyDays) {
     const completed = new Date(`${completedAt}T00:00:00Z`);
     const originalDay = completed.getUTCDate();
     const target = new Date(Date.UTC(completed.getUTCFullYear(), completed.getUTCMonth() + asset.frequencyMonths, 1));
     const lastDay = new Date(Date.UTC(target.getUTCFullYear(), target.getUTCMonth() + 1, 0)).getUTCDate();
     target.setUTCDate(Math.min(originalDay, lastDay));
-    return target.toISOString().slice(0, 10);
+    return Number.isFinite(target.getTime()) ? target.toISOString().slice(0, 10) : "";
   }
   const completed = new Date(`${completedAt}T00:00:00Z`);
   completed.setUTCDate(completed.getUTCDate() + asset.frequencyDays);
-  return completed.toISOString().slice(0, 10);
+  return Number.isFinite(completed.getTime()) ? completed.toISOString().slice(0, 10) : "";
+}
+
+export function isMetrologyDate(value: string) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(value + "T00:00:00Z");
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+
+export function formatMetrologyDate(value: string, dateStyle: "medium" | "long" = "medium") {
+  return isMetrologyDate(value)
+    ? new Intl.DateTimeFormat("es-MX", { dateStyle, timeZone: "UTC" }).format(new Date(value + "T00:00:00Z"))
+    : "Sin fecha";
+}
+
+export function publicReportForAsset(reports: MetrologyReport[], asset: MeasurementAsset) {
+  const external = asset.activity === "calibration" || asset.isReferenceStandard;
+  return latestReportForAsset(reports.filter(report => external ? report.template === "CALIBRATION" : report.template !== "CALIBRATION"), asset.id);
 }

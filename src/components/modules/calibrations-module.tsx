@@ -20,19 +20,19 @@ import {
 } from "lucide-react";
 import { type FormEvent, useEffect, useMemo, useState } from "react";
 
-import { calculateNextDueDate, getAssetDueStatus, toIsoDate } from "@/lib/domain";
+import { getAssetDueStatus, toIsoDate } from "@/lib/domain";
 import { getCurrentReferenceStandards, getVerificationReadiness } from "@/lib/metrology-data";
-import { latestReportForAsset, getMetrologyReportTemplate, getMetrologyTemplateName, type CalibrationValues, type MetrologyReport } from "@/lib/metrology-report-data";
-import { loadMetrologyWorkspace, saveMetrologyWorkspace } from "@/lib/metrology-workspace-storage";
+import { calculateMetrologyNextDueDate, formatMetrologyDate as formatDate, publicReportForAsset, getMetrologyReportTemplate, getMetrologyTemplateName, type MetrologyWorkspaceState, type CalibrationValues, type MetrologyReport } from "@/lib/metrology-report-data";
+import { loadMetrologyWorkspace, saveMetrologyAsset } from "@/lib/metrology-workspace-storage";
 import { canPerformModuleAction } from "@/lib/module-permissions";
 import type { ActiveSession } from "@/lib/session-data";
 import type { DueStatus, MeasurementActivity, MeasurementAsset } from "@/lib/types";
+import { MetrologyDialog } from "@/components/modules/metrology-dialog";
 import { MetrologyQrModal } from "@/components/modules/metrology-qr-modal";
 import { MetrologyReportForm } from "@/components/modules/metrology-report-form";
 import { MetrologyAssetManager } from "@/components/modules/metrology-asset-manager";
 
 interface CalibrationsModuleProps {
-  assets: MeasurementAsset[];
   focusId?: string;
   onAssetsChange: (assets: MeasurementAsset[]) => void;
   session: ActiveSession;
@@ -51,20 +51,21 @@ const dueLabels: Record<DueStatus, string> = {
   overdue: "Vencido",
 };
 
-export function CalibrationsModule({ assets, focusId, onAssetsChange, session }: CalibrationsModuleProps) {
+export function CalibrationsModule({ focusId, onAssetsChange, session }: CalibrationsModuleProps) {
   const today = toIsoDate(new Date());
-  const focusedAsset = assets.find((asset) => asset.id === focusId) ?? null;
-  const [query, setQuery] = useState(focusedAsset?.code ?? "");
+  const [workspace, setWorkspace] = useState<MetrologyWorkspaceState>({ assets: [], reports: [] });
+  const { assets, reports } = workspace;
+  const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
   const [scopeFilter, setScopeFilter] = useState<ScopeFilter>("all");
-  const [selectedAsset, setSelectedAsset] = useState<MeasurementAsset | null>(focusedAsset);
+  const [selectedAsset, setSelectedAsset] = useState<MeasurementAsset | null>(null);
   const [isCreateOpen, setCreateOpen] = useState(false);
   const [isManagerOpen, setManagerOpen] = useState(false);
-  const [formAssetId, setFormAssetId] = useState(focusedAsset?.id ?? assets.find((asset) => !asset.isReferenceStandard)?.id ?? assets[0]?.id ?? "");
+  const [formAssetId, setFormAssetId] = useState(focusId ?? "");
   const [qrAsset, setQrAsset] = useState<MeasurementAsset | null>(null);
-  const [reports, setReports] = useState<MetrologyReport[]>([]);
   const [serverConnected, setServerConnected] = useState(false);
   const [workspaceError, setWorkspaceError] = useState("");
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const canExecute = canPerformModuleAction(session, "calibrations", "update");
   const canManageAssets = canPerformModuleAction(session, "calibrations", "manage");
 
@@ -73,12 +74,15 @@ export function CalibrationsModule({ assets, focusId, onAssetsChange, session }:
     void loadMetrologyWorkspace().then(({ workspace }) => {
       if (!active) return;
       onAssetsChange(workspace.assets);
-      setReports(workspace.reports);
+      setWorkspace(workspace);
+      if (focusId) setQuery(workspace.assets.find(asset => asset.id === focusId)?.code ?? "");
+      setSelectedAsset(workspace.assets.find(asset => asset.id === focusId) ?? null);
+      setWorkspaceError("");
       setServerConnected(true);
       setFormAssetId((current) => workspace.assets.some((asset) => asset.id === current) ? current : workspace.assets.find((asset) => !asset.isReferenceStandard)?.id ?? workspace.assets[0]?.id ?? "");
     }).catch((error) => { if (active) setWorkspaceError(error instanceof Error ? error.message : "No fue posible conectar el expediente."); });
     return () => { active = false; };
-  }, [onAssetsChange]);
+  }, [onAssetsChange, focusId, loadAttempt]);
 
   const referenceStandards = useMemo(() => assets.filter((asset) => asset.isReferenceStandard), [assets]);
   const currentStandards = useMemo(() => getCurrentReferenceStandards(assets, today), [assets, today]);
@@ -123,41 +127,44 @@ export function CalibrationsModule({ assets, focusId, onAssetsChange, session }:
   }), [assets, currentStandards.length, referenceStandards.length, today]);
 
   const formAsset = assets.find((asset) => asset.id === formAssetId) ?? assets[0];
-  const formAssetReport = formAsset ? latestReportForAsset(reports, formAsset.id) : undefined;
+  const formAssetReport = formAsset ? publicReportForAsset(reports, formAsset) : undefined;
 
-  async function persist(nextAssets: MeasurementAsset[], nextReports: MetrologyReport[]) {
-    const saved = await saveMetrologyWorkspace({ assets: nextAssets, reports: nextReports });
+  async function persist(before: MeasurementAsset | null, asset: MeasurementAsset, report?: MetrologyReport) {
+    let saved;
+    try { saved = await saveMetrologyAsset(before, asset, report); }
+    catch (cause) {
+      setWorkspaceError(cause instanceof Error ? cause.message : "El servidor no confirmó la operación.");
+      throw cause;
+    }
     onAssetsChange(saved.workspace.assets);
-    setReports(saved.workspace.reports);
+    setWorkspace(saved.workspace);
     setServerConnected(true);
     setWorkspaceError("");
   }
 
   async function completeActivity(asset: MeasurementAsset, report: MetrologyReport) {
     const calibration = report.template === "CALIBRATION" ? report.values as CalibrationValues : undefined;
-    const nextAssets = assets.map((item) => item.id === asset.id ? {
-      ...item,
+    const updated = {
+      ...asset,
       lastCompletedAt: report.completedAt,
       nextDueDate: report.nextDueDate,
       schedulePending: false,
-      calibrationReport: calibration?.certificates?.map((certificate) => certificate.fileName).join("; ") || calibration?.certificate || item.calibrationReport,
-      evidenceCount: item.evidenceCount + (calibration?.certificates?.length ?? 1),
-    } : item);
-    const nextReports = [report, ...reports.filter((item) => item.id !== report.id)];
-    await persist(nextAssets, nextReports);
+      calibrationReport: calibration?.certificates?.map((certificate) => certificate.fileName).join("; ") || calibration?.certificate || asset.calibrationReport,
+      evidenceCount: asset.evidenceCount + (calibration?.certificates?.length ?? 1),
+    };
+    await persist(asset, updated, report);
     setSelectedAsset(null);
   }
 
-  function addAsset(asset: Omit<MeasurementAsset, "id" | "evidenceCount">) {
-    const nextAssets = [{ ...asset, id: crypto.randomUUID(), publicToken: crypto.randomUUID().replace(/-/g, ""), evidenceCount: 0 }, ...assets];
-    onAssetsChange(nextAssets);
+  async function addAsset(asset: MeasurementAsset) {
+    await persist(null, asset);
     setCreateOpen(false);
-    void persist(nextAssets, reports).catch((error) => setWorkspaceError(error instanceof Error ? error.message : "No fue posible guardar el equipo."));
   }
 
-  async function updateAsset(asset: MeasurementAsset) {
-    await persist(assets.map((item) => item.id === asset.id ? asset : item), reports);
-  }
+  if (!serverConnected) return <section className="work-panel" aria-live="polite"><h2>Calibración y verificación</h2>
+    <p>{workspaceError || "Cargando el expediente de metrología…"}</p>
+    {workspaceError && <button className="button button-secondary" type="button" onClick={() => { setWorkspaceError(""); setLoadAttempt(n => n + 1); }}>Volver a conectar</button>}
+  </section>;
 
   return (
     <>
@@ -174,13 +181,13 @@ export function CalibrationsModule({ assets, focusId, onAssetsChange, session }:
       </section>
 
       <section className="metrology-agent-panel metrology-native-workflow work-panel">
-        <header><span><FileText size={20} /></span><div><small>Mini app interna</small><h3>Verificaciones y cierre de calibraciones externas</h3></div><span className={`risk-storage-status ${serverConnected ? "connected" : "local"}`}>{serverConnected ? "Conectado a Supabase" : "Sin conexión"}</span></header>
+        <header><span><FileText size={20} /></span><div><small>Mini app interna</small><h3>Verificaciones y cierre de calibraciones externas</h3></div><span className={`risk-storage-status ${workspaceError ? "local" : "connected"}`}>{workspaceError ? "Guardado sin confirmar" : "Expediente de Supabase"}</span></header>
         <div className="metrology-agent-controls">
           <label><span>Equipo</span><select value={formAsset?.id ?? ""} onChange={(event) => setFormAssetId(event.target.value)}>{assets.map((asset) => <option key={asset.id} value={asset.id}>{asset.code} · {asset.name}{asset.isReferenceStandard ? " · Patrón" : ""}</option>)}</select></label>
           <div className="metrology-form-route"><span>Formato asignado</span><strong>{formAsset ? getMetrologyTemplateName(getMetrologyReportTemplate(formAsset)) : "Selecciona un equipo"}</strong><small>{formAssetReport ? `Último: ${formatDate(formAssetReport.completedAt)} · ${formAssetReport.performedBy}` : "Sin informe previo en la plataforma"}</small></div>
         </div>
         {workspaceError ? <p className="metrology-workspace-error"><AlertTriangle size={15} />{workspaceError}</p> : null}
-        <footer><span><BadgeCheck size={15} /> {formAsset?.activity === "calibration" ? "La calibración se cierra sólo con fecha, certificados y check OK." : "La verificación se llena y firma con su formato controlado."}</span><button className="button button-primary" disabled={!formAsset || !serverConnected || !canExecute} type="button" onClick={() => formAsset && setSelectedAsset(formAsset)}><ClipboardCheck size={15} /> {formAsset?.activity === "calibration" ? "Entregar certificados" : "Abrir formato"}</button></footer>
+        <footer><span><BadgeCheck size={15} /> {formAsset && getMetrologyReportTemplate(formAsset) === "CALIBRATION" ? "La calibración se cierra sólo con fecha, certificados y check OK." : "La verificación se llena y firma con su formato controlado."}</span><button className="button button-primary" disabled={!formAsset || !serverConnected || !canExecute} type="button" onClick={() => formAsset && setSelectedAsset(formAsset)}><ClipboardCheck size={15} /> {formAsset && getMetrologyReportTemplate(formAsset) === "CALIBRATION" ? "Entregar certificados" : "Abrir formato"}</button></footer>
       </section>
 
       <MetrologyCalendar assets={assets} today={today} />
@@ -206,21 +213,21 @@ export function CalibrationsModule({ assets, focusId, onAssetsChange, session }:
             const readiness = getVerificationReadiness(asset, assets, today);
             return <tr key={asset.id}><td><div className="equipment-cell"><div className={`equipment-icon ${asset.isReferenceStandard ? "standard" : ""}`}>{asset.isReferenceStandard ? <FlaskConical size={17} /> : <Wrench size={17} />}</div><span><strong>{asset.name}</strong><small>{asset.code}{asset.model ? ` · ${asset.model}` : ""}{asset.isReferenceStandard ? " · Patrón" : ""}</small></span></div></td>
               <td><span className={`metrology-scope scope-${asset.activity}`}>{activityLabels[asset.activity]}</span></td>
-              <td><MetrologySupport asset={asset} readiness={readiness} /></td><td>{asset.location}</td><td><strong>{formatDate(asset.nextDueDate)}</strong></td><td><span className={`due-badge due-${status}`}>{formatDueLabel(asset, status)}</span></td><td>{asset.owner}</td><td><span className="metrology-table-actions">{canExecute ? <button className="icon-button compact-button" title={asset.activity === "verification" ? "Llenar verificación" : "Adjuntar certificados y confirmar OK"} type="button" onClick={() => setSelectedAsset(asset)}><ClipboardCheck size={17} /></button> : null}{latestReportForAsset(reports, asset.id) && asset.publicToken ? <a className="icon-button compact-button" href={`/equipment/${asset.publicToken}`} rel="noreferrer" target="_blank" title="Ver último informe"><ExternalLink size={16} /></a> : null}<button className="icon-button compact-button" disabled={!asset.publicToken} onClick={() => setQrAsset(asset)} title="Ver QR del equipo" type="button"><QrCode size={17} /></button></span></td></tr>;
+              <td><MetrologySupport asset={asset} readiness={readiness} /></td><td>{asset.location}</td><td><strong>{formatDate(asset.nextDueDate)}</strong></td><td><span className={`due-badge due-${status}`}>{formatDueLabel(asset, status)}</span></td><td>{asset.owner}</td><td><span className="metrology-table-actions">{canExecute ? <button className="icon-button compact-button" title={asset.activity === "verification" ? "Llenar verificación" : "Adjuntar certificados y confirmar OK"} type="button" onClick={() => setSelectedAsset(asset)}><ClipboardCheck size={17} /></button> : null}{publicReportForAsset(reports, asset) && asset.publicToken ? <a className="icon-button compact-button" href={`/equipment/${asset.publicToken}`} rel="noreferrer" target="_blank" title={getMetrologyReportTemplate(asset) === "CALIBRATION" ? "Ver certificados adjuntos" : "Ver último informe"}><ExternalLink size={16} /></a> : null}<button className="icon-button compact-button" disabled={!asset.publicToken} onClick={() => setQrAsset(asset)} title="Ver QR del equipo" type="button"><QrCode size={17} /></button></span></td></tr>;
           })}
         </tbody></table></div>
 
         <div className="mobile-asset-list">{filteredAssets.map((asset) => {
           const status = getAssetDueStatus(asset, today);
           const readiness = getVerificationReadiness(asset, assets, today);
-          return <article className="asset-mobile-row" key={asset.id}><div className="asset-mobile-header"><div><small>{asset.code}{asset.isReferenceStandard ? " · Patrón" : ""}</small><strong>{asset.name}</strong></div><span className={`due-badge due-${status}`}>{formatDueLabel(asset, status)}</span></div><dl><div><dt>Alcance</dt><dd>{activityLabels[asset.activity]}</dd></div><div><dt>Patrón / proveedor</dt><dd>{asset.activity === "verification" ? readiness.references.length === 1 ? readiness.reference?.code : `${readiness.references.length} patrones aplicables` : asset.externalProvider ?? "Sin proveedor"}</dd></div><div><dt>Próxima fecha</dt><dd>{formatDate(asset.nextDueDate)}</dd></div><div><dt>Responsable</dt><dd>{asset.owner}</dd></div></dl><div className="metrology-mobile-actions">{canExecute ? <button className="button button-secondary" type="button" onClick={() => setSelectedAsset(asset)}><ClipboardCheck size={16} /> {asset.activity === "calibration" ? "Certificados y OK" : "Llenar informe"}</button> : null}<button className="button button-secondary" disabled={!asset.publicToken} onClick={() => setQrAsset(asset)} type="button"><QrCode size={16} /> QR</button></div></article>;
+          return <article className="asset-mobile-row" key={asset.id}><div className="asset-mobile-header"><div><small>{asset.code}{asset.isReferenceStandard ? " · Patrón" : ""}</small><strong>{asset.name}</strong></div><span className={`due-badge due-${status}`}>{formatDueLabel(asset, status)}</span></div><dl><div><dt>Alcance</dt><dd>{activityLabels[asset.activity]}</dd></div><div><dt>Patrón / proveedor</dt><dd>{asset.activity === "verification" ? readiness.references.length === 1 ? readiness.reference?.code : `${readiness.references.length} patrones aplicables` : asset.externalProvider ?? "Sin proveedor"}</dd></div><div><dt>Próxima fecha</dt><dd>{formatDate(asset.nextDueDate)}</dd></div><div><dt>Responsable</dt><dd>{asset.owner}</dd></div></dl><div className="metrology-mobile-actions">{asset.publicToken && publicReportForAsset(reports, asset) ? <a className="button button-secondary" href={`/equipment/${asset.publicToken}`} rel="noreferrer" target="_blank"><FileText size={16} />{getMetrologyReportTemplate(asset) === "CALIBRATION" ? "Ver certificados" : "Ver informe"}</a> : null}{canExecute ? <button className="button button-secondary" type="button" onClick={() => setSelectedAsset(asset)}><ClipboardCheck size={16} /> {asset.activity === "calibration" ? "Certificados y OK" : "Llenar informe"}</button> : null}<button className="button button-secondary" disabled={!asset.publicToken} onClick={() => setQrAsset(asset)} type="button"><QrCode size={16} /> QR</button></div></article>;
         })}</div>
       </section>
 
-      {selectedAsset && canExecute ? <MetrologyReportForm asset={selectedAsset} assets={assets} onClose={() => setSelectedAsset(null)} onSave={(report) => completeActivity(selectedAsset, report)} session={session} /> : null}
-      {qrAsset ? <MetrologyQrModal asset={qrAsset} lastReport={latestReportForAsset(reports, qrAsset.id)} onClose={() => setQrAsset(null)} /> : null}
+      {selectedAsset && canExecute ? <MetrologyReportForm asset={selectedAsset} assets={assets} onClose={() => setSelectedAsset(null)} onSave={completeActivity} session={session} /> : null}
+      {qrAsset ? <MetrologyQrModal asset={qrAsset} lastReport={publicReportForAsset(reports, qrAsset)} onClose={() => setQrAsset(null)} /> : null}
       {isCreateOpen && canManageAssets ? <CreateAssetModal assets={assets} today={today} onClose={() => setCreateOpen(false)} onSubmit={addAsset} /> : null}
-      {isManagerOpen && canManageAssets ? <MetrologyAssetManager assets={assets} onClose={() => setManagerOpen(false)} onSave={updateAsset} /> : null}
+      {isManagerOpen && canManageAssets ? <MetrologyAssetManager assets={assets} onClose={() => setManagerOpen(false)} onSave={persist} /> : null}
     </>
   );
 }
@@ -244,7 +251,7 @@ function CalibrationMetric({ icon, label, value, tone }: { icon: React.ReactNode
   return <div className={`metric metric-${tone}`}><div className="metric-icon">{icon}</div><div><strong>{value}</strong><span>{label}</span></div></div>;
 }
 
-function CreateAssetModal({ assets, today, onClose, onSubmit }: { assets: MeasurementAsset[]; today: string; onClose: () => void; onSubmit: (asset: Omit<MeasurementAsset, "id" | "evidenceCount">) => void }) {
+function CreateAssetModal({ assets, today, onClose, onSubmit }: { assets: MeasurementAsset[]; today: string; onClose: () => void; onSubmit: (asset: MeasurementAsset) => Promise<void> }) {
   const currentStandards = getCurrentReferenceStandards(assets, today);
   const [code, setCode] = useState("");
   const [name, setName] = useState("");
@@ -264,24 +271,28 @@ function CreateAssetModal({ assets, today, onClose, onSubmit }: { assets: Measur
   const [externalProvider, setExternalProvider] = useState("");
   const [isReferenceStandard, setIsReferenceStandard] = useState(false);
 
-  function submit(event: FormEvent) {
+  const [id] = useState(() => crypto.randomUUID());
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  async function submit(event: FormEvent) {
     event.preventDefault();
-    onSubmit({ code, name, location, owner, activity, frequencyMonths, lastCompletedAt, nextDueDate: calculateNextDueDate(lastCompletedAt, frequencyMonths), standard, isReferenceStandard, referenceStandardId: activity === "verification" ? referenceStandardId : undefined, referenceStandardIds: activity === "verification" && referenceStandardId ? [referenceStandardId] : undefined, externalProvider: activity === "calibration" ? externalProvider : undefined, measurementCategory, model, serialNumber, measurementRange, resolution, observations });
+    setSaving(true); setError("");
+    try {
+      const nextDueDate = calculateMetrologyNextDueDate({ frequencyMonths }, lastCompletedAt);
+      if (!nextDueDate) throw new Error("Revisa la fecha y la frecuencia.");
+      await onSubmit({ id, evidenceCount: 0, code, name, location, owner, activity, frequencyMonths, lastCompletedAt, nextDueDate, standard, isReferenceStandard, referenceStandardId: activity === "verification" ? referenceStandardId : undefined, referenceStandardIds: activity === "verification" && referenceStandardId ? [referenceStandardId] : undefined, externalProvider: activity === "calibration" ? externalProvider : undefined, measurementCategory, model, serialNumber, measurementRange, resolution, observations });
+    } catch (cause) { setError(cause instanceof Error ? cause.message : "No se pudo registrar el equipo."); }
+    finally { setSaving(false); }
   }
 
-  return <div className="modal-backdrop" role="presentation"><div className="modal" role="dialog" aria-modal="true"><div className="modal-header"><div><p className="module-kicker">Control metrológico</p><h3>Registrar nuevo equipo</h3></div><button className="icon-button" type="button" title="Cerrar" onClick={onClose}><X size={19} /></button></div>
+  return <div className="modal-backdrop" role="presentation"><MetrologyDialog className="modal" role="dialog" aria-label="Registrar nuevo equipo" aria-modal="true"><div className="modal-header"><div><p className="module-kicker">Control metrológico</p><h3>Registrar nuevo equipo</h3></div><button className="icon-button" type="button" title="Cerrar" onClick={onClose}><X size={19} /></button></div>
     <form onSubmit={submit}><div className="form-grid"><label className="field"><span>Código</span><input required value={code} onChange={(event) => setCode(event.target.value)} placeholder="EQ-MET-000" /></label><label className="field"><span>Alcance</span><select disabled={isReferenceStandard} value={activity} onChange={(event) => setActivity(event.target.value as MeasurementActivity)}><option value="verification">Verificación interna</option><option value="calibration">Calibración externa</option></select></label>
       <label className="field field-span-2 metrology-standard-toggle"><input type="checkbox" checked={isReferenceStandard} onChange={(event) => { setIsReferenceStandard(event.target.checked); if (event.target.checked) setActivity("calibration"); }} /><span>Este registro es un patrón utilizado para verificaciones internas</span></label>
       <label className="field field-span-2"><span>Nombre del equipo</span><input required value={name} onChange={(event) => setName(event.target.value)} placeholder="Equipo, instrumento o patrón" /></label><label className="field"><span>Magnitud</span><input required value={measurementCategory} onChange={(event) => setMeasurementCategory(event.target.value)} placeholder="Masa, longitud, temperatura..." /></label><label className="field"><span>Modelo</span><input value={model} onChange={(event) => setModel(event.target.value)} /></label><label className="field"><span>Número de serie</span><input value={serialNumber} onChange={(event) => setSerialNumber(event.target.value)} /></label><label className="field"><span>Alcance</span><input value={measurementRange} onChange={(event) => setMeasurementRange(event.target.value)} /></label><label className="field"><span>Resolución</span><input value={resolution} onChange={(event) => setResolution(event.target.value)} /></label><label className="field"><span>Ubicación</span><input required value={location} onChange={(event) => setLocation(event.target.value)} /></label><label className="field"><span>Responsable</span><input required value={owner} onChange={(event) => setOwner(event.target.value)} /></label>
       {activity === "verification" ? <label className="field field-span-2"><span>Patrón interno vigente</span><select required value={referenceStandardId} onChange={(event) => setReferenceStandardId(event.target.value)}>{currentStandards.length ? currentStandards.map((pattern) => <option key={pattern.id} value={pattern.id}>{pattern.code} · {pattern.name} · vence {formatDate(pattern.nextDueDate)}</option>) : <option value="">No hay patrones vigentes</option>}</select></label> : <label className="field field-span-2"><span>Proveedor externo</span><input required value={externalProvider} onChange={(event) => setExternalProvider(event.target.value)} placeholder="Laboratorio o proveedor de calibración" /></label>}
       <label className="field"><span>Frecuencia (meses)</span><input required type="number" min={1} max={60} value={frequencyMonths} onChange={(event) => setFrequencyMonths(Number(event.target.value))} /></label><label className="field"><span>Última ejecución</span><input required type="date" value={lastCompletedAt} onChange={(event) => setLastCompletedAt(event.target.value)} /></label><label className="field field-span-2"><span>Método, criterio o referencia</span><input required value={standard} onChange={(event) => setStandard(event.target.value)} placeholder="Método interno, criterio de aceptación o norma aplicable" /></label><label className="field field-span-2"><span>Observaciones</span><textarea value={observations} onChange={(event) => setObservations(event.target.value)} /></label>
-    </div><div className="modal-footer"><button className="button button-ghost" type="button" onClick={onClose}>Cancelar</button><button className="button button-primary" disabled={activity === "verification" && !referenceStandardId} type="submit"><Plus size={16} /> Registrar equipo</button></div></form>
-  </div></div>;
-}
-
-function formatDate(value: string) {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return "Sin fecha";
-  return new Intl.DateTimeFormat("es-MX", { day: "2-digit", month: "short", year: "numeric", timeZone: "UTC" }).format(new Date(`${value}T00:00:00Z`));
+    </div>{error && <p role="alert" className="form-error">{error}</p>}<div className="modal-footer"><button className="button button-ghost" type="button" onClick={onClose}>Cancelar</button><button className="button button-primary" disabled={saving || (activity === "verification" && !referenceStandardId)} type="submit"><Plus size={16} /> Registrar equipo</button></div></form>
+  </MetrologyDialog></div>;
 }
 
 function formatDueLabel(asset: MeasurementAsset, status: DueStatus) {
