@@ -51,7 +51,7 @@ export async function readConfirmedTaskLinks(org:string,action:string,records:Sy
   return records.map(r=>({...r,url:links.get(r.item)}));
 }
 
-export type LinkedEntity = {id:number; projectId:number; listId:number; parentId?:number; url:string; status:string; displayTitle?:string;sourceTitle?:string;ownerId?:number;sourceOwner?:string};
+export type LinkedEntity = {id:number; projectId:number; listId:number; parentId?:number; url:string; status:string; displayTitle?:string;sourceTitle?:string;ownerId?:number;sourceOwner?:string;assignmentVerified?:boolean};
 export interface ReservedEntity {
   correlation:string;fingerprint:string;state:string;updated_at:string;task:(Partial<LinkedEntity>&{retryable?:boolean})|null;
 }

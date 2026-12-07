@@ -42,6 +42,7 @@ export function A3RedboothPlan({
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [mapping, setMapping] = useState<Mapping[]>();
+  const [pending,setPending]=useState(false);
   const [issues,setIssues]=useState<A3Issue[]>([]);
   const members = useRef<Record<string, number>>({});
   const running = useRef(false);
@@ -86,6 +87,7 @@ export function A3RedboothPlan({
         )
           throw new Error();
         setMessage(result.limitation || "");
+        setPending(result.pending===true);
         notify.current({
           progress: result.progress,
           progressUnavailable: false,
@@ -108,9 +110,9 @@ export function A3RedboothPlan({
     };
   }, [action.id, action.redboothUrl, administer]);
   const run = useCallback(
-    async (renew = true) => {
-      if (!administer || action.redboothUrl || running.current) return;
-      const missing=linkIssues(action);
+    async (renew = true, recover = false) => {
+      if (!administer || running.current || (recover ? !action.redboothUrl || !pending : !!action.redboothUrl)) return;
+      const missing=recover ? [] : linkIssues(action);
       setIssues(missing);
       if(missing.length)return;
       running.current = true;
@@ -120,7 +122,7 @@ export function A3RedboothPlan({
       setMapping(undefined);
       try {
         const response = await fetch(
-          "/api/root2cause/redbooth-mcp?operation=sync",
+          recover?"/api/root2cause/redbooth-mcp?operation=complete-assignments":"/api/root2cause/redbooth-mcp?operation=sync",
           {
             method: "POST",
             cache: "no-store",
@@ -128,12 +130,13 @@ export function A3RedboothPlan({
             body: JSON.stringify({
               actionId: action.id,
               members: members.current,
+              ...(recover?{expectedUpdatedAt:action.updatedAt}:{}),
             }),
           },
         );
         const result = await response.json();
         if (response.status === 401 && renew) {
-          await connect(true);
+          await connect(!recover);
           return;
         }
         if (!response.ok && result.mapping) {
@@ -157,7 +160,8 @@ export function A3RedboothPlan({
           progress: result.progress,
           progressUnavailable: false,
         });
-        setMessage(result.limitation || "A3 sincronizado con Redbooth.");
+        setPending(result.pending===true);
+        setMessage(result.limitation || (recover?"Campos pendientes confirmados en Redbooth.":"A3 sincronizado con Redbooth."));
       } catch (e) {
         setError(e instanceof Error ? e.message : "No se pudo sincronizar.");
       } finally {
@@ -165,7 +169,7 @@ export function A3RedboothPlan({
         setBusy(false);
       }
     },
-    [action, administer, connect],
+    [action, administer, connect,pending],
   );
   useEffect(() => {
     if (
@@ -176,6 +180,15 @@ export function A3RedboothPlan({
       queueMicrotask(()=>void run(false));
     }
   }, [action.id, administer, run]);
+  const memberForm=mapping && <form onSubmit={event=>{event.preventDefault();void run(true,!!action.redboothUrl);}}>
+        {mapping.map(person=><label key={person.key}>Responsable en Redbooth para {person.owner}
+          <select required defaultValue="" onChange={e=>{members.current[person.key]=Number(e.target.value);}}>
+            <option value="">Seleccionar responsable</option>
+            {person.choices.map(choice=><option key={choice.id} value={choice.id}>{choice.name}</option>)}
+          </select>
+        </label>)}
+        <button className="button button-secondary" type="submit" disabled={busy}>Confirmar responsables</button>
+      </form>;
   if (action.redboothUrl)
     return (
       <>
@@ -188,6 +201,9 @@ export function A3RedboothPlan({
           Ver en Redbooth
         </a>
         {message && <span role="status">{message}</span>}
+        {administer && pending && action.status!=="closed" && !mapping && <button type="button" className="button button-ghost"
+          disabled={busy} onClick={()=>void run(true,true)}>{busy?"Verificando…":"Completar asignaciones pendientes"}</button>}
+        {memberForm}
         {error && <span role="alert">{error}</span>}
       </>
     );
@@ -203,15 +219,7 @@ export function A3RedboothPlan({
         {busy ? "Sincronizando…" : "Sincronizar con Redbooth"}
       </button>
       {issues.length>0 && <ul role="alert">{issues.map(issue=><li key={issue.field}>{onIssue?<button type="button" className="button button-ghost" onClick={()=>onIssue(issue)}>{issue.message}</button>:issue.message}</li>)}</ul>}
-      {mapping && <form onSubmit={event=>{event.preventDefault();void run();}}>
-        {mapping.map(person=><label key={person.key}>Responsable en Redbooth para {person.owner}
-          <select required defaultValue="" onChange={e=>{members.current[person.key]=Number(e.target.value);}}>
-            <option value="">Seleccionar responsable</option>
-            {person.choices.map(choice=><option key={choice.id} value={choice.id}>{choice.name}</option>)}
-          </select>
-        </label>)}
-        <button className="button button-secondary" type="submit" disabled={busy}>Confirmar responsables</button>
-      </form>}
+      {memberForm}
       {message && <span role="status">{message}</span>}
       {error && <span role="alert">{error}</span>}
     </>

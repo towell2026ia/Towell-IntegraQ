@@ -32,6 +32,52 @@ export async function caseOperation(operation:string,body:Row,owner:string,acces
   const analysis=Array.isArray(action.corrective_action_a3)?action.corrective_action_a3[0]:action.corrective_action_a3;
   if(!analysis)throw new ConnectionError("El expediente carece de un análisis persistido.",409);
   const link=await delivery(org,actionId);
+  if(operation==="complete-assignments"){
+    if(!link || action.status==="closed" || body.expectedUpdatedAt!==action.updated_at)
+      throw new ConnectionError("Actualiza el expediente antes de recuperar los campos.",409);
+    const parent=link.parent.task.id;
+    const ledger=operationLedger(org,actionId,actor);
+    return withRedboothClient(access,async tools=>{
+      const remote=redboothOperations(access,tools);
+      if(!remote.verifyOwner || !remote.verifyDate)throw new ConnectionError("Redbooth no admite completar responsable y fecha en esta conexión.",409);
+      await remote.task(parent);
+      const rows=await remote.list("subtasks",{task_id:parent});
+      const pending=link.unverified.flatMap(({planId,task})=>{
+        const plan=action.corrective_action_plans.find(p=>p.id===planId);
+        const row=one(rows.filter(r=>Number(r.task_id)===parent && Number(r.id)===task.id));
+        if(!row || row.resolved!==false)return [];
+        const current=subtaskAssignment(row);
+        if(current.date && current.owners.length)return [];
+        if(!plan || !plan.owner_id || !plan.due_date || plan.description!==task.sourceTitle || plan.owner_name!==task.sourceOwner)
+          throw new ConnectionError("El plan cambió desde la vinculación. Se conservaron los datos de Redbooth.",409);
+        return [{plan,task,needsOwner:!current.owners.length}];
+      });
+      const people=pending.filter(p=>p.needsOwner).map(({plan})=>({id:plan.owner_id,name:plan.owner_name}));
+      const choices=(body.members && typeof body.members==="object"?body.members:{}) as Record<string,number>;
+      const owners=people.length?await mapProjectOwners(org,actor,people,await remote.projectMembers(),choices):new Map();
+      for(const {plan,task,needsOwner} of pending){
+        const member=needsOwner?owners.get(plan.owner_id)?.id:undefined;
+        if(needsOwner && (!member || (task.ownerId && member!==task.ownerId)))
+          throw new ConnectionError("La identidad confirmada no corresponde a la asignación original.",409);
+        const item="assignment-"+plan.id;
+        await syncEntity(ledger,item,hash(JSON.stringify([task.id,member,plan.due_date])),async (_,claimed)=>{
+          const current=one((await remote.list("subtasks",{task_id:parent})).filter(r=>Number(r.task_id)===parent && Number(r.id)===task.id));
+          if(!current || current.resolved!==false)throw new ConnectionError("Cambió la subtarea. Actualiza el avance.",409);
+          if(!claimed)return linked(current,parent,"subtask");
+          const before=subtaskAssignment(current);
+          if(!before.owners.length && !member)throw new ConnectionError("Cambió la asignación. Actualiza el avance.",409);
+          const actual=await remote.completeAssignment(current,member??before.owners[0],plan.due_date);
+          const confirmed=subtaskAssignment(actual);
+          if(!confirmed.owners.includes(before.owners[0]??member) || confirmed.date!==(before.date??plan.due_date))
+            throw new ConnectionError("Redbooth no confirmó todos los campos de la subtarea.",422);
+          return {...linked(actual,parent,"subtask"),assignmentVerified:true,ownerId:confirmed.owners[0]};
+        },async()=>{throw new ConnectionError("La recuperación no permite crear subtareas.",409);});
+      }
+      const updated=await delivery(org,actionId);
+      if(!updated)throw new ConnectionError("No se pudo verificar la vinculación.",409);
+      return {state:"confirmada",...await refreshProgress(updated,access)};
+    });
+  }
   if(operation==="progress" || link){
     if(!link)return {state:"pendiente",progress:0};
     return {state:"confirmada",...await refreshProgress(link,access)};
@@ -45,6 +91,7 @@ export async function caseOperation(operation:string,body:Row,owner:string,acces
   const ledger=operationLedger(org,actionId,actor);
   async function run(remote:ReturnType<typeof redboothOperations>){
     await remote.assertList();
+    if(!remote.verifyOwner || !remote.verifyDate)throw new ConnectionError("Redbooth no ofreció la asignación y fecha de subtareas. Reintenta cuando el servicio esté disponible.",409);
     const members=await remote.projectMembers();
     const mappings=(body.members && typeof body.members==="object"?body.members:{}) as Record<string,number>;
     const owners=await mapProjectOwners(org,actor,[{id:identity,name:action.owner_name},
@@ -97,9 +144,8 @@ export async function caseOperation(operation:string,body:Row,owner:string,acces
       if(!subTitle||subTitle.length>1000)throw new ConnectionError("Revisa el título de la subtarea.",422);
       const suffix=" [IntegraQ "+plan.id+"]";
       const name=(i+1)+". "+subTitle;
-      const sub={task_id:parent.id,name,position:base+i,resolved:["completed","effective","closed"].includes(plan.status),
-        ...(remote.assignee?{[remote.assignee]:remote.assignee==="assigned_user_ids"?[member.id]:member.id}:{}),
-        ...(remote.date?{[remote.date]:plan.due_date}:{})};
+      // Only REST supports position. The advertised MCP update tool handles assignment after ID readback.
+      const sub={task_id:parent.id,name,position:base+i,resolved:["completed","effective","closed"].includes(plan.status)};
       const reservation=await ledger.read(plan.id);
       let createdHere=false;
       await syncEntity(ledger,plan.id,hash(JSON.stringify(sub)),async (id,claimed)=>{
@@ -120,10 +166,10 @@ export async function caseOperation(operation:string,body:Row,owner:string,acces
           throw new ConnectionError("Acción "+(i+1)+" · Redbooth no confirmó la fecha.",422);
         if(!correctOwner)limitations.add("responsable");
         if(!correctDate)limitations.add("fecha");
-        return {...linked(actual,parent.id,"subtask"),displayTitle:subTitle,sourceTitle:plan.description,sourceOwner:plan.owner_name??"",...(correctOwner?{ownerId:member.id}:{})};
+        return {...linked(actual,parent.id,"subtask"),displayTitle:subTitle,sourceTitle:plan.description,sourceOwner:plan.owner_name??"",...(correctOwner?{ownerId:member.id}:{}),assignmentVerified:correctOwner && correctDate};
       },async ()=>{
         await remote.task(parent.id);
-        await remote.write("redbooth_create_subtask","subtasks","POST",sub);
+        await remote.rest("subtasks","POST",sub);
         createdHere=true;
       });
     }

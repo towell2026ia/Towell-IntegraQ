@@ -58,15 +58,38 @@ it("only sends assignment and date when the advertised subtask contract supports
   const row={id:13,task_id:10};
   const callTool=vi.fn(async(args:unknown)=>({isError:false,args}));
   const adapter=redboothOperations("test",{catalog:[{name:"redbooth_update_subtask",inputSchema:{
-    type:"object",required:["subtask_id"],properties:{subtask_id:{},assigned_id:{},due_on:{}}
+    type:"object",required:["subtask_id"],properties:{subtask_id:{},name:{},resolved:{},assigned_user_id:{},due_on:{},urgent:{}}
   }}],client:{callTool}} as unknown as NonNullable<Parameters<typeof redboothOperations>[1]>);
   vi.stubGlobal("fetch",vi.fn().mockResolvedValueOnce(Response.json({id:10,project_id:2233821,task_list_id:6673813}))
     .mockResolvedValueOnce(Response.json([{...row,assigned_id:7,due_on:"2026-12-21"}])));
   try{
     const result=await adapter.completeAssignment(row,7,"2026-12-21");
-    expect(callTool.mock.calls[0][0]).toMatchObject({arguments:{subtask_id:13,assigned_id:7,due_on:"2026-12-21"}});
+    expect(callTool.mock.calls[0][0]).toMatchObject({arguments:{subtask_id:13,assigned_user_id:7,due_on:"2026-12-21"}});
     expect(subtaskAssignment(result)).toEqual({owners:[7],date:"2026-12-21"});
     await adapter.completeAssignment(result,7,"2026-12-21");
     expect(callTool).toHaveBeenCalledTimes(1);
   }finally{vi.unstubAllGlobals();}
+});
+
+it("preserves a real assignee and sends only an absent due date on the QTW contract",async()=>{
+  const callTool=vi.fn(async(args:unknown)=>({isError:false,args}));
+  const tools={catalog:[{name:"redbooth_update_subtask",inputSchema:{type:"object",required:["subtask_id"],
+    properties:{subtask_id:{},name:{},resolved:{},assigned_user_id:{},due_on:{},urgent:{}}}}],client:{callTool}};
+  const adapter=redboothOperations("test",tools as unknown as NonNullable<Parameters<typeof redboothOperations>[1]>);
+  const row={id:16,task_id:10,assigned_user_id:9};
+  vi.stubGlobal("fetch",vi.fn().mockResolvedValueOnce(Response.json({id:10,project_id:2233821,task_list_id:6673813}))
+    .mockResolvedValueOnce(Response.json([{...row,due_on:"2026-12-11"}])));
+  try{
+    await adapter.completeAssignment(row,7,"2026-12-11");
+    expect(callTool.mock.calls[0][0]).toEqual({name:"redbooth_update_subtask",arguments:{subtask_id:16,due_on:"2026-12-11"}});
+  }finally{vi.unstubAllGlobals();}
+});
+it("does not reopen initial assignment after a confirmed repair or a later external change",()=>{
+  const parent=linked({id:10,project_id:2233821,task_list_id:6673813});
+  const receipt=(item:string,id:number)=>({correlation:"org:action:"+item+":2233821:6673813",updated_at:"now",
+    task:{...parent,id,parentId:10,assignmentVerified:item.startsWith("assignment-")}});
+  const plan="11111111-2222-4444-8888-111111111111";
+  const rows=[receipt("principal",10),receipt(plan,11),receipt("pdf-"+"a".repeat(64),17),receipt("attachment-"+"a".repeat(64),17)];
+  expect(readDelivery(rows)?.unverified).toHaveLength(1);
+  expect(readDelivery([...rows,receipt("assignment-"+plan,11)])?.unverified).toHaveLength(0);
 });

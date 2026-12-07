@@ -52,7 +52,10 @@ export function readDelivery(rows: Receipt[]) {
       children.filter((r) => r.task.status === "resuelta").length,
       ids.length,
     );
-  return { parent, ids, url, progress };
+  const unverified=children.filter(child=>!child.task.assignmentVerified &&
+    !related.some(r=>item(r)==="assignment-"+item(child) && r.task.id===child.task.id && r.task.assignmentVerified))
+    .map(child=>({planId:item(child),task:child.task}));
+  return { parent, ids, url, progress, unverified };
 }
 function percentage(closed: number, total: number) {
   return Math.round((closed * 10000) / total) / 100;
@@ -133,6 +136,12 @@ export async function refreshProgress(
   await remote.task(id);
   const rows=await remote.list("subtasks",{task_id:id});
   const progress=verifiedPercentage(ids,id,rows);
+  const pending=link.unverified.some(({task})=>{
+    const found=rows.find(r=>Number(r.id)===task.id && Number(r.task_id)===id);
+    if(!found || found.resolved!==false)return false;
+    const values=subtaskAssignment(found);
+    return !values.owners.length || !values.date;
+  });
   const linkedRows=rows.filter(r=>ids.includes(Number(r.id)) && Number(r.task_id)===id).map(subtaskAssignment);
   const missingOwners=linkedRows.filter(r=>!r.owners.length).length;
   const missingDates=linkedRows.filter(r=>!r.date).length;
@@ -156,7 +165,7 @@ export async function refreshProgress(
     const [org, action] = parent.correlation.split(":");
     const latest = await delivery(org, action);
     if (!latest) throw new Error("Consulta de vínculo incompleta.");
-    return { url: latest.url, progress: latest.progress, limitation };
+    return { url: latest.url, progress: latest.progress, limitation, pending };
   }
-  return { url, progress, limitation };
+  return { url, progress, limitation, pending };
 }

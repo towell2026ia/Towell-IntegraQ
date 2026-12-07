@@ -95,7 +95,6 @@ export function redboothOperations(access:string,tools?:RedboothTools) {
     const row=await rest("task_lists/"+target.listId) as Row;
     if(Number(row.id)!==target.listId||Number(row.project_id)!==target.projectId)throw new Error("La lista no pertenece al proyecto QTW.");
   }
-  const create=subtaskContract(tools?.catalog??[],"redbooth_create_subtask");
   const update=subtaskContract(tools?.catalog??[],"redbooth_update_subtask");
   const canUpdate=update.properties.includes("subtask_id") &&
     update.required.every(k=>["subtask_id","task_id",update.assignee,update.date].includes(k));
@@ -115,8 +114,7 @@ export function redboothOperations(access:string,tools?:RedboothTools) {
     return verified;
   }
   return {list,rest,write,task,assertList,projectMembers,completeAssignment,
-    assignee:create.assignee,date:create.date,verifyOwner:!!(create.assignee || canUpdate && update.assignee),
-    verifyDate:!!(create.date || canUpdate && update.date)};
+    verifyOwner:!!(canUpdate && update.assignee),verifyDate:!!(canUpdate && update.date)};
 }
 
 export function linked(row:Row,parent?:number,kind:"task"|"subtask"|"file"="task"):LinkedEntity {
