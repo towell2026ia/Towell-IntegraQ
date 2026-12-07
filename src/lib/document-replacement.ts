@@ -5,6 +5,8 @@ export type DocumentReplacementKind = "version" | "revision";
 /** Historical `revision` remains unchanged. Explicit numbering applies only to new rows. */
 export function documentVersionLabel(version?: ControlledDocumentVersion) {
   if (!version) return "—";
+  if (version.status === "draft") return "Borrador";
+  if (version.status === "pending" && version.versionNumber == null && version.legacyRevision == null) return "Pendiente de liberación";
   if (version.versionNumber != null) {
     return `Versión ${version.versionNumber}${version.revisionSequence ? ` · revisión ${version.revisionSequence}` : ""}`;
   }

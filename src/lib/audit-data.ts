@@ -258,6 +258,7 @@ export function createAuditOccurrence(
   actorName: string,
   confirmed: boolean,
   now = new Date(),
+  issuedCode?: string,
 ): AuditOccurrence {
   const value = normalizeAuditRules(draft);
   const timestamp = now.toISOString();
@@ -272,7 +273,7 @@ export function createAuditOccurrence(
     ...value,
     id: crypto.randomUUID(),
     seriesId: `series-${seriesKey}`,
-    code: nextAuditCode(existing, now.getFullYear()),
+    code: confirmed ? issuedCode ?? nextAuditCode(existing, now.getFullYear()) : "",
     status: determineInitialAuditStatus(value, confirmed, timestamp.slice(0, 10)),
     createdAt: timestamp,
     createdBy: actorName,

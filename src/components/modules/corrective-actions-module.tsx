@@ -28,9 +28,7 @@ import {
   A3AnalysisWorkbench,
   type A3Submission,
 } from "@/components/modules/a3-analysis-workbench";
-import { A3ReportEvidence } from "./a3-report-evidence";
-import { A3StepEvidence } from "./a3-step-evidence";
-import { A3RedboothPlan } from "./a3-redbooth-plan";
+import { A3RedboothPlan, connectRedbooth } from "./a3-redbooth-plan";
 import { A3ActionReport } from "@/components/modules/a3-action-report";
 import { matchesCorrectiveListScope, type CorrectiveListScope } from "@/lib/corrective-action-list";
 import { RetiredCorrectiveActions } from "@/components/modules/retired-corrective-actions";
@@ -250,7 +248,7 @@ export function CorrectiveActionsModule({
       updateSelected({
         aiDraft: payload,
         ...(currentStatusIndex < statusOrder.indexOf("analysis")
-          ? { status: "analysis" as const, progress: Math.max(35, selected.progress) }
+          ? { status: "analysis" as const }
           : {}),
       });
     } catch (error) {
@@ -276,7 +274,7 @@ export function CorrectiveActionsModule({
       title: finalized?.title ?? `AC-${String(nextNumber).padStart(6, "0")}`,
       createdAt: today,
       status: "action_plan",
-      progress: 55,
+      progress: 0,
       evidenceCount: 0,
       rootCause: values.a3.rootCause,
       ownerId: session.authUserId,
@@ -476,7 +474,7 @@ export function CorrectiveActionsModule({
                   <td data-label="Responsable">{action.owner}</td>
                   <td data-label="Compromiso">{formatDate(action.dueDate)}</td>
                   <td data-label="Estado"><span className={"status-badge " + (overdue ? "status-danger" : "status-" + action.status)}>{overdue ? "Vencida" : getCorrectiveActionLabel(action.status)}</span></td>
-                  <td data-label="Avance">{action.progress}%</td>
+                  <td data-label="Avance">{action.progress}%{action.a3 && !action.redboothUrl && <small> · Pendiente de vincular</small>}{action.progressUnavailable && <small> · No se pudo actualizar</small>}</td>
                   <td><div className="corrective-row-actions">
                     <button className="button button-secondary" type="button" aria-label={"Abrir " + action.folio} onClick={() => {setSelectedId(action.id); setRegistryView("report");}}>Abrir</button>
                     {hardDeleteEnabled && hasHardDeletePermission && <button className="icon-button danger" type="button" title="Eliminar definitivamente" aria-label={"Eliminar definitivamente " + action.folio} onClick={() => requestHardDelete(action)}><Trash2 size={16}/></button>}
@@ -490,23 +488,12 @@ export function CorrectiveActionsModule({
         {registryView === "edit" && selected && canEditReport && <A3AnalysisWorkbench editing={selected} session={session} onCancel={()=>setRegistryView("report")} onComplete={saveEditedReport}/>}
         {registryView === "report" && !selected && <div className="access-empty"><p>El expediente ya no está disponible en tu listado.</p><button type="button" className="button button-secondary" onClick={()=>setRegistryView("index")}>Volver al listado</button></div>}
         {registryView === "report" && selected ? <article className="corrective-report-view">
+          {selected.progressExpired && isAdministrator(session) && <p role="status">No se pudo actualizar el avance. <button type="button" className="text-button" onClick={()=>void connectRedbooth(selected.id,false).catch(()=>window.alert("No se pudo renovar el acceso."))}>Renovar acceso de lectura</button></p>}
           <A3ActionReport action={selected} session={session} onBack={() => setRegistryView("index")} management={<>
             {canEditReport && <button type="button" className="button button-secondary" onClick={()=>void openEditor()}>Editar</button>}
             {isAdministrator(session) && session.workspaceMode !== "demo" && (/^[0-9a-f]{8}-[0-9a-f-]{27,}$/i.test(selected.id) || ["ca-001", "ca-002", "ca-003"].includes(selected.id)) ? <button className="button button-secondary" type="button" onClick={() => { setDeleteCandidateId(selected.id); setDeleteReason(""); setDeleteError(""); }}><Trash2 size={16} /> Eliminar</button> : null}
           </>}>
-            <button
-              className="button button-secondary"
-              type="button"
-              onClick={() => {
-                const currentIndex = statusOrder.indexOf(selected.status);
-                const nextStatus = statusOrder[Math.min(currentIndex + 1, statusOrder.length - 1)];
-                updateSelected({ status: nextStatus, progress: Math.min(100, selected.progress + 18) });
-              }}
-              disabled={!canEditSelected || selected.status === "closed"}
-            >
-              <CheckCircle2 size={16} /> Avanzar etapa
-            </button>
-            {selected.a3 && session.workspaceMode === "production" && <A3RedboothPlan key={selected.id} action={selected} administer={isAdministrator(session) && canPerformModuleAction(session,"corrective-actions","update")}/>}
+            {selected.a3 && session.workspaceMode === "production" && <A3RedboothPlan key={selected.id} action={selected} onProgress={changes=>onActionsChange(actions.map(row=>row.id===selected.id?{...row,...changes}:row))} administer={isAdministrator(session) && canPerformModuleAction(session,"corrective-actions","update")}/>}
           </A3ActionReport>
             {isAdministrator(session) && selected.source === "customer" && session.workspaceMode !== "demo" ?
               <A3PortalPublication key={selected.id + ":" + selected.portalVisible} action={selected} busy={publishing}
@@ -514,12 +501,6 @@ export function CorrectiveActionsModule({
               isAdministrator(session) && selected.source === "customer" ? <button className="button button-secondary" type="button" disabled={publishing || !/^[0-9a-f]{8}-[0-9a-f-]{27,}$/i.test(selected.relatedPartyId ?? "")} onClick={() => void (selected.portalVisible ? unpublishSelected() : publishSelected())}>{selected.portalVisible ? "Retirar del portal" : "Autorizar publicación"}</button> : null }
 
 
-          {selected.a3 && session.workspaceMode === "production" && <div className="print-hidden" key={selected.id}>
-            <details><summary>Evidencias del expediente</summary>
-              <A3ReportEvidence analysis={selected.a3}/>
-              {selected.a3.plans.map(plan => <section key={plan.id}><h4>{plan.description}</h4><A3StepEvidence evidenceId={selected.a3?.evidenceId} step={plan.id} processId={selected.processId} readOnly={selected.status==="closed"}/></section>)}
-            </details>
-          </div>}
           {selected.source === "customer" && isAdministrator(session) && !/^[0-9a-f]{8}-[0-9a-f-]{27,}$/i.test(selected.relatedPartyId ?? "") ? <p role="status">Para publicar, vincula primero un cliente real del catálogo.</p> : null}
           {publicationError ? <p role="alert">{publicationError}</p> : null}
           {!selected.a3 && <div className="ai-workbench print-hidden">

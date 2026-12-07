@@ -7,6 +7,7 @@ const state = vi.hoisted(() => ({
   calls: [] as Array<{ method: string; args: unknown[] }>,
 }));
 
+vi.mock("@/lib/root2cause/redbooth-progress",()=>({includeDeliveries:vi.fn()}));
 vi.mock("@/lib/supabase/auth-session", () => ({ getAuthenticatedSession: async () => state.session }));
 vi.mock("@/lib/supabase/server", () => ({ createClient: async () => ({ from: () => {
   const chain: Record<string, unknown> = {};

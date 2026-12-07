@@ -20,6 +20,7 @@ import {
   Upload,
   Users,
 } from "lucide-react";
+import { useIntake, type Intake } from "@/lib/module-intake";
 import { useMemo, useState, type FormEvent, type ReactNode } from "react";
 
 import {
@@ -75,14 +76,35 @@ export function ContinuousImprovementModule({ projects, onProjectsChange, sessio
   const canFollowUp = canPerformModuleAction(session, "continuous-improvement", "update");
   const manager = canPerformModuleAction(session, "continuous-improvement", "manage");
   const documentAdministrator = isAdministrator(session);
-  const scopedProjects = getImprovementProjectsForSession(projects, session);
+
+  const remote=canCreate && session.workspaceMode==="production";
+  const intake=useIntake<Initiative>("continuous-improvement",remote);
+  const [captureId,setCaptureId]=useState(()=>crypto.randomUUID() as string);
+  const [demoDrafts,setDemoDrafts]=useState<Intake<Initiative>[]>([]);
+  const drafts=remote?intake.items.filter(item=>!item.code):demoDrafts;
+  const editing=drafts.find(row=>row.id===captureId);
+  const missing=intake.items.filter(item=>item.code && !projects.some(p=>p.id===item.id));
+  const portfolio=[...missing.map(item=>projectFromIntake(item,session)),...projects];
+  const scopedProjects = getImprovementProjectsForSession(portfolio, session);
   const activeProjects = scopedProjects.filter((project) => ["Kick off", "En proceso", "Tarde"].includes(project.status)).length;
   const closedProjects = scopedProjects.filter((project) => project.status === "Terminado").length;
   const benefits = scopedProjects.reduce((total, project) => total + project.realizedBenefit, 0);
   const pendingEvaluation = scopedProjects.filter((project) => project.status === "Abierto").length;
-
-  function addProject(project: ImprovementProject) {
-    onProjectsChange([project, ...projects]);
+  async function remove(row:Intake<Initiative>){
+    if(!window.confirm("¿Eliminar el borrador de la iniciativa?"))return;
+    if(remote && !await intake.send(row.id,row.revision,"delete",row.payload))return;
+    setDemoDrafts(demoDrafts.filter(item=>item.id!==row.id));
+    if(row.id===captureId)setCaptureId(crypto.randomUUID());
+  }
+  async function save(payload:Initiative,register:boolean){
+    const row=remote?await intake.send(captureId,editing?.revision??0,register?"register":"save",payload):
+      {id:captureId,payload,code:register?`MC-${payload.startDate.slice(0,4)}-${String(projects.length+1).padStart(3,"0")}`:null,revision:1,updated_at:new Date().toISOString()};
+    if(!row)return;
+    if(!remote)setDemoDrafts([...(register?[]:[row]),...demoDrafts.filter(item=>item.id!==row.id)]);
+    setCaptureId(crypto.randomUUID());
+    if(!register)return;
+    const project=projectFromIntake(row,session);
+    onProjectsChange([project, ...portfolio.filter(p=>p.id!==project.id)]);
     setSelectedProjectId(project.id);
     setActiveView("portfolio");
   }
@@ -106,40 +128,17 @@ export function ContinuousImprovementModule({ projects, onProjectsChange, sessio
         <button className={activeView === "portfolio" ? "active" : ""} type="button" onClick={() => setActiveView("portfolio")}><FolderKanban size={16} /> {manager ? "Plan general" : "Mis proyectos"}</button>
       </div>
 
+      {intake.error && <p role="alert">{intake.error}</p>}
       {activeView === "register" && canCreate
-        ? <ProjectRegistration session={session} sequence={projects.length + 1} onCreate={addProject} />
-        : <ProjectPortfolio canFollowUp={canFollowUp} documentAdministrator={documentAdministrator} manager={manager} projects={projects} scopedProjects={scopedProjects} selectedProjectId={selectedProjectId} onSelect={setSelectedProjectId} onProjectsChange={onProjectsChange} />}
+        ? <>{drafts.map(row=><div key={row.id}>{row.payload.title||"Sin título"} · Borrador <button type="button" className="button button-secondary" onClick={()=>setCaptureId(row.id)}>Editar</button> <button type="button" className="button button-secondary" onClick={()=>remove(row)}>Eliminar</button></div>)}<ProjectRegistration key={captureId} session={session} initial={editing?.payload} busy={intake.busy} onSave={save}/></>
+        : <ProjectPortfolio canFollowUp={canFollowUp} documentAdministrator={documentAdministrator} manager={manager} projects={portfolio} scopedProjects={scopedProjects} selectedProjectId={selectedProjectId} onSelect={setSelectedProjectId} onProjectsChange={onProjectsChange} />}
     </div>
   );
 }
 
-function ProjectRegistration({ session, sequence, onCreate }: { session: ActiveSession; sequence: number; onCreate: (project: ImprovementProject) => void }) {
-  const availableProcesses = session.userType === "Administrador"
-    ? processCatalog
-    : processCatalog.filter((process) => session.assignedProcessIds.includes(process.id));
-  const [mode, setMode] = useState<IntakeMode>("idea");
-  const [type, setType] = useState<ImprovementProjectType>("kaizen");
-  const [category, setCategory] = useState<ImprovementProjectCategory>("process");
-  const [title, setTitle] = useState("");
-  const [processId, setProcessId] = useState(session.userType === "Administrador" ? "P-08" : (session.assignedProcessIds[0] ?? ""));
-  const [sponsor, setSponsor] = useState("");
-  const [leader, setLeader] = useState(session.name);
-  const [problem, setProblem] = useState("");
-  const [objective, setObjective] = useState("");
-  const [scope, setScope] = useState("");
-  const [customer, setCustomer] = useState("");
-  const [metric, setMetric] = useState("");
-  const [baseline, setBaseline] = useState("");
-  const [target, setTarget] = useState("");
-  const [startDate, setStartDate] = useState(todayIso());
-  const [targetDate, setTargetDate] = useState(addDaysIso(45));
-  const [estimatedInvestment, setEstimatedInvestment] = useState(0);
-  const [estimatedSavings, setEstimatedSavings] = useState(0);
-  const [team, setTeam] = useState("");
-  const [ideaEvidence, setIdeaEvidence] = useState("");
-
-  function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+type Initiative={mode:IntakeMode;type:ImprovementProjectType;category:ImprovementProjectCategory;title:string;processId:string;sponsor:string;leader:string;problem:string;objective:string;scope:string;customer:string;metric:string;baseline:string;target:string;startDate:string;targetDate:string;estimatedInvestment:number;estimatedSavings:number;team:string;ideaEvidence:string};
+function projectFromIntake(row:Intake<Initiative>,session:ActiveSession){
+    const {mode, type, category, title, processId, sponsor, leader, problem, objective, scope, customer, metric, baseline, target, startDate, targetDate, estimatedInvestment, estimatedSavings, team, ideaEvidence}=row.payload;
     const isIdea = mode === "idea";
     const project = createImprovementProject({
       title,
@@ -162,18 +161,50 @@ function ProjectRegistration({ session, sequence, onCreate }: { session: ActiveS
       estimatedInvestment: isIdea ? 0 : estimatedInvestment,
       estimatedSavings: isIdea ? 0 : estimatedSavings,
       team: isIdea ? [] : team.split(",").map((member) => member.trim()).filter(Boolean),
-    }, sequence);
+    }, row.code??'');
     if (ideaEvidence) {
-      project.evidence = [{ id: `EVI-${Date.now()}`, name: ideaEvidence, uploadedBy: session.name, uploadedAt: new Date().toISOString() }];
+      project.evidence = [{ id: row.id, name: ideaEvidence, uploadedBy: session.name, uploadedAt: row.updated_at }];
     }
-    onCreate(project);
+
+    return {...project,id:row.id,createdAt:row.updated_at,updatedAt:row.updated_at};
+}
+
+function ProjectRegistration({ session, initial, busy, onSave }: { session: ActiveSession; initial?:Initiative; busy:boolean; onSave:(fields:Initiative,register:boolean)=>void }) {
+  const availableProcesses = session.userType === "Administrador"
+    ? processCatalog
+    : processCatalog.filter((process) => session.assignedProcessIds.includes(process.id));
+  const [mode, setMode] = useState<IntakeMode>(initial?.mode ?? ("idea"));
+  const [type, setType] = useState<ImprovementProjectType>(initial?.type ?? ("kaizen"));
+  const [category, setCategory] = useState<ImprovementProjectCategory>(initial?.category ?? ("process"));
+  const [title, setTitle] = useState(initial?.title ?? (""));
+  const [processId, setProcessId] = useState(initial?.processId ?? (session.userType === "Administrador" ? "P-08" : (session.assignedProcessIds[0] ?? "")));
+  const [sponsor, setSponsor] = useState(initial?.sponsor ?? (""));
+  const [leader, setLeader] = useState(initial?.leader ?? (session.name));
+  const [problem, setProblem] = useState(initial?.problem ?? (""));
+  const [objective, setObjective] = useState(initial?.objective ?? (""));
+  const [scope, setScope] = useState(initial?.scope ?? (""));
+  const [customer, setCustomer] = useState(initial?.customer ?? (""));
+  const [metric, setMetric] = useState(initial?.metric ?? (""));
+  const [baseline, setBaseline] = useState(initial?.baseline ?? (""));
+  const [target, setTarget] = useState(initial?.target ?? (""));
+  const [startDate, setStartDate] = useState(initial?.startDate ?? (todayIso()));
+  const [targetDate, setTargetDate] = useState(initial?.targetDate ?? (addDaysIso(45)));
+  const [estimatedInvestment, setEstimatedInvestment] = useState(initial?.estimatedInvestment ?? (0));
+  const [estimatedSavings, setEstimatedSavings] = useState(initial?.estimatedSavings ?? (0));
+  const [team, setTeam] = useState(initial?.team ?? (""));
+  const [ideaEvidence, setIdeaEvidence] = useState(initial?.ideaEvidence ?? (""));
+
+  const fields={mode, type, category, title, processId, sponsor, leader, problem, objective, scope, customer, metric, baseline, target, startDate, targetDate, estimatedInvestment, estimatedSavings, team, ideaEvidence};
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    onSave(fields,true);
   }
 
   return (
     <form className="continuous-registration work-panel" onSubmit={submit}>
       <header className="continuous-section-heading">
         <div><span>Ingreso de iniciativa</span><h3>{mode === "idea" ? "Captura de idea" : "Alta de proyecto"}</h3><p>{mode === "idea" ? "Registra la oportunidad; el encargado definirá la ruta y el alcance." : "Carga un proyecto ya estructurado para integrarlo al Plan General."}</p></div>
-        <span className="continuous-request-code">MC-{new Date().getFullYear()}-{String(sequence).padStart(3, "0")}</span>
+        <span className="continuous-request-code">Borrador</span>
       </header>
 
       <div className="continuous-intake-switch" role="tablist" aria-label="Tipo de captura">
@@ -224,7 +255,7 @@ function ProjectRegistration({ session, sequence, onCreate }: { session: ActiveS
         </div>
       ) : null}
 
-      <footer className="continuous-form-footer"><span><FileCheck2 size={16} /> {mode === "idea" ? "La idea quedará abierta para evaluación." : "El proyecto se integrará al Plan General."}</span><button className="button button-primary" type="submit">{mode === "idea" ? "Registrar idea" : "Registrar proyecto"} <ArrowRight size={16} /></button></footer>
+      <footer className="continuous-form-footer"><span><FileCheck2 size={16} /> {mode === "idea" ? "La idea quedará abierta para evaluación." : "El proyecto se integrará al Plan General."}</span><button className="button button-secondary" type="button" disabled={busy} onClick={()=>onSave(fields,false)}>Guardar borrador</button><button className="button button-primary" type="submit" disabled={busy}>{mode === "idea" ? "Registrar idea" : "Registrar proyecto"} <ArrowRight size={16} /></button></footer>
     </form>
   );
 }

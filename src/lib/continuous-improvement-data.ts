@@ -333,13 +333,13 @@ export function buildProjectRoute(
 
 export function createImprovementProject(
   input: CreateImprovementProjectInput,
-  sequence: number,
+  sequence: number | string,
 ): ImprovementProject {
   const now = new Date().toISOString();
   const year = new Date(input.startDate || now).getFullYear();
   return {
     id: `MC-${Date.now()}`,
-    code: `MC-${year}-${String(sequence).padStart(3, "0")}`,
+    code: typeof sequence === "string" ? sequence : `MC-${year}-${String(sequence).padStart(3, "0")}`,
     ...input,
     intakeSource: input.intakeSource ?? "direct",
     status: "Abierto",

@@ -529,12 +529,13 @@ export function RncpForm({ flowReady, administrator, companies, demo, onSaved, o
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const [persistedId, setPersistedId] = useState(report?.id);
-  const [persistedFolio, setPersistedFolio] = useState(report?.folio);
+  const [persistedFolio, setPersistedFolio] = useState(report?.status==="draft"?undefined:report?.folio);
   const native = !report || report.origin === "native";
   const flowRequested = process.env.NEXT_PUBLIC_RNCP_FLOW_ENABLED === "true";
   const flowEnabled = flowRequested && flowReady;
   const activationPending = !demo && !flowEnabled && (!report || flowRequested);
   const photos = useRncpInitialPhotos(report?.id, flowEnabled && native && !demo);
+  const pendingSubmission = useRef<string | null>(null);
   const draftRequest = useRef<{key:string;values:RncpDraftInput} | null>(null);
   const [requiresReopen,setRequiresReopen]=useState(false);
   const [pdf,setPdf] = useState<{url:string;name:string} | null>(null);
@@ -573,7 +574,7 @@ export function RncpForm({ flowReady, administrator, companies, demo, onSaved, o
         if (!flowEnabled) {
           const result = await saveRncpReport(action, values, persistedId, action === "correct" ? reason : undefined);
           setPersistedId(result.report.id);
-          setPersistedFolio(result.report.folio);
+          setPersistedFolio(result.report.folio||undefined);
           await onSaved(action === "submit");
           setNotice(action === "submit" ? "RNCP registrada para seguimiento. La comunicación real se registra por separado." : action === "correct" ? "Corrección administrativa registrada en el historial." : "Borrador guardado en IntegraQ.");
           return;
@@ -583,17 +584,23 @@ export function RncpForm({ flowReady, administrator, companies, demo, onSaved, o
           await photos.save(persistedId);await onSaved(false);
           setNotice("Fotografías conservadas. Abre el borrador guardado para revisar sus datos actuales antes de editar o registrar.");return;
         }
+        const requestBody=JSON.stringify(values);
+        const retry=action==="submit" && persistedId && !photos.dirty && pendingSubmission.current===requestBody;
         if (!persistedId) draftRequest.current ??= {key:crypto.randomUUID(),values:structuredClone(values)};
-        let result = await saveRncpReport(action === "submit" ? "draft" : action, !persistedId && draftRequest.current ? draftRequest.current.values : values, persistedId, action === "correct" ? reason : undefined, !persistedId ? draftRequest.current?.key : undefined);
+        let result = retry ? await saveRncpReport("submit",values,persistedId) : await saveRncpReport(action === "submit" ? "draft" : action, !persistedId && draftRequest.current ? draftRequest.current.values : values, persistedId, action === "correct" ? reason : undefined, !persistedId ? draftRequest.current?.key : undefined);
         setPersistedId(result.report.id);
-        setPersistedFolio(result.report.folio);
+        setPersistedFolio(result.report.folio||undefined);
         if(result.requiresReload)setRequiresReopen(true);
         if(result.requiresReload && result.report.status!=="draft"){
           await onSaved(false);setNotice("El expediente recuperado ya fue registrado. Ábrelo para consultar su versión actual; no se modificó.");return;
         }
-        if (native && action !== "correct") await photos.save(result.report.id);
+        if (!retry && native && action !== "correct") await photos.save(result.report.id);
         if(result.requiresReload){await onSaved(false);setNotice("Borrador con fotografías guardado. Ábrelo para revisar sus datos actuales y registrar; no se reaplicaron datos antiguos.");return;}
-        if (action === "submit") result = await saveRncpReport("submit",values,result.report.id);
+        if (action === "submit") {
+          pendingSubmission.current=requestBody;
+          if(!retry)result = await saveRncpReport("submit",values,result.report.id);
+          setPersistedFolio(result.report.folio);
+        }
         if(action==="submit" || action==="correct") {
           try{await generateStoredRncpPdf(result.report.id);}catch(cause){
             await onSaved(true);setRequiresReopen(true);
@@ -601,6 +608,7 @@ export function RncpForm({ flowReady, administrator, companies, demo, onSaved, o
           }
         }
         await onSaved(action === "submit");
+        pendingSubmission.current=null;
         setNotice(action === "submit" ? "RNCP registrada para seguimiento. La comunicación real se registra por separado." : action === "correct" ? "Corrección administrativa registrada en el historial." : "Borrador guardado en IntegraQ.");
       }
     } catch (cause) { setError(cause instanceof Error ? cause.message : "No fue posible guardar la RNCP."); }
@@ -608,7 +616,7 @@ export function RncpForm({ flowReady, administrator, companies, demo, onSaved, o
   }
 
   return <section className="rncp-form-panel">
-    <header><div><p className="module-kicker">Formato F-CA-25</p><h3>{report ? `${report.folio} · ${correction ? "Corrección administrativa" : "Editar borrador"}` : "Nuevo Reporte de No Calidad"}</h3><p>Guardar borrador admite información incompleta. Registrar valida los campos obligatorios; el plazo inicia con una comunicación real verificada.</p></div><span>{report ? reportStateLabel(report) : "Nuevo"}</span></header>
+    <header><div><p className="module-kicker">Formato F-CA-25</p><h3>{report ? correction ? `${report.folio} · Corrección administrativa` : "Editar borrador" : "Nuevo Reporte de No Calidad"}</h3><p>Guardar borrador admite información incompleta. Registrar valida los campos obligatorios; el plazo inicia con una comunicación real verificada.</p></div><span>{report ? reportStateLabel(report) : "Nuevo"}</span></header>
     {requiresReopen&&persistedId&&onReopen?<button type="button" disabled={saving||photos.busy||photos.dirty} onClick={()=>void reopenSaved()}>Abrir borrador guardado</button>:null}
     <form onSubmit={(event) => event.preventDefault()}>
       <fieldset disabled={!editable || saving || requiresReopen}>

@@ -15,13 +15,13 @@ it("reuses a confirmed task and blocks a second create after an ambiguous provid
   await expect(syncEntity(ledger as never,"principal","v1",async()=>undefined,mutate)).rejects.toThrow(/conciliación/);
   expect(mutate).not.toHaveBeenCalled();
 });
-it("updates the linked ID and confirms it through an independent read",async()=>{
+it("leaves remote tasks intact when local fields change",async()=>{
   const ledger={read:vi.fn().mockResolvedValue({state:"done",fingerprint:"old",task:entity}),claim:vi.fn().mockResolvedValue("lease"),audit:vi.fn(),finish:vi.fn()};
   const mutate=vi.fn(),lookup=vi.fn().mockResolvedValue(entity);
   await syncEntity(ledger as never,"principal","new",lookup,mutate);
-  expect(mutate).toHaveBeenCalledWith(101);
-  expect(lookup).toHaveBeenCalledTimes(2);
-  expect(ledger.finish).toHaveBeenCalledWith("principal","lease",true,entity);
+  expect(mutate).not.toHaveBeenCalled();
+  expect(lookup).toHaveBeenCalledOnce();
+  expect(ledger.claim).not.toHaveBeenCalled();
 });
 it("rejects a moved task or a subtask on another parent",()=>{
   expect(()=>linked({id:101,project_id:2233821,task_list_id:7})).toThrow();

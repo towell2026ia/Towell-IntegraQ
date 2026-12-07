@@ -114,6 +114,9 @@ export interface CorrectiveAction {
   dueDate: string;
   status: CorrectiveActionStatus;
   progress: number;
+  redboothUrl?: string;
+  progressExpired?: boolean;
+  progressUnavailable?: boolean;
   evidenceCount: number;
   rootCause?: string;
   aiDraft?: AiRootCauseDraft;

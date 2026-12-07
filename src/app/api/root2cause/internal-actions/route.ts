@@ -34,5 +34,13 @@ export async function GET() {
       .map(row => ({ ...row, read_authorized_for: session.authUserId })));
     if (page.length < pageSize) break;
   }
+  if (rows.some(row=>row.corrective_action_a3)) {
+    try {
+      const {includeDeliveries}=await import("@/lib/root2cause/redbooth-progress");
+      await includeDeliveries(session.organizationId,rows);
+    } catch {
+      return NextResponse.json({error:"No se pudieron verificar los vínculos de los expedientes."},{status:503});
+    }
+  }
   return NextResponse.json({ actions: rows }, { headers: { "Cache-Control": "private, no-store" } });
 }

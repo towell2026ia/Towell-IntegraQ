@@ -229,7 +229,7 @@ export async function loadMatrixReports(context: RncpContext, requestedId?: stri
   timing?.("related", performance.now() - relatedStart);
   return rows.map((row): MatrixReport => {
     const missing = requirements.get(row.id);
-    return { id: row.id, folio: row.folio, organizationId: row.organization_id, supplierId: row.supplier_id,
+    return { id: row.id, folio: row.status==='draft' && row.source_kind!=='historical' ? 'Borrador' : row.folio, organizationId: row.organization_id, supplierId: row.supplier_id,
       supplierName: names.get(row.supplier_id ?? "")?.name ?? row.historical_supplier_name ?? "Proveedor pendiente de conciliación",
       supplierCode: names.get(row.supplier_id ?? "")?.code ?? row.historical_supplier_code ?? "",
       reportDate: row.report_date, material: row.classification ?? (row.source_kind === "historical" ? row.material_or_service ?? "" : "Sin clasificación"), defect: row.description ?? row.finding_type ?? "", actionType: row.action_type ?? "",

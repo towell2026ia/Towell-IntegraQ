@@ -95,6 +95,6 @@ describe("audit occurrence rules", () => {
 
   it("creates an immutable occurrence snapshot", () => {
     const occurrence = createAuditOccurrence({ ...emptyAuditDraft(), title: "Prueba" }, [], "Administrador", false, new Date("2026-09-14T12:00:00Z"));
-    expect(occurrence).toMatchObject({ code: "AUD-2026-0001", status: "draft", createdBy: "Administrador" });
+    expect(occurrence).toMatchObject({ code: "", status: "draft", createdBy: "Administrador" });
   });
 });

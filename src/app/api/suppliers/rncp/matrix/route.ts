@@ -1,6 +1,6 @@
 import { mayReadSupplier } from "@/lib/rncp/read-access";
 import { NextResponse } from "next/server";
-import { buildMatrixDashboard, matchesFilters } from "@/lib/rncp/analytics";
+import { buildMatrixDashboard, isOfficialRncp, matchesFilters } from "@/lib/rncp/analytics";
 import { generateSupplierAlerts, semanticAlerts, validateAlertRules } from "@/lib/rncp/alerts";
 import { emptyMatrixFilters, type MatrixFilters } from "@/lib/rncp/model";
 import { loadMatrixOriginalCounts, loadMatrixReports, readRncpSettings, rncpContext, RncpError } from "@/lib/rncp/server";
@@ -52,16 +52,16 @@ export async function GET(request: Request) {
     const format = query.get("format");
     if (format === "csv" || format === "xlsx") {
       if (!mayReadSupplier(context.session,"exportar")) throw new RncpError("Exportación no autorizada.", 403);
-      return exportMatrix(dashboard, format);
+      return exportMatrix({...dashboard,reports:dashboard.reports.filter(isOfficialRncp)}, format);
     }
     const rules = validateAlertRules(configuration.settings.alertRules);
     const dateFree = { ...filters, year: "", month: "", day: "", from: "", to: "" };
-    const candidates = reports.filter(r => matchesFilters(r, dateFree, now));
-    const range = selectedAlertPeriod(filters, dashboard.reports, now);
+    const candidates = reports.filter(r => isOfficialRncp(r) && matchesFilters(r, dateFree, now));
+    const range = selectedAlertPeriod(filters, dashboard.reports.filter(isOfficialRncp), now);
     dashboard.alerts = generateSupplierAlerts(candidates, now, rules, configuration.reviews, range);
     const provider = configuredSemanticProvider();
     // No service call occurs unless both deployment configuration and recorded admin consent exist.
-    const semantic = await semanticAlerts(dashboard.reports, provider, configuration.settings.semanticAiApproved,
+    const semantic = await semanticAlerts(dashboard.reports.filter(isOfficialRncp), provider, configuration.settings.semanticAiApproved,
       range ?? { from: new Date(Date.parse(now) - (rules.periodDays - 1) * 86_400_000).toISOString().slice(0, 10), to: now.slice(0, 10) });
     dashboard.aiStatus = semantic.status;
     dashboard.alerts.push(...semantic.alerts.map(alert => ({ ...alert, review: configuration.reviews[alert.key] })));

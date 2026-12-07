@@ -1,0 +1,150 @@
+import { NextResponse } from "next/server";
+import {
+  normalizeAuditRules,
+  validateAuditDraft,
+  type AuditDraft,
+} from "@/lib/audit-data";
+import { canPerformModuleAction } from "@/lib/module-permissions";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { getAuthenticatedSession } from "@/lib/supabase/auth-session";
+
+const fields = "id,code,payload,revision,updated_at";
+const denied = () =>
+  NextResponse.json({ error: "Acceso denegado." }, { status: 403 });
+const invalid = () =>
+  NextResponse.json(
+    { error: "Revisa los datos de la captura." },
+    { status: 400 },
+  );
+
+async function context(request: Request) {
+  const moduleId = new URL(request.url).searchParams.get("module");
+  if (moduleId !== "audits" && moduleId !== "continuous-improvement") return;
+  const session = await getAuthenticatedSession();
+  if (
+    !session?.authUserId ||
+    !session.organizationId ||
+    session.workspaceMode !== "production" ||
+    !["Administrador", "Usuario interno"].includes(session.userType)
+  )
+    return;
+  if (
+    !canPerformModuleAction(session, moduleId, "create") &&
+    !(
+      moduleId === "audits" &&
+      canPerformModuleAction(session, moduleId, "manage")
+    )
+  )
+    return;
+  return { moduleId, session, org: session.organizationId };
+}
+
+export async function GET(request: Request) {
+  const ctx = await context(request);
+  if (!ctx) return denied();
+  const { data, error } = await createAdminClient()
+    .from("iq_module_intake")
+    .select(fields)
+    .eq("organization_id", ctx.org)
+    .eq("actor_id", ctx.session.authUserId)
+    .eq("module", ctx.moduleId)
+    .is("deleted_at", null)
+    .order("updated_at", { ascending: false });
+  return error
+    ? NextResponse.json(
+        { error: "No se pudieron consultar las capturas." },
+        { status: 503 },
+      )
+    : NextResponse.json(data, {
+        headers: { "Cache-Control": "private, no-store" },
+      });
+}
+
+export async function POST(request: Request) {
+  const ctx = await context(request);
+  if (!ctx) return denied();
+  const { moduleId, session, org } = ctx;
+  const { id, command, revision, payload } =
+    (await request.json().catch(() => null)) ?? {};
+  if (
+    !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(id) ||
+    !Number.isInteger(revision) ||
+    revision < 0 ||
+    !["save", "register", "delete"].includes(command) ||
+    !payload ||
+    typeof payload !== "object" ||
+    Array.isArray(payload)
+  )
+    return invalid();
+  if (command !== "delete") {
+    const processes =
+      moduleId === "audits" ? payload.processIds : [payload.processId];
+    if (
+      !Array.isArray(processes) ||
+      (session.userType !== "Administrador" &&
+        processes.some((p) => p && !session.assignedProcessIds.includes(p)))
+    )
+      return denied();
+    if (moduleId === "audits") {
+      try {
+        const draft = normalizeAuditRules(payload as AuditDraft);
+        if (
+          Object.keys(validateAuditDraft(draft, command === "register"))
+            .length &&
+          command === "register"
+        )
+          return invalid();
+      } catch {
+        return invalid();
+      }
+    } else if (command === "register") {
+      const required = [
+        "title",
+        "processId",
+        "problem",
+        "objective",
+        "startDate",
+        "targetDate",
+      ];
+      if (payload.mode === "project")
+        required.push(
+          "sponsor",
+          "leader",
+          "customer",
+          "scope",
+          "metric",
+          "baseline",
+          "target",
+        );
+      if (
+        !["idea", "project"].includes(payload.mode) ||
+        required.some(
+          (key) => typeof payload[key] !== "string" || !payload[key].trim(),
+        ) ||
+        !Number.isFinite(Date.parse(payload.startDate)) ||
+        !Number.isFinite(Date.parse(payload.targetDate)) ||
+        payload.targetDate < payload.startDate ||
+        payload.estimatedInvestment < 0 ||
+        payload.estimatedSavings < 0
+      )
+        return invalid();
+    }
+  }
+  const { data, error } = await createAdminClient()
+    .rpc("iq_save_intake", {
+      p_org: org,
+      p_actor: session.authUserId,
+      p_module: moduleId,
+      p_id: id,
+      p_command: command,
+      p_revision: revision,
+      p_payload: payload,
+    })
+    .single();
+  if (error || !data)
+    return NextResponse.json(
+      { error: "No se pudo guardar. Revisa si la captura ya cambió." },
+      { status: 409 },
+    );
+  return NextResponse.json(data);
+}

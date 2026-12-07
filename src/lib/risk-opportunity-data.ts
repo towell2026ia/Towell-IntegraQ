@@ -42,6 +42,7 @@ export interface RiskAssessment {
 }
 
 export interface RiskRecord {
+  code?: string;
   id: string;
   deletedAt?: string;
   deletedBy?: string;
@@ -81,6 +82,8 @@ export interface RiskAction {
 }
 
 export interface SwotItem {
+  code?: string;
+  withdrawnAt?: string;
   id: string;
   processId: string;
   cycle: number;
@@ -170,6 +173,10 @@ export function validateRiskWorkspaceEdit(current: RiskWorkspaceState, incoming:
           oldRisk.deletionReason !== nextRisk.deletionReason) {
           return `El retiro de ${oldRisk.id} requiere la operación administrativa.`;
         }
+      }
+      if (key === "swotItems") {
+        const before=oldItem as SwotItem, after=nextItem as SwotItem;
+        if(before.processId!==after.processId || (before.status!=="draft" || before.withdrawnAt) && before.withdrawnAt!==after.withdrawnAt) return "La referencia FODA debe conservarse.";
       }
       if (key === "risks") {
         const oldRisk = oldItem as RiskRecord;
@@ -356,7 +363,7 @@ export function calculateKeyResultProgress(base: number, target: number, actual:
 export function incorporateContribution(state: RiskWorkspaceState, contributionId: string, editor: string): RiskWorkspaceState {
   const contribution = state.contributions.find((item) => item.id === contributionId);
   if (!contribution || contribution.linkedSwotItemId) return state;
-  const swotItemId = `FODA-${contribution.targetProcessId}-${contribution.id}`;
+  const swotItemId = crypto.randomUUID();
   return {
     ...state,
     contributions: state.contributions.map((item) => item.id === contributionId ? { ...item, status: "incorporated", linkedSwotItemId: swotItemId, resolution: "Incorporada al FODA del proceso destino." } : item),

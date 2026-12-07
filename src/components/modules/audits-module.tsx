@@ -18,6 +18,7 @@ import {
   ShieldCheck,
   X,
 } from "lucide-react";
+import { useIntake } from "@/lib/module-intake";
 import { useMemo, useState } from "react";
 
 import {
@@ -67,7 +68,7 @@ const auditUsers = [
 
 export function AuditsModule({
   initialYear,
-  occurrences,
+  occurrences: local,
   onOccurrencesChange,
   session,
 }: {
@@ -76,6 +77,15 @@ export function AuditsModule({
   onOccurrencesChange: (occurrences: AuditOccurrence[]) => void;
   session: ActiveSession;
 }) {
+  const canCreate = canPerformModuleAction(session, "audits", "manage") || canPerformModuleAction(session, "audits", "create");
+  const remote = canCreate && !isDemoSession(session);
+  const intake = useIntake<AuditDraft>("audits", remote);
+  const [editing,setEditing] = useState<AuditOccurrence>();
+  const [captureId,setCaptureId]=useState(()=>crypto.randomUUID() as string);
+  const occurrences = useMemo(()=>[
+    ...intake.items.map(row=>({...createAuditOccurrence(row.payload,[],session.name,!!row.code,new Date(row.updated_at),row.code??""),id:row.id})),
+    ...local.filter(item=>!intake.items.some(row=>row.id===item.id)).map(item=>item.status==="draft"?{...item,code:""}:item)
+  ],[local,intake.items,session.name]);
   const [view, setView] = useState<AuditView>("calendar");
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<AuditStatus | "all">("all");
@@ -86,8 +96,6 @@ export function AuditsModule({
   const customerOptions = isDemoSession(session)
     ? demoCustomers
     : companyDirectory.companies.filter((company) => company.kind === "customer" && company.active).map(({ id, name }) => ({ id, name }));
-  const canCreate = canPerformModuleAction(session, "audits", "manage") || canPerformModuleAction(session, "audits", "create");
-
   const filtered = useMemo(() => {
     const normalized = query.trim().toLocaleLowerCase("es");
     return occurrences.filter((audit) => {
@@ -99,19 +107,32 @@ export function AuditsModule({
   }, [occurrences, query, statusFilter]);
 
   const beginCreate = () => {
+    setEditing(undefined);
+    setCaptureId(crypto.randomUUID());
     setCreated(null);
     setView("create");
   };
 
-  const save = (draft: AuditDraft, confirmed: boolean) => {
-    const occurrence = createAuditOccurrence(draft, occurrences, session.name, confirmed);
-    onOccurrencesChange([occurrence, ...occurrences]);
+  async function remove(audit:AuditOccurrence){
+    if(!window.confirm("¿Eliminar el borrador de auditoría?"))return;
+    const saved=intake.items.find(row=>row.id===audit.id);
+    if(saved && !await intake.send(saved.id,saved.revision,"delete",saved.payload))return;
+    onOccurrencesChange(local.filter(row=>row.id!==audit.id));
+  }
+
+  const save = async (draft: AuditDraft, confirmed: boolean) => {
+    const revision=intake.items.find(row=>row.id===captureId)?.revision??0;
+    const saved=remote?await intake.send(captureId,revision,confirmed?"register":"save",draft):null;
+    if(remote && !saved)return;
+    const occurrence={...createAuditOccurrence(draft,local,session.name,confirmed,new Date(),saved?.code??undefined),id:captureId};
+    const remaining=local.filter(row=>row.id!==captureId);
+    onOccurrencesChange(remote?remaining:[occurrence,...remaining]);
     setCreated(occurrence);
     setView(confirmed ? "success" : "registry");
   };
 
   if (view === "create") {
-    return <AuditCreateForm customers={customerOptions} existing={occurrences} onCancel={() => setView("calendar")} onSave={save} session={session} />;
+    return <AuditCreateForm initial={editing} busy={intake.busy} error={intake.error} customers={customerOptions} existing={occurrences.filter(a=>a.id!==captureId)} onCancel={() => setView("calendar")} onSave={save} session={session} />;
   }
 
   if (view === "success" && created) {
@@ -141,7 +162,8 @@ export function AuditsModule({
       </section>
 
       <section className="audit-metrics" aria-label="Resumen de auditorías">
-        <AuditMetric icon={<ShieldCheck size={19} />} label="Ocurrencias" value={occurrences.length} tone="blue" />
+        {intake.error && <p role="alert">{intake.error}</p>}
+        <AuditMetric icon={<ShieldCheck size={19} />} label="Ocurrencias" value={occurrences.length-drafts} tone="blue" />
         <AuditMetric icon={<CalendarDays size={19} />} label="Programadas" value={scheduled} tone="green" />
         <AuditMetric icon={<Clock3 size={19} />} label="Por programar" value={pending} tone="amber" />
         <AuditMetric icon={<FileText size={19} />} label="Borradores" value={drafts} tone="neutral" />
@@ -172,13 +194,13 @@ export function AuditsModule({
             onSelect={setSelectedAudit}
             selected={selectedAudit}
           />
-        ) : <AuditRegistry audits={filtered} />}
+        ) : <AuditRegistry audits={filtered} canEdit={canCreate} onRemove={remove} onEdit={audit=>{setEditing(audit);setCaptureId(audit.id);setView("create");}} />}
       </section>
     </div>
   );
 }
 
-function AuditRegistry({ audits }: { audits: AuditOccurrence[] }) {
+function AuditRegistry({ audits,canEdit,onEdit,onRemove }: { audits: AuditOccurrence[];canEdit:boolean;onEdit:(audit:AuditOccurrence)=>void;onRemove:(audit:AuditOccurrence)=>void }) {
   return (
     <div className="audit-table-wrap">
       <table className="audit-table">
@@ -191,7 +213,7 @@ function AuditRegistry({ audits }: { audits: AuditOccurrence[] }) {
               <td><strong>{audit.customerName || audit.organizationName || (audit.entityKind === "internal" ? "Interna" : "Por definir")}</strong><small>{audit.contactName || "Sin contacto externo"}</small></td>
               <td><strong>{auditDateLabel(audit)}</strong><small>{audit.scheduleType === "window" ? "Ventana de auditoría" : audit.scheduleType === "periodic" ? "Auditoría periódica" : audit.scheduleType === "pending" ? "Fecha pendiente" : "Fecha confirmada"}</small></td>
               <td><strong>{audit.responsibleName || "Por asignar"}</strong><small>{audit.participantNames.length} participantes</small></td>
-              <td><span className={`audit-status audit-status-${audit.status}`}>{auditStatusLabels[audit.status]}</span></td>
+              <td><span className={`audit-status audit-status-${audit.status}`}>{auditStatusLabels[audit.status]}</span>{canEdit && audit.status==="draft" && <><button type="button" className="button button-secondary" onClick={()=>onEdit(audit)}>Editar</button><button type="button" className="button button-secondary" onClick={()=>onRemove(audit)}>Eliminar</button></>}</td>
             </tr>
           ))}
         </tbody>
@@ -359,6 +381,7 @@ function getCalendarCells(year: number, month: number) {
 }
 
 function AuditCreateForm({
+  initial,busy,error,
   customers,
   existing,
   onCancel,
@@ -366,12 +389,13 @@ function AuditCreateForm({
   session,
 }: {
   customers: Array<{ id: string; name: string }>;
+  initial?:AuditDraft;busy:boolean;error:string;
   existing: AuditOccurrence[];
   onCancel: () => void;
   onSave: (draft: AuditDraft, confirmed: boolean) => void;
   session: ActiveSession;
 }) {
-  const [draft, setDraft] = useState<AuditDraft>(emptyAuditDraft);
+  const [draft, setDraft] = useState<AuditDraft>(initial??emptyAuditDraft);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [duplicates, setDuplicates] = useState<AuditOccurrence[]>([]);
   const [showDuplicates, setShowDuplicates] = useState(false);
@@ -409,6 +433,7 @@ function AuditCreateForm({
       setShowDuplicates(true);
       return;
     }
+    setShowDuplicates(false);
     onSave(normalized, true);
   };
 
@@ -553,9 +578,10 @@ function AuditCreateForm({
             {draft.attachments.length ? <div className="audit-attachment-list wide">{draft.attachments.map((attachment) => <div key={attachment.id}><FileText size={17} /><span><strong>{attachment.name}</strong><small>{formatFileSize(attachment.size)} · Versión {attachment.version}</small></span><button className="icon-button" type="button" title="Quitar archivo" onClick={() => update("attachments", draft.attachments.filter((item) => item.id !== attachment.id))}><X size={15} /></button></div>)}</div> : null}
           </AuditSection>
 
+          {error && <p role="alert">{error}</p>}
           <div className="audit-form-footer">
             <button className="button button-secondary" type="button" onClick={onCancel}>Cancelar</button>
-            <div><button className="button button-secondary" type="button" onClick={saveDraft}>Guardar borrador</button><button className="button button-primary" type="button" onClick={() => confirm()}><ShieldCheck size={17} /> Crear auditoría</button></div>
+            <div><button className="button button-secondary" type="button" disabled={busy} onClick={saveDraft}>Guardar borrador</button><button className="button button-primary" type="button" disabled={busy} onClick={() => confirm()}><ShieldCheck size={17} /> Crear auditoría</button></div>
           </div>
         </div>
       </div>

@@ -48,7 +48,7 @@ it("uses only the authorized summary for both general list variants", async () =
     const response=await GET(new Request("https://local.test/rncp"+query));
     expect(response.status).toBe(200);
     const {reports}=await response.json();
-    expect(reports[0].folio).toBe("R-01");
+    expect(reports[0]).toMatchObject({folio:"", status:"draft"});
     expect(reports[0]).not.toHaveProperty("description");
     expect(reports[0].actions).toEqual([]);
   }
@@ -122,7 +122,7 @@ describe("RNCP effectiveness source fields", () => {
 
 describe("photo draft retry key",()=>{
  it("lets a newly created draft continue to PDF and registration",async()=>{
-   state.rpc.mockResolvedValueOnce({data:{id:"new",folio:"TEST-2",status:"draft"},error:null,status:201});
+   state.rpc.mockResolvedValueOnce({data:{id:"new",folio:null,status:"draft"},error:null,status:201});
    expect(await (await POST(request())).json()).toMatchObject({report:{id:"new"},requiresReload:false});
  });
  const request=()=>new Request("https://local.test/api/suppliers/rncp",{method:"POST",body:JSON.stringify({action:"draft",draftKey:"11111111-1111-4111-a111-111111111111",values:{classification:"QAC",description:"Synthetic"}})});

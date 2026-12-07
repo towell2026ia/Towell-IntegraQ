@@ -3,7 +3,6 @@
 import { ArrowLeft, Download, FileText } from "lucide-react";
 import {type ReactNode} from "react";
 
-import { A3ClaimEvidence } from "./a3-claim-evidence";
 import type { ActiveSession } from "@/lib/session-data";
 import { getCorrectiveActionLabel } from "@/lib/domain";
 import type {
@@ -100,7 +99,7 @@ export function A3ActionReport({
           <div><small>Acción</small><strong>{action.title}</strong></div>
           <div><small>Proceso</small><strong>{action.area}</strong></div>
           <div><small>Responsable</small><strong>{action.owner}</strong></div>
-          <div><small>Avance</small><strong>{action.progress}%</strong></div>
+          <div><small>Avance</small><strong>{action.progress}%</strong>{analysis && !action.redboothUrl && <small>Pendiente de vincular</small>}{action.progressUnavailable && <small role="status">No se pudo actualizar</small>}</div>
         </div>
 
         <ReportSection number="1" title="Apertura y descripción del problema">
@@ -114,7 +113,6 @@ export function A3ActionReport({
             {analysis?.descriptiveTitle ? <ReportFact label="Descripción breve" value={analysis.descriptiveTitle} /> : null}
             <div className="wide"><small>Descripción integral</small><p>{action.problem}</p></div>
           </div>
-          {session && action.source === "customer" && action.qualityCaseId && <A3ClaimEvidence key={action.qualityCaseId} claimId={action.qualityCaseId}/>}
         </ReportSection>
 
         <ReportSection number="2" title="Evaluación de severidad">

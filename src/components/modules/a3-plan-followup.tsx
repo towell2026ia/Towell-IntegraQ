@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { CalendarClock, CheckCircle2, CircleDot, Clock, MoreHorizontal, Search } from "lucide-react";
 import type { CorrectiveAction } from "@/lib/types";
+import { A3ReportEvidence } from "./a3-report-evidence";
 import { A3StepEvidence } from "./a3-step-evidence";
 import { ROOT2CAUSE_REDBOOTH_ENABLED, getPlanSync, readSyncRecords, type PlanSync } from "@/lib/root2cause/redbooth-target";
 import styles from "./a3-plan-followup.module.css";
@@ -135,11 +136,11 @@ function PlanProgress({plan,action,write,quality,openReport,sync,overdue,onUpdat
     <h3>{plan.description}</h3><dl className={styles.details}>
       <div><dt>Responsable</dt><dd>{plan.owner_name || "Sin asignar"}</dd></div><div><dt>Compromiso</dt><dd>{plan.due_date || "Sin fecha"}</dd></div>
       <div><dt>Avance</dt><dd>{plan.note || "Sin registrar"}</dd></div><div><dt>Eficacia</dt><dd>{plan.effectiveness==="effective"?"Verificada":plan.effectiveness==="ineffective"?"Insuficiente":"Pendiente"} {plan.review_note}</dd></div>
-      <div><dt>Redbooth</dt><dd>{ROOT2CAUSE_REDBOOTH_ENABLED ? sync?.label ?? "Sin verificar" : "En espera"}</dd></div></dl>
+      <div><dt>Redbooth</dt><dd>{action?.redboothUrl ? "Avance del plan: "+action.progress+"%" : ROOT2CAUSE_REDBOOTH_ENABLED ? sync?.label ?? "Sin verificar" : "En espera"}</dd></div></dl>
     <div className={styles.controls}>
       {openReport && <button className="button button-secondary" type="button" onClick={openReport}>Ver expediente A3</button>}
       {write && !closed && <button className="button button-primary" type="button" disabled={busy} onClick={()=>show("progress")}>Registrar avance</button>}
-      {ROOT2CAUSE_REDBOOTH_ENABLED && sync?.url && <a className="button button-secondary" href={sync.url} target="_blank" rel="noreferrer">Ver en Redbooth</a>}
+      {ROOT2CAUSE_REDBOOTH_ENABLED && (action?.redboothUrl || sync?.url) && <a className="button button-primary" href={action?.redboothUrl ?? sync?.url} target="_blank" rel="noreferrer">Ver en Redbooth</a>}
       <button className="button button-secondary" type="button" disabled={busy} aria-expanded={more} onClick={()=>setMore(v=>!v)}><MoreHorizontal size={16}/>Más acciones</button>
     </div>
     {more && <div className={styles.controls}>
@@ -147,6 +148,10 @@ function PlanProgress({plan,action,write,quality,openReport,sync,overdue,onUpdat
       {write && !closed && action?.processId && <button type="button" onClick={()=>show("evidence")}>Adjuntar evidencia final</button>}
       {write && !closed && <button type="button" onClick={()=>show("complete")}>Registrar cumplimiento</button>}
       {quality && write && closed && <button type="button" onClick={()=>show("review")}>Verificar eficacia</button>}
+      {action?.a3 && <details><summary>Evidencias del expediente</summary>
+        <A3ReportEvidence analysis={action.a3}/>
+        <A3StepEvidence readOnly evidenceId={action.a3.evidenceId || action.id} step={plan.plan_id} processId={action.processId}/>
+      </details>}
       <button type="button" onClick={()=>show("history")}>Consultar historial</button>
     </div>}
     {op && <fieldset className={styles.form} disabled={busy}><legend>{{progress:"Registrar avance",assign:"Reasignar responsable",evidence:"Adjuntar evidencia final",complete:"Registrar cumplimiento",review:"Verificar eficacia",history:"Historial del plan · últimos 100 eventos visibles"}[op]}</legend>

@@ -13,7 +13,7 @@ export async function loadRiskWorkspace() {
 
 export async function saveRiskWorkspace(state: RiskWorkspaceState) {
   const response = await fetch("/api/risks/workspace", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ state }) });
-  return parseResponse<{ ok: true; updatedAt: string }>(response);
+  return parseResponse<{ ok: true; state: RiskWorkspaceState; updatedAt: string }>(response);
 }
 
 export async function softDeleteStoredRisk(id: string, reason: string, kind: "risk" | "axis" | "directionCandidate" = "risk") {

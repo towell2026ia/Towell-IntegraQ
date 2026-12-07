@@ -48,7 +48,7 @@ export async function GET(request: Request, context: { params: Promise<{ actionI
   const scope = await authorized(actionId);
   if ("error" in scope) return scope.error;
   const mode = new URL(request.url).searchParams.get("current");
-  if (mode === "view" || mode === "download") return currentPdf(scope, actionId, mode);
+  if (mode === "view" || mode === "download") return currentPdf(scope, actionId, request, mode);
   const fileId = new URL(request.url).searchParams.get("fileId");
   let query = scope.db.from("file_objects").select("id,bucket_id,object_path,original_name,version,sha256,size_bytes,is_current,created_at")
     .eq("workspace_id", scope.organizationId).eq("resource_type", "root2cause_official_pdf").eq("resource_id", actionId).is("deleted_at", null);
@@ -71,15 +71,15 @@ export async function GET(request: Request, context: { params: Promise<{ actionI
   return NextResponse.json({ fileId: file.id, version: file.version, sha256: file.sha256, signedUrl: signed.data.signedUrl }, { headers });
 }
 
-export async function POST(_request: Request, context: { params: Promise<{ actionId: string }> }) {
+export async function POST(request: Request, context: { params: Promise<{ actionId: string }> }) {
   const { actionId } = await context.params;
   if (!uuid.test(actionId)) return NextResponse.json({ error: "Identificador inválido." }, { status: 400, headers });
   const scope = await authorized(actionId);
   if ("error" in scope) return scope.error;
-  return currentPdf(scope, actionId);
+  return currentPdf(scope, actionId, request);
 }
 
-async function currentPdf(scope: Exclude<AuthorizedAction,{error:NextResponse}>, actionId:string, mode?: "view" | "download") {
+async function currentPdf(scope: Exclude<AuthorizedAction,{error:NextResponse}>, actionId:string, request:Request, mode?: "view" | "download") {
   const { action, admin, organizationId, session } = scope;
   const [customerResult, processResult] = await Promise.all([
     action.external_organization_id ? admin.from("organizations").select("id,name,kind,owning_organization_id").eq("id", action.external_organization_id).eq("kind", "customer").eq("owning_organization_id", organizationId).maybeSingle() : Promise.resolve({ data: null, error: null }),
@@ -98,7 +98,17 @@ async function currentPdf(scope: Exclude<AuthorizedAction,{error:NextResponse}>,
     nonDetectionCause: analysisRow?.non_detection_cause, rootCause: analysisRow?.root_cause,
     nonDetectionWhys: analysisRow?.non_detection_whys, rootCauseWhys: analysisRow?.root_cause_whys,
   } as Record<string, unknown>;
-  const pdf = buildRootCauseOfficialPdf({ folio: String(action.folio), actionTitle: action.title, status:action.status, progress:action.progress, title: String(workflow.descriptiveTitle ?? action.title), problem: String(action.problem), source: String(action.source),
+  const {delivery,refreshProgress}=await import("@/lib/root2cause/redbooth-progress");
+  const link=await delivery(organizationId,actionId);
+  let progress=link?.progress??0;
+  if(link && session.authUserId && isAdministrator(session) && canPerformModuleAction(session,"corrective-actions","update")){
+    try {
+      const {accessForDiscovery,connectionOrigin}=await import("@/lib/root2cause/redbooth-mcp-auth");
+      const access=await accessForDiscovery(connectionOrigin(request),organizationId+":"+session.authUserId);
+      progress=(await refreshProgress(link,access)).progress;
+    } catch { /* An unavailable provider never invalidates the last verified reading. */ }
+  }
+  const pdf = buildRootCauseOfficialPdf({ folio: String(action.folio), actionTitle: action.title, status:action.status, progress, title: String(workflow.descriptiveTitle ?? action.title), problem: String(action.problem), source: String(action.source),
     severity: String(action.severity), area: String(action.area ?? ""), process: String(processResult.data?.name ?? ""), owner: String(action.owner_name ?? ""), reportDate: String(action.created_at ?? ""),
     dueDate: String(action.due_date ?? ""), customer: String(customerResult.data?.name ?? ""), externalReference: String(action.external_reference ?? ""),
     analysis: { ...a3, ...(workflow as Record<string, unknown>), eventType: analysisRow?.event_type }, plans:orderedA3Plans(plans,workflow.planOrder) });

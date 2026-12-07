@@ -483,7 +483,12 @@ export function IntegraQWorkspace({
     let active = true;
     const timer = window.setTimeout(() => {
       void saveRiskWorkspace(riskWorkspace)
-        .then(() => { if (active) loadedRiskSnapshot.current = snapshot; })
+        .then(({state}) => {
+          if (!active) return;
+          const saved = normalizeRiskWorkspace(state);
+          loadedRiskSnapshot.current = JSON.stringify(saved);
+          if (loadedRiskSnapshot.current !== snapshot) setRiskWorkspace(saved);
+        })
         .catch((cause: unknown) => {
           if (!active) return;
           setRiskServerReady(false);

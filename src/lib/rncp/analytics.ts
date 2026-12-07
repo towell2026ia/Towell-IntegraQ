@@ -37,6 +37,7 @@ export function deriveLifecycle(report: MatrixReport, now: string): LifecycleRes
 }
 export function matchesFilters(report: MatrixReport, filters: MatrixFilters, now: string) {
   const date = report.reportDate;
+  if (!date && !isOfficialRncp(report) && filters.year) return matchesFilters(report,{...filters,year:""},now);
   if ((filters.year || filters.month || filters.day || filters.from || filters.to) && !date) return false;
   if (filters.year && date?.slice(0, 4) !== filters.year) return false;
   if (filters.month && date?.slice(5, 7) !== filters.month.padStart(2, "0")) return false;
@@ -49,14 +50,18 @@ export function matchesFilters(report: MatrixReport, filters: MatrixFilters, now
   const search = normalizeText(filters.search);
   return !search || normalizeText([report.folio, report.supplierName, report.supplierCode, report.defect].join(" ")).includes(search);
 }
+export function isOfficialRncp(report:MatrixReport) {
+  return report.origin==="historical" || report.legacyStatus!=="draft";
+}
 export function buildMatrixDashboard(all: MatrixReport[], filters = emptyMatrixFilters, now = new Date().toISOString()): MatrixDashboard {
   const available = all.filter(report => !report.deletedAt);
-  const reports = available.filter(report => matchesFilters(report, filters, now)).sort(compareRncpFolios);
-  const metrics: MatrixDashboard["metrics"] = { total: reports.length, draft: 0, open: 0, unattended: 0, in_process: 0, late: 0, validation: 0, closed: 0,
+  const reports = available.filter(report => matchesFilters(report, filters, now)).sort((a,b)=>Number(isOfficialRncp(a))-Number(isOfficialRncp(b)) || compareRncpFolios(a,b));
+  const official=reports.filter(isOfficialRncp);
+  const metrics: MatrixDashboard["metrics"] = { total: official.length, draft: reports.length-official.length, open: 0, unattended: 0, in_process: 0, late: 0, validation: 0, closed: 0,
     timely: 0, overdueNoResponse: 0, measurable: 0, responseCompliance: null, historical: 0 };
   const materials = new Map<string, number>(), statuses = new Map<string, number>(), dates = new Map<string, number>();
   const suppliers = new Map<string, MatrixDashboard["bySupplier"][number]>();
-  for (const report of reports) {
+  for (const report of official) {
     const life = deriveLifecycle(report, now); metrics[life.state]++;
     if (life.historical) metrics.historical++;
     // Only completed or overdue, verified notification cohorts have a measurable outcome.
@@ -73,7 +78,7 @@ export function buildMatrixDashboard(all: MatrixReport[], filters = emptyMatrixF
   metrics.responseCompliance = metrics.measurable ? metrics.timely / metrics.measurable * 100 : null;
   const bySupplier = [...suppliers.values()].sort((a, b) => b.count - a.count || a.label.localeCompare(b.label, "es"));
   let cumulative = 0;
-  for (const supplier of bySupplier) { cumulative += supplier.count; supplier.cumulativePercent = reports.length ? cumulative / reports.length * 100 : 0; }
+  for (const supplier of bySupplier) { cumulative += supplier.count; supplier.cumulativePercent = reports.length ? cumulative / official.length * 100 : 0; }
   return { reports, metrics, filters, now,
     byMaterial: [...materials].map(([label, count]) => ({ label, count })).sort((a, b) => legendPosition(a.label, materialColors) - legendPosition(b.label, materialColors) || a.label.localeCompare(b.label, "es")),
     byStatus: [...statuses].map(([label, count]) => ({ label, count })).sort((a, b) => legendPosition(a.label, statusColors) - legendPosition(b.label, statusColors)), bySupplier,
@@ -81,7 +86,7 @@ export function buildMatrixDashboard(all: MatrixReport[], filters = emptyMatrixF
     options: { years: [...new Set(available.flatMap(r => r.reportDate ? [r.reportDate.slice(0, 4)] : []))].sort().reverse(),
       materials: [...new Set(available.map(r => r.material).filter(Boolean))].sort((a, b) => a.localeCompare(b, "es")),
       suppliers: [...new Map(available.map(r => [supplierKey(r), { key: supplierKey(r), label: r.supplierName }])).values()].sort((a, b) => a.label.localeCompare(b.label, "es")) },
-    alerts: [], aiStatus: "disabled", schemaReady: true, sourceCount: available.length };
+    alerts: [], aiStatus: "disabled", schemaReady: true, sourceCount: available.filter(isOfficialRncp).length };
 }
 export function normalizeText(value: string) { return value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase("es").replace(/[^a-z0-9]+/g, " ").trim(); }
 function legendPosition(label: string, palette: Record<string, string>) { const index = Object.keys(palette).indexOf(label); return index < 0 ? 999 : index; }

@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { matrixQuery, rncpRequest, type MatrixResult } from "@/lib/rncp/client";
 import { emptyMatrixFilters, type MatrixFilters } from "@/lib/rncp/model";
-import { buildMatrixDashboard, matchesFilters } from "@/lib/rncp/analytics";
+import { buildMatrixDashboard, matchesFilters, isOfficialRncp } from "@/lib/rncp/analytics";
 import { generateSupplierAlerts } from "@/lib/rncp/alerts";
 import { selectedAlertPeriod } from "@/lib/rncp/alert-period";
 
@@ -52,8 +52,8 @@ export function filterMatrix(base: MatrixResult, filters: MatrixFilters) {
   if (matrixQuery(base.filters) === matrixQuery(filters)) return { result: base, needsAlerts: false };
   const dashboard = buildMatrixDashboard(base.reports, filters, base.now);
   const dateFree = { ...filters, year: "", month: "", day: "", from: "", to: "" };
-  const candidates = base.reports.filter(report => matchesFilters(report, dateFree, base.now));
-  const range = selectedAlertPeriod(filters, dashboard.reports, base.now);
+  const candidates = base.reports.filter(isOfficialRncp).filter(report => matchesFilters(report, dateFree, base.now));
+  const range = selectedAlertPeriod(filters, dashboard.reports.filter(isOfficialRncp), base.now);
   const rules = generateSupplierAlerts(candidates, base.now, base.settings.alertRules, {}, range);
   const signed = new Map(base.alerts.map(alert => [alert.key, alert]));
   const needsAlerts = (base.aiConfigured && base.settings.semanticAiApproved) || rules.some(alert => !signed.has(alert.key));

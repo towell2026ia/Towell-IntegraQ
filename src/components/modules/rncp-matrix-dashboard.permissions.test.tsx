@@ -32,5 +32,5 @@ it.each([
       specificPermissions:{"rncp.consultar_expedientes":true,"rncp.editar_rncp":grant}},
   }));
   expect(html.includes(">Editar</button>")).toBe(edit);
-  expect(html.includes('aria-label="Retirar TEST"')).toBe(withdraw);
+  expect(html.includes('aria-label="Eliminar borrador"')).toBe(withdraw);
 });

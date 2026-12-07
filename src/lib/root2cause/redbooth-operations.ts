@@ -98,13 +98,13 @@ export async function syncEntity(ledger:ReturnType<typeof operationLedger>,item:
   const confirmed=await lookup(previous?.task?.id);
   const existing=confirmed??await recoverIncomplete?.();
   if(previous?.task?.id && !existing)throw new Error("El vínculo existente no pudo verificarse en QTW.");
-  if(previous?.state==="done" && previous.fingerprint===fingerprint && confirmed)return confirmed;
+  if(previous?.state==="done" && confirmed)return confirmed;
   if(previous && !existing && !previous.task?.retryable)throw new Error("Redbooth aún no confirma la operación anterior. La creación sigue pendiente de conciliación.");
   const lease=await ledger.claim(item,previous,fingerprint);
   let known=existing;
   try{
     await ledger.audit("iniciada",item,existing?.id);
-    if(!existing || !item.startsWith("pdf-")) await mutate(existing?.id);
+    if(!existing || (!confirmed && item.startsWith("attachment-"))) await mutate(existing?.id);
     known=await lookup(existing?.id);
     if(!known)throw new Error("La escritura todavía no aparece en la consulta de Redbooth.");
     await ledger.audit("confirmada",item,known.id);

@@ -424,14 +424,12 @@ export function createDocumentRevision(
   const source = getWorkingVersion(document);
   if (!source || source.status !== "current") return document;
 
-  const nextRevision = Math.max(...document.versions.map((version) => version.revision)) + 1;
   return {
     ...document,
     versions: [
       {
         ...source,
-        id: `${document.id}-R${nextRevision}`,
-        revision: nextRevision,
+        id: crypto.randomUUID(),
         status: "draft",
         uploadedBy: actor,
         modifiedAt,
@@ -472,6 +470,7 @@ export function approveDocumentVersion(
       if (version.id === pending.id) {
         return {
           ...version,
+          revision: Math.max(version.revision, ...document.versions.filter(item => item.status === "current").map(item => item.revision + 1)),
           status: "current" as const,
           authorizedBy: actor,
           authorizedAt,

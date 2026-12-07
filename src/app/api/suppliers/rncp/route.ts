@@ -225,7 +225,7 @@ function mapReport(row: ReportRow, audits: AuditRow[], actions: RncpResponseActi
     validatedAt: row.validated_at ?? undefined, validationOutcome: row.validation_outcome ?? undefined,
     origin: row.source_kind ?? "legacy", notifiedAt: row.notified_at ?? undefined,
     responseDeadline: row.response_deadline ?? undefined, responseRequirements: row.response_requirements ?? undefined,
-    id: row.id, folio: row.folio, supplierId: row.supplier_id ?? undefined,
+    id: row.id, folio: row.status==='draft' && row.source_kind!=='historical' ? '' : row.folio, supplierId: row.supplier_id ?? undefined,
     supplierCode: supplier?.code, supplierName: supplier?.name,
     siteId: row.site_id ?? undefined, siteCode: site?.code, siteName: site?.name,
     reportDate: row.report_date ?? undefined,
@@ -259,7 +259,9 @@ function mapAction(row: ActionRow, evidenceLinks: EvidenceLinkRow[]): RncpRespon
 function first<T>(value: T | T[] | null) { return Array.isArray(value) ? value[0] : value; }
 function mutationIdentity(value: unknown) {
   const record = (Array.isArray(value) ? value[0] : value) as Record<string, unknown> | null;
-  if (typeof record?.id !== "string" || !record.id.trim() || typeof record.folio !== "string" || !record.folio.trim() || typeof record.status !== "string" || !record.status.trim()) return null;
+  if (typeof record?.id !== "string" || !record.id.trim() || typeof record.status !== "string" || !record.status.trim()) return null;
+  if (record.status==="draft") return {id:record.id,folio:"",status:record.status};
+  if (typeof record.folio!=="string" || !record.folio.trim()) return null;
   return { id: record.id, folio: record.folio, status: record.status };
 }
 

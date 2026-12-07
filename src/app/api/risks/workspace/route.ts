@@ -98,11 +98,11 @@ export async function PUT(request: Request) {
     const invalidMergedEdit = validateRiskWorkspaceEdit(record.values, nextState);
     if (invalidMergedEdit) return NextResponse.json({ error: invalidMergedEdit }, { status: 409 });
     const updated = await admin.from("form_records").update({ values: nextState }).eq("id", record.id)
-      .eq("updated_at", record.updated_at).select("updated_at").maybeSingle();
+      .eq("updated_at", record.updated_at).select("updated_at,values").maybeSingle();
     if (updated.error) throw updated.error;
     if (!updated.data) return NextResponse.json({ error: "La matriz cambió. Recarga y vuelve a intentar." }, { status: 409 });
     await admin.from("audit_log").insert({ actor_id: actor.id, action: "risk.workspace_updated", resource_type: "risk_workspace", resource_id: record.id, metadata: { cycle: nextState.cycle, candidate_count: nextState.directionCandidates.length, risk_count: nextState.risks.length } });
-    return NextResponse.json({ ok: true, updatedAt: updated.data.updated_at });
+    return NextResponse.json({ ok: true, state: updated.data.values, updatedAt: updated.data.updated_at });
   } catch (error) {
     console.error("No fue posible guardar la matriz base de riesgos.", error);
     return NextResponse.json({ error: "No fue posible guardar la matriz base en Supabase." }, { status: 500 });
