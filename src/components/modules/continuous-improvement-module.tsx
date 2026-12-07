@@ -91,7 +91,7 @@ export function ContinuousImprovementModule({ projects, onProjectsChange, sessio
   const benefits = scopedProjects.reduce((total, project) => total + project.realizedBenefit, 0);
   const pendingEvaluation = scopedProjects.filter((project) => project.status === "Abierto").length;
   async function remove(row:Intake<Initiative>){
-    if(!window.confirm("¿Eliminar el borrador de la iniciativa?"))return;
+    if(!documentAdministrator || !window.confirm("¿Eliminar el borrador de la iniciativa?"))return;
     if(remote && !await intake.send(row.id,row.revision,"delete",row.payload))return;
     setDemoDrafts(demoDrafts.filter(item=>item.id!==row.id));
     if(row.id===captureId)setCaptureId(crypto.randomUUID());
@@ -130,7 +130,7 @@ export function ContinuousImprovementModule({ projects, onProjectsChange, sessio
 
       {intake.error && <p role="alert">{intake.error}</p>}
       {activeView === "register" && canCreate
-        ? <>{drafts.map(row=><div key={row.id}>{row.payload.title||"Sin título"} · Borrador <button type="button" className="button button-secondary" onClick={()=>setCaptureId(row.id)}>Editar</button> <button type="button" className="button button-secondary" onClick={()=>remove(row)}>Eliminar</button></div>)}<ProjectRegistration key={captureId} session={session} initial={editing?.payload} busy={intake.busy} onSave={save}/></>
+        ? <>{drafts.map(row=><div key={row.id}>{row.payload.title||"Sin título"} · Borrador <button type="button" className="button button-secondary" onClick={()=>setCaptureId(row.id)}>Editar</button> {documentAdministrator && <button type="button" className="button button-secondary" onClick={()=>remove(row)}>Eliminar</button>}</div>)}<ProjectRegistration key={captureId} session={session} initial={editing?.payload} busy={intake.busy} onSave={save}/></>
         : <ProjectPortfolio canFollowUp={canFollowUp} documentAdministrator={documentAdministrator} manager={manager} projects={portfolio} scopedProjects={scopedProjects} selectedProjectId={selectedProjectId} onSelect={setSelectedProjectId} onProjectsChange={onProjectsChange} />}
     </div>
   );

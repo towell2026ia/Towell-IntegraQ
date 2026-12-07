@@ -157,12 +157,18 @@ export interface RiskWorkspaceState {
   directionCandidates: DirectionCandidate[];
 }
 
+export const swotRemovalDenied = "Solo un administrador puede eliminar borradores FODA.";
 const historicalCollections = ["axes", "swotItems", "risks", "actions", "contributions", "importIssues", "directionCandidates"] as const;
 
 /** Ordinary edits cannot silently remove records or forge an administrative deletion. */
-export function validateRiskWorkspaceEdit(current: RiskWorkspaceState, incoming: RiskWorkspaceState): string | null {
+export function validateRiskWorkspaceEdit(current: RiskWorkspaceState, incoming: RiskWorkspaceState, administrator = false): string | null {
+  const existing = new Set(current.swotItems.map(item => item.id));
+  if (incoming.swotItems.some(item => item.withdrawnAt !== undefined && !existing.has(item.id))) {
+    return "No se pueden crear registros FODA ya retirados.";
+  }
   for (const key of historicalCollections) {
     const proposed = new Map(incoming[key].map((item) => [item.id, item]));
+    if (proposed.size !== incoming[key].length) return "No se permiten identificadores duplicados.";
     for (const oldItem of current[key]) {
       const nextItem = proposed.get(oldItem.id);
       if (!nextItem) return `El registro ${oldItem.id} debe conservarse en el historial.`;
@@ -176,7 +182,14 @@ export function validateRiskWorkspaceEdit(current: RiskWorkspaceState, incoming:
       }
       if (key === "swotItems") {
         const before=oldItem as SwotItem, after=nextItem as SwotItem;
-        if(before.processId!==after.processId || (before.status!=="draft" || before.withdrawnAt) && before.withdrawnAt!==after.withdrawnAt) return "La referencia FODA debe conservarse.";
+        if (before.processId !== after.processId) return "La referencia FODA debe conservarse.";
+        if (before.withdrawnAt !== after.withdrawnAt) {
+          if (!administrator) return swotRemovalDenied;
+          if (before.status !== "draft" || after.status !== "draft" || before.withdrawnAt ||
+              typeof after.withdrawnAt !== "string" || !Number.isFinite(Date.parse(after.withdrawnAt))) {
+            return "La referencia FODA debe conservarse.";
+          }
+        }
       }
       if (key === "risks") {
         const oldRisk = oldItem as RiskRecord;

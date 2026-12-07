@@ -5,6 +5,7 @@ import {
   type AuditDraft,
 } from "@/lib/audit-data";
 import { canPerformModuleAction } from "@/lib/module-permissions";
+import { isAdministrator } from "@/lib/session-data";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getAuthenticatedSession } from "@/lib/supabase/auth-session";
 
@@ -76,6 +77,7 @@ export async function POST(request: Request) {
     Array.isArray(payload)
   )
     return invalid();
+  if (command === "delete" && !isAdministrator(session)) return denied();
   if (command !== "delete") {
     const processes =
       moduleId === "audits" ? payload.processIds : [payload.processId];

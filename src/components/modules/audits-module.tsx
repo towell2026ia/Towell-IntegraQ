@@ -114,7 +114,7 @@ export function AuditsModule({
   };
 
   async function remove(audit:AuditOccurrence){
-    if(!window.confirm("¿Eliminar el borrador de auditoría?"))return;
+    if(!isAdministrator(session) || !window.confirm("¿Eliminar el borrador de auditoría?"))return;
     const saved=intake.items.find(row=>row.id===audit.id);
     if(saved && !await intake.send(saved.id,saved.revision,"delete",saved.payload))return;
     onOccurrencesChange(local.filter(row=>row.id!==audit.id));
@@ -194,13 +194,13 @@ export function AuditsModule({
             onSelect={setSelectedAudit}
             selected={selectedAudit}
           />
-        ) : <AuditRegistry audits={filtered} canEdit={canCreate} onRemove={remove} onEdit={audit=>{setEditing(audit);setCaptureId(audit.id);setView("create");}} />}
+        ) : <AuditRegistry audits={filtered} canEdit={canCreate} onRemove={isAdministrator(session) ? remove : undefined} onEdit={audit=>{setEditing(audit);setCaptureId(audit.id);setView("create");}} />}
       </section>
     </div>
   );
 }
 
-function AuditRegistry({ audits,canEdit,onEdit,onRemove }: { audits: AuditOccurrence[];canEdit:boolean;onEdit:(audit:AuditOccurrence)=>void;onRemove:(audit:AuditOccurrence)=>void }) {
+function AuditRegistry({ audits,canEdit,onEdit,onRemove }: { audits: AuditOccurrence[];canEdit:boolean;onEdit:(audit:AuditOccurrence)=>void;onRemove?:(audit:AuditOccurrence)=>void }) {
   return (
     <div className="audit-table-wrap">
       <table className="audit-table">
@@ -213,7 +213,7 @@ function AuditRegistry({ audits,canEdit,onEdit,onRemove }: { audits: AuditOccurr
               <td><strong>{audit.customerName || audit.organizationName || (audit.entityKind === "internal" ? "Interna" : "Por definir")}</strong><small>{audit.contactName || "Sin contacto externo"}</small></td>
               <td><strong>{auditDateLabel(audit)}</strong><small>{audit.scheduleType === "window" ? "Ventana de auditoría" : audit.scheduleType === "periodic" ? "Auditoría periódica" : audit.scheduleType === "pending" ? "Fecha pendiente" : "Fecha confirmada"}</small></td>
               <td><strong>{audit.responsibleName || "Por asignar"}</strong><small>{audit.participantNames.length} participantes</small></td>
-              <td><span className={`audit-status audit-status-${audit.status}`}>{auditStatusLabels[audit.status]}</span>{canEdit && audit.status==="draft" && <><button type="button" className="button button-secondary" onClick={()=>onEdit(audit)}>Editar</button><button type="button" className="button button-secondary" onClick={()=>onRemove(audit)}>Eliminar</button></>}</td>
+              <td><span className={`audit-status audit-status-${audit.status}`}>{auditStatusLabels[audit.status]}</span>{canEdit && audit.status==="draft" && <><button type="button" className="button button-secondary" onClick={()=>onEdit(audit)}>Editar</button>{onRemove && <button type="button" className="button button-secondary" onClick={()=>onRemove(audit)}>Eliminar</button>}</>}</td>
             </tr>
           ))}
         </tbody>

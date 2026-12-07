@@ -94,6 +94,26 @@ describe("risk administrative deletion", () => {
     expect(state.calls.filter((call) => call.method === "delete")).toHaveLength(0);
   });
 
+  it.each([true, false])("checks the administrator role for FODA retirement (admin=%s)", async administrator => {
+    const item = { id: "draft", status: "draft", processId: "P-03", description: "Ejemplo" };
+    const values = { ...workspace, swotItems: [item] };
+    const proposed = { ...workspace, swotItems: [{ ...item, withdrawnAt: "2026-12-07T15:00:00Z" }] };
+    state.session = { ...state.session!, userType: administrator ? "Administrador" : "Usuario interno",
+      assignedProcessIds: ["P-03"], moduleActionPermissions: [{ moduleId: "risks", action: "update" }] };
+    state.responses.profiles = [{ data: { user_type: administrator ? "administrator" : "internal", status: "active" }, error: null }];
+    state.responses.form_definitions = [{ data: { id: "form-id" }, error: null }];
+    state.responses.form_records = [
+      { data: { id: "record-id", values, updated_at: "2026-12-07" }, error: null },
+      { data: { values: proposed, updated_at: "2026-12-08" }, error: null },
+    ];
+    const response = await PUT(new Request("https://integraq.test/api/risks/workspace", {
+      method: "PUT", body: JSON.stringify({ state: proposed, administrator: true }),
+    }));
+    expect(response.status).toBe(administrator ? 200 : 403);
+    if (!administrator) expect(await response.json()).toMatchObject({ error: expect.stringContaining("FODA") });
+    expect(calls("form_records", "update")).toHaveLength(administrator ? 1 : 0);
+  });
+
   it("rejects an ordinary PUT that omits a historical risk", async () => {
     state.responses.profiles = [{ data: { user_type: "administrator", status: "active" }, error: null }];
     state.responses.form_definitions = [{ data: { id: "form-id" }, error: null }];

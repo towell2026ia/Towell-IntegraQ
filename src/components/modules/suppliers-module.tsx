@@ -641,7 +641,7 @@ export function RncpForm({ flowReady, administrator, companies, demo, onSaved, o
           {correction ? <label className="wide"><span>Motivo de corrección administrativa *</span><textarea rows={3} value={reason} onChange={(event) => setReason(event.target.value)} /></label> : null}
         </div>
       </fieldset>
-      {flowEnabled && native ? <RncpInitialPhotos photos={photos} editable={!correction && !demo} disabled={saving || !editable} /> : !native ? <p>Los RNCP históricos conservan sus originales; consulta su PDF desde el Dashboard RNCP.</p> : null}
+      {flowEnabled && native ? <RncpInitialPhotos administrator={administrator} photos={photos} editable={!correction && !demo} disabled={saving || !editable} /> : !native ? <p>Los RNCP históricos conservan sus originales; consulta su PDF desde el Dashboard RNCP.</p> : null}
       {notice ? <div className="form-success"><CheckCircle2 size={17} /> {notice}</div> : null}
       {error ? <div className="form-error" role="alert">{error}</div> : null}
       {activationPending ? <p role="status">El registro RNCP está pendiente de activación. Los reportes existentes siguen disponibles para consulta.</p> : null}

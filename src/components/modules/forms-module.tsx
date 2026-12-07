@@ -357,7 +357,7 @@ export function FormsModule({
                 <FormStructureEditor
                   form={selectedForm}
                   onAddField={addField}
-                  onRemoveField={removeField}
+                  onRemoveField={documentAdministrator ? removeField : undefined}
                   onSave={saveStructure}
                   onUpdateField={updateField}
                   onUpdateForm={(changes) => updateSelected((form) => ({ ...form, ...changes }))}
@@ -405,7 +405,7 @@ function FormStructureEditor({
 }: {
   form: AppFormDefinition;
   onAddField: () => void;
-  onRemoveField: (fieldId: string) => void;
+  onRemoveField?: (fieldId: string) => void;
   onSave: () => void;
   onUpdateField: (fieldId: string, changes: Partial<AppFormField>) => void;
   onUpdateForm: (changes: Partial<AppFormDefinition>) => void;
@@ -440,7 +440,7 @@ function FormStructureEditor({
             {field.type === "number" ? <label className="forms-field-unit"><span>Unidad</span><input value={field.unit ?? ""} onChange={(event) => onUpdateField(field.id, { unit: event.target.value })} /></label> : null}
             <label className="forms-required-toggle"><input type="checkbox" checked={field.required} onChange={(event) => onUpdateField(field.id, { required: event.target.checked })} /><span>Obligatorio</span></label>
             <code>{field.id}</code>
-            <button className="icon-button" type="button" onClick={() => onRemoveField(field.id)} disabled={form.fields.length === 1} title="Eliminar campo" aria-label={`Eliminar ${field.label}`}><Trash2 size={15} /></button>
+            {onRemoveField && <button className="icon-button" type="button" onClick={() => onRemoveField(field.id)} disabled={form.fields.length === 1} title="Eliminar campo" aria-label={`Eliminar ${field.label}`}><Trash2 size={15} /></button>}
           </article>
         ))}
       </div>

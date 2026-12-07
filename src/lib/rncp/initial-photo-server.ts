@@ -10,6 +10,7 @@ export function photoRpcError(error: {code?:string;message?:string}|null, operat
  if (["42P01","42883","42703"].includes(error.code??"")) throw new RncpError(`Error SQL al ${operation} (${error.code}). Conserva la captura para reintentar.`,503);
  if (message.includes("PHOTO_REPORT_PREPARED_QUOTA")) throw new RncpError("Se agotó la cuota de fotografías preparadas de este RNCP (24 archivos o 48 MiB). Los archivos conservados no se eliminan; solicita revisión de capacidad.",409);
  if (message.includes("PHOTO_ORG_PREPARED_QUOTA")) throw new RncpError("Se agotó la cuota de fotografías preparadas de la organización (240 archivos o 480 MiB). Solicita revisión de capacidad; no se eliminaron documentos.",409);
+ if (message.includes("PHOTO_REMOVE_ADMIN_ONLY")) throw new RncpError("Solo un administrador puede retirar fotografías guardadas. Recupera la selección guardada para continuar.",403);
  if (message.includes("PHOTO_CONFLICT")) throw new RncpError("La revisión de fotografías cambió. Consulta la versión guardada y concilia antes de volver a guardar.",409);
  if (message.includes("PHOTO_REQUEST_REUSED_WITH_DIFFERENT_PAYLOAD")) throw new RncpError("La solicitud inicial ya fue procesada con otros datos. Abre el borrador guardado; no se sobrescribió su contenido.",409);
  if (message.includes("PHOTO_DRAFT_LOCKED")) throw new RncpError("El RNCP ya no es un borrador editable. Sus fotografías se conservan sin cambios.",409);

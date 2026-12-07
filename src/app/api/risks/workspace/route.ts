@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 
 import { authorize } from "@/lib/access/authorize";
 import { processCatalog } from "@/lib/configuration-data";
-import { buildEmptyRiskWorkspace, softDeleteRiskWorkspaceItem, validateRiskWorkspaceEdit, type RiskWorkspaceDeleteKind, type RiskWorkspaceState } from "@/lib/risk-opportunity-data";
+import { buildEmptyRiskWorkspace, swotRemovalDenied, softDeleteRiskWorkspaceItem, validateRiskWorkspaceEdit, type RiskWorkspaceDeleteKind, type RiskWorkspaceState } from "@/lib/risk-opportunity-data";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getAuthenticatedSession } from "@/lib/supabase/auth-session";
 import { createClient } from "@/lib/supabase/server";
@@ -84,8 +84,9 @@ export async function PUT(request: Request) {
     const record = await ensureWorkspace(actor, true);
     if (!record) return NextResponse.json({ error: "No fue posible inicializar la matriz." }, { status: 500 });
     if (!isWorkspaceState(record.values)) return NextResponse.json({ error: "La matriz base no está disponible." }, { status: 500 });
-    const invalidEdit = validateRiskWorkspaceEdit(record.values, payload.state);
-    if (invalidEdit) return NextResponse.json({ error: invalidEdit }, { status: 409 });
+    const administrator = actor.userType === "administrator" && session?.userType === "Administrador" && session.authUserId === actor.id;
+    const invalidEdit = validateRiskWorkspaceEdit(record.values, payload.state, administrator);
+    if (invalidEdit) return NextResponse.json({ error: invalidEdit }, { status: invalidEdit === swotRemovalDenied ? 403 : 409 });
     const admin = createAdminClient();
     let nextState = payload.state;
     if (actor.userType !== "administrator") {
@@ -95,7 +96,7 @@ export async function PUT(request: Request) {
       const allowed = new Set((permissions.data ?? []).map((permission) => permission.process_id));
       nextState = mergeScopedWorkspace(record.values, payload.state, allowed);
     }
-    const invalidMergedEdit = validateRiskWorkspaceEdit(record.values, nextState);
+    const invalidMergedEdit = validateRiskWorkspaceEdit(record.values, nextState, administrator);
     if (invalidMergedEdit) return NextResponse.json({ error: invalidMergedEdit }, { status: 409 });
     const updated = await admin.from("form_records").update({ values: nextState }).eq("id", record.id)
       .eq("updated_at", record.updated_at).select("updated_at,values").maybeSingle();

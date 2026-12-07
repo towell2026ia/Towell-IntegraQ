@@ -2,6 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";
 import { activeSession } from "@/lib/session-data";
+import { RncpInitialPhotos } from "./rncp-initial-photos";
 import { RncpMatrixDashboard } from "./rncp-matrix-dashboard";
 import type { MatrixListCache } from "@/hooks/use-rncp-matrix";
 
@@ -33,4 +34,14 @@ it.each([
   }));
   expect(html.includes(">Editar</button>")).toBe(edit);
   expect(html.includes('aria-label="Eliminar borrador"')).toBe(withdraw);
+});
+
+it.each([false, true])("keeps ordering available and restricts photo removal (admin=%s)", administrator => {
+  const photos = { ready: true, entries: [{ key: "a", name: "foto.jpg", size: 42, preview: "/photo", uploadedId: "a" }] };
+  const html = renderToStaticMarkup(createElement(RncpInitialPhotos, {
+    administrator, editable: true, disabled: false, photos: photos as never,
+  }));
+  expect(html.includes('aria-label="Quitar foto.jpg"')).toBe(administrator);
+  expect(html).toContain('aria-label="Subir foto.jpg"');
+  expect(html).toContain('aria-label="Agregar fotografías del defecto inicial"');
 });

@@ -39,6 +39,16 @@ describe("Root2Cause P0-04 action plan", () => {
       responsibleUsersError: "",
     }));
     expect(html).toContain("Agregar acción");
+    for (const canDelete of [false, true]) {
+      const rendered = renderToStaticMarkup(createElement(PlansStage, {
+        canDelete, draft: { origin: "internal", causeItems: [], plans: added } as never,
+        setDraft: () => {}, updatePlan: () => {}, responsibleUsers: [],
+        loadingResponsibleUsers: false, responsibleUsersError: "",
+      }));
+      expect(rendered.includes('aria-label="Eliminar acción"')).toBe(canDelete);
+      expect(rendered.includes("lucide-trash")).toBe(canDelete);
+      expect(rendered).toContain("Agregar acción");
+    }
     expect(html).toContain("M del Ishikawa");
     expect(html).toContain("Seleccionar M");
     expect(html).not.toContain("Seleccionar causa del Ishikawa");
