@@ -52,18 +52,18 @@ type PortalKind = "customer" | "supplier";
 
 type CustomerPublication = { id: string; customer_id: string | null; display_name: string; description: string | null; version: number; status: "draft" | "published" | "withdrawn" | "superseded"; file_id: string; original_name?: string; size_bytes?: number; revision: number; withdrawal_reason?: string | null; created_at: string; published_at?: string | null; withdrawn_at?: string | null; created_by_name?: string; published_by_name?: string; withdrawn_by_name?: string };
 
-function CustomerPortalAdmin({ initialCustomerId = "", session }: { initialCustomerId?: string; session?: ActiveSession }) {
+function CustomerPortalAdmin({ initialCustomerId = "", session,onCustomer }: {onCustomer?:(id:string)=>void; initialCustomerId?: string; session?: ActiveSession }) {
   const [general, setGeneral] = useState(false);
   return <section className="party-detail-section">
     <div className="quality-view-tabs" aria-label="Alcance documental">
       <button type="button" className={general ? "active" : ""} aria-pressed={general} onClick={() => setGeneral(true)}>Generales para clientes</button>
       <button type="button" className={!general ? "active" : ""} aria-pressed={!general} onClick={() => setGeneral(false)}>Por cliente</button>
     </div>
-    <PublicationLibrary session={session} key={general ? "general" : initialCustomerId} general={general} initialCustomerId={general ? "" : initialCustomerId}/>
+    <PublicationLibrary onCustomer={general?undefined:onCustomer} session={session} key={general ? "general" : initialCustomerId} general={general} initialCustomerId={general ? "" : initialCustomerId}/>
   </section>;
 }
 
-function PublicationLibrary({general, initialCustomerId, session}: {general: boolean; initialCustomerId: string; session?: ActiveSession}) {
+function PublicationLibrary({general, initialCustomerId, session,onCustomer}: {onCustomer?:(id:string)=>void;general: boolean; initialCustomerId: string; session?: ActiveSession}) {
   const [customers, setCustomers] = useState<Array<{ id: string; name: string; code: string }>>([]);
   const [customerId, setCustomerId] = useState(initialCustomerId);
   const [search, setSearch] = useState("");
@@ -121,9 +121,9 @@ function PublicationLibrary({general, initialCustomerId, session}: {general: boo
     <section className="portal-record-list"><header><div><h3>{general ? "Documentos generales para clientes" : "Documentos por cliente"}</h3><p>{general ? "El borrador es privado. Al publicar, todos los clientes de esta organización con acceso al portal podrán consultarlo." : "Cada archivo permanece privado hasta su publicación para la empresa seleccionada."}</p></div><FileText size={19}/></header>
       {!general && <div className={portalStyles.recipientFilter}>
         <label>Buscar por código o nombre<input type="search" className="panel-search" value={search} disabled={busy}
-          onChange={event => { setSearch(event.target.value); setCustomerId(""); setLoadedCustomer(customerId ? null : loadedCustomer); setPublications([]); setVersionParent(null); setMessage(""); setError(""); }}/></label>
+          onChange={event => { setSearch(event.target.value); setCustomerId("");onCustomer?.(""); setLoadedCustomer(customerId ? null : loadedCustomer); setPublications([]); setVersionParent(null); setMessage(""); setError(""); }}/></label>
         <label>Cliente destinatario<select disabled={busy} value={customerId} onChange={event => {
-          setLoadedCustomer(null); setCustomerId(event.target.value); setPublications([]); setError(""); setVersionParent(null); setMessage("");
+          setLoadedCustomer(null); setCustomerId(event.target.value);onCustomer?.(event.target.value); setPublications([]); setError(""); setVersionParent(null); setMessage("");
         }}><option value="">Seleccionar cliente</option>{matching.map(customer => <option key={customer.id} value={customer.id}>{customer.code} · {customer.name}</option>)}</select></label>
         {search && !matching.length && <small>Sin coincidencias.</small>}
       </div>}
@@ -179,8 +179,15 @@ type CustomerPortalDocument = {
 };
 
 export function CustomerPortal({ company, isAdministrator = false, accessKey, initialCustomerId }: { company?: PortalCompany; isAdministrator?: boolean; accessKey?: string; initialCustomerId?: string }) {
-  const [view, setView] = useState<"documents" | "actions">("documents");
-  const [selectedActionId, setSelectedActionId] = useState("");
+  const [directId]=useState(()=>typeof window==="undefined"?"":new URLSearchParams(window.location.search).get("a3")??"");
+  const [view, setView] = useState<"documents" | "actions">(directId?"actions":"documents");
+  const [selectedActionId, setSelectedActionId] = useState(directId);
+  const [recipient,setRecipient]=useState(initialCustomerId??"");
+  const [customerList,setCustomerList]=useState<{id:string;code:string;name:string}[]>([]);
+  const [catalogError,setCatalogError]=useState("");
+  const [filter,setFilter]=useState("");
+  const [loadedFor,setLoadedFor]=useState<string>();
+  const scopeKey=isAdministrator?recipient:company?.companyId??"external";
   const [actions, setActions] = useState<PublishedCorrectiveAction[]>([]);
   const [documents, setDocuments] = useState<CustomerPortalDocument[]>([]);
   const [loading, setLoading] = useState(true);
@@ -204,19 +211,35 @@ export function CustomerPortal({ company, isAdministrator = false, accessKey, in
     return () => { active = false; };
   }, [retry, accessKey]);
   useEffect(() => {
-    if (isAdministrator) return;
-    let active = true;
-    const result: Promise<PublishedCorrectiveAction[]> = accessKey ? readCustomerLink("/actions", accessKey).then(async response => {
-      if (!response.ok) throw new Error();
+    if(!isAdministrator || view!=="actions")return;
+    const controller=new AbortController();
+    void fetch("/api/customer-portal/admin/documents",{signal:controller.signal,cache:"no-store"}).then(async response=>{
+      const data=await response.json();
+      if(!response.ok || !Array.isArray(data.customers))throw new Error(response.status===403?"Sin autorización para consultar clientes.":"No se pudo consultar el catálogo.");
+      if(!controller.signal.aborted){setCustomerList(data.customers);setCatalogError("");}
+    }).catch(e=>{if(!controller.signal.aborted)setCatalogError(e.message);});
+    return ()=>controller.abort();
+  },[isAdministrator,view,actionRetry]);
+  useEffect(() => {
+    if(view!=="actions" || (isAdministrator && !recipient))return;
+    let active=true;
+    const result:Promise<PublishedCorrectiveAction[]>=accessKey ? readCustomerLink("/actions",accessKey).then(async response=>{
+      if(!response.ok)throw new Error([401,403].includes(response.status)?"Sin autorización para consultar estos análisis.":"Error de consulta.");
       return (await response.json()).actions;
-    }) : loadPublishedCorrectiveActions();
-    void result.then(rows => {
-      if (active) { setActions(rows); setActionsError(""); }
-    }).catch(() => {
-      if (active) { setActions([]); setActionsError("Mis análisis A3: no se pudieron consultar los análisis autorizados."); }
-    }).finally(() => { if (active) setActionsLoading(false); });
-    return () => { active = false; };
-  }, [isAdministrator, actionRetry, accessKey]);
+    }):loadPublishedCorrectiveActions(isAdministrator?recipient:undefined);
+    void result.then(rows=>{
+      if(!Array.isArray(rows))throw new Error();
+      if(active){setActions(rows);setActionsError("");}
+    }).catch(cause=>{
+      if(active){setActions([]);setActionsError(cause?.message?.startsWith("Sin autorización")?cause.message:"No se pudieron consultar las publicaciones.");}
+    }).finally(()=>{if(active){setActionsLoading(false);setLoadedFor(scopeKey);}});
+    return ()=>{active=false;};
+  },[view,isAdministrator,recipient,actionRetry,accessKey,scopeKey]);
+  useEffect(()=>{
+    const refresh=()=>{setActionsLoading(true);setActionRetry(n=>n+1);};
+    window.addEventListener("focus",refresh);
+    return ()=>window.removeEventListener("focus",refresh);
+  },[]);
   async function openFile(item: CustomerPortalDocument, download: boolean) {
     if (!accessKey) return;
     const tab = window.open("about:blank", "_blank");
@@ -235,17 +258,18 @@ export function CustomerPortal({ company, isAdministrator = false, accessKey, in
       setError("El servidor no autorizó la apertura del archivo o el archivo no está disponible.");
     }
   }
-  const selectedAction = actions.find((action) => action.id === selectedActionId);
+  const ready=loadedFor===scopeKey && !actionsLoading && (!isAdministrator || !!recipient);
+  const selectedAction = ready && actions.find((action) => action.id === selectedActionId);
   return (
     <>
       <PortalHeading title="Portal del cliente" account={isAdministrator ? "Administración por cliente" : company?.companyName ?? "Cliente"} description="Documentos, certificaciones y análisis A3 autorizados." />
       <div className="quality-view-tabs portal-tabs" style={{ gridTemplateColumns: "repeat(2, minmax(0, 1fr))" }} aria-label="Secciones del Portal de Clientes">
         <button className={view === "documents" ? "active" : ""} type="button" onClick={() => setView("documents")}>Documentos</button>
-        <button className={view === "actions" ? "active" : ""} type="button" onClick={() => setView("actions")}>Mis análisis A3</button>
+        <button className={view === "actions" ? "active" : ""} type="button" onClick={() => {setView("actions");setActionsLoading(true);setActionRetry(n=>n+1);}}>Mis análisis A3</button>
       </div>
       {accessKey && <button type="button" onClick={() => { setRetry(n => n + 1); setActionRetry(n => n + 1); }}>Actualizar contenido</button>}
       {view === "documents" ? <section className="portal-record-list">
-        {isAdministrator ? <CustomerPortalAdmin initialCustomerId={initialCustomerId}/> : null}
+        {isAdministrator ? <CustomerPortalAdmin initialCustomerId={recipient} onCustomer={setRecipient}/> : null}
         <header><div><h3>{isAdministrator ? "Certificaciones publicadas" : "Documentos y certificaciones"}</h3></div><FileText size={19} /></header>
         {loading ? <PortalEmpty message="Consultando documentos autorizados…" /> : null}
         {error ? <div role="alert">{error} <button type="button" onClick={() => { setLoading(true); setRetry(value => value + 1); }}>Reintentar</button></div> : null}
@@ -256,21 +280,28 @@ export function CustomerPortal({ company, isAdministrator = false, accessKey, in
         </article>) : null}
         {!loading && !error && documents.length === 0 ? <PortalEmpty message={isAdministrator ? "No hay documentos vigentes en el catálogo." : "No hay documentos publicados y vigentes para clientes."} /> : null}
       </section> : null}
-      {view === "actions" ? (isAdministrator ? <PortalEmpty message="Los clientes sólo ven aquí los análisis A3 publicados expresamente para su propia cuenta." /> :
+      {view==="actions" && isAdministrator && <div className={portalStyles.recipientFilter}>
+        <label>Buscar por código o nombre<input type="search" className="panel-search" value={filter} onChange={e=>{setFilter(e.target.value);setRecipient("");setSelectedActionId("");setLoadedFor(undefined);}}/></label>
+        <label>Cliente destinatario<select value={recipient} onChange={e=>{setRecipient(e.target.value);setSelectedActionId("");setActionsLoading(true);}}>
+          <option value="">Seleccionar cliente</option>{customerList.filter(c=>(c.code+" "+c.name).toLocaleLowerCase("es").includes(filter.trim().toLocaleLowerCase("es"))).map(c=><option key={c.id} value={c.id}>{c.code} · {c.name}</option>)}
+        </select></label>{catalogError && <span role="alert">{catalogError}</span>}
+      </div>}
+      {view === "actions" ? (isAdministrator && !recipient ? <PortalEmpty message="Selecciona un cliente para consultar sus análisis publicados." /> :
         selectedAction ? (
-          <CustomerA3Detail key={selectedAction.id} id={selectedAction.id} accessKey={accessKey} back={() => setSelectedActionId("")}/>
+          <CustomerA3Detail customerId={isAdministrator?recipient:undefined} key={scopeKey+selectedAction.id} id={selectedAction.id} accessKey={accessKey} back={() => setSelectedActionId("")}/>
         ) : <section className="portal-record-list">
           <header><div><h3>Mis análisis A3</h3><p>Únicamente análisis autorizados para esta cuenta; este portal permite consulta.</p></div><ClipboardCheck size={19} /></header>
-          {actionsLoading ? <PortalEmpty message="Consultando acciones autorizadas…" /> : null}
-          {actionsError ? <div role="alert">{actionsError} <button type="button" onClick={() => { setActionsLoading(true); setActionRetry(value => value + 1); }}>Reintentar</button></div> : null}
-          {actions.map((action) => (
+          {!ready ? <PortalEmpty message="Consultando acciones autorizadas…" /> : null}
+          {ready && actionsError ? <div role="alert">{actionsError} <button type="button" onClick={() => { setActionsLoading(true); setActionRetry(value => value + 1); }}>Reintentar</button></div> : null}
+          {ready && selectedActionId && !actionsError && <p role="alert">Expediente sin autorización o publicación retirada.</p>}
+          {ready && actions.map((action) => (
             <article key={action.id}>
               <div><code>{action.folio}</code><h4>{action.title}</h4><button className="button button-secondary portal-report-link" type="button" onClick={() => setSelectedActionId(action.id)}><FileText size={15} /> Ver información compartida</button></div>
               <dl><div><dt>Avance</dt><dd>{action.progress}%</dd></div><div><dt>Vencimiento</dt><dd>{formatDate(action.dueDate)}</dd></div></dl>
               <span className="quality-state warning">{action.status}</span>
             </article>
           ))}
-          {!actionsLoading && !actionsError && actions.length === 0 ? <PortalEmpty message="No hay análisis A3 publicados para esta empresa." /> : null}
+          {ready && !selectedActionId && !actionsError && actions.length === 0 ? <PortalEmpty message="No hay análisis A3 publicados para esta empresa." /> : null}
         </section>
       ) : null}
     </>

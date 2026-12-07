@@ -7,7 +7,7 @@ export const stageFields = [
  ["brainstorm"], ["ishikawa.workforce", "ishikawa.machinery", "ishikawa.method", "ishikawa.material", "ishikawa.environment", "ishikawa.measurement"],
  ["nonDetectionCause", "rootCause"], ["nonDetectionWhys", "rootCauseWhys"], [],
 ] as const;
-export interface SuggestedAction { description:string; cause:string; expectedResult:string; completionEvidence:string; effectivenessMethod:string; documentRefs:string[]; }
+export interface SuggestedAction { id?:string; causeId?:string; description:string; cause:string; expectedResult:string; completionEvidence:string; effectivenessMethod:string; documentRefs:string[]; }
 export interface StageSuggestion { step:number; rationale:string; missingData:string[]; references:string[]; fields:Record<string,string|string[]>; actions:SuggestedAction[]; }
 export interface RootCauseProposal { mode:"external"; stages:StageSuggestion[]; documents:AiDocumentReference[]; warnings:string[]; }
 const text=(x:unknown)=>typeof x==="string"?x.trim().slice(0,6000):"";
@@ -28,8 +28,8 @@ export function normalizeProposal(input:unknown,documents:AiDocumentReference[],
   const refs=(v:unknown)=>texts(v).filter(id=>allowed.has(id));
   const actions:SuggestedAction[]=step===7&&Array.isArray(s.actions)?s.actions.slice(0,20).map(v=>{
    const a=v&&typeof v==="object"?v as Record<string,unknown>:{};
-   const result={description:text(a.description),cause:text(a.cause),expectedResult:text(a.expectedResult),completionEvidence:text(a.completionEvidence),effectivenessMethod:text(a.effectivenessMethod),documentRefs:refs(a.documentRefs)};
-   if(!result.description||!result.cause||!result.expectedResult||!result.completionEvidence||!result.effectivenessMethod)throw new Error("La acción propuesta carece de causa, resultado, evidencia o método de efectividad.");
+   const result={id:text(a.id)||undefined,causeId:text(a.causeId)||undefined,description:text(a.description),cause:text(a.cause),expectedResult:text(a.expectedResult),completionEvidence:text(a.completionEvidence),effectivenessMethod:text(a.effectivenessMethod),documentRefs:refs(a.documentRefs)};
+   if(!result.id && (!result.description||!result.cause||!result.expectedResult||!result.completionEvidence||!result.effectivenessMethod))throw new Error("La acción propuesta carece de causa, resultado, evidencia o método de efectividad.");
    return result;
   }):[];
   return {step,rationale:text(s.rationale),missingData:texts(s.missingData),references:refs(s.references),fields,actions};
@@ -41,7 +41,7 @@ export function stageSnapshot(analysis:A3Analysis,step:number):string {
  const data=analysis as unknown as Record<string,unknown>;
  return JSON.stringify(step===7?analysis.plans:stageFields[step].map(k=>{const [a,b]=k.split('.');return b?(data[a] as Record<string,unknown>)?.[b]:data[a];}));
 }
-export function applyStageSuggestion(analysis:A3Analysis,suggestion:StageSuggestion,expected:string,reviewed=false):A3Analysis {
+export function applyStageSuggestion(analysis:A3Analysis,suggestion:StageSuggestion,expected:string,reviewed=false,fillOnly=false):A3Analysis {
  if(reviewed)throw new Error("Esta etapa está validada. No se sobrescribe con IA.");
  if(stageSnapshot(analysis,suggestion.step)!==expected)throw new Error("La etapa cambió después de solicitar IA. Revisa el contenido y solicita una propuesta nueva.");
  const next=structuredClone(analysis); const target=next as unknown as Record<string,unknown>;
@@ -49,25 +49,39 @@ export function applyStageSuggestion(analysis:A3Analysis,suggestion:StageSuggest
   let value=suggestion.fields[key];
   if (!value || (Array.isArray(value) && !value.some(item=>item.trim()))) continue;
   const [a,b]=key.split('.');
+  const prior=b?(target[a] as Record<string,unknown>)[b]:target[a];
+  if(fillOnly && typeof prior==="string" && prior.trim()) continue;
   if ((key==="nonDetectionWhys" || key==="rootCauseWhys") && Array.isArray(value)) {
     const offered=value;
     const existing=analysis[key];
-    value=Array.from({length:Math.max(existing.length,offered.length)},(_,i)=>offered[i]?.trim() || existing[i] || "");
+    value=Array.from({length:Math.max(existing.length,offered.length)},(_,i)=>(fillOnly && existing[i]?.trim()?existing[i]:offered[i]?.trim()) || existing[i] || "");
   }
   if(b)(target[a] as Record<string,unknown>)[b]=value;else target[a]=value;
  }
  if(suggestion.step===7){
-  const additions=suggestion.actions.flatMap((action,index)=>{
-   const sourceSuggestionKey=suggestedActionKey(suggestion.step,index,action.description,action.cause);
-   if(next.plans.some(plan=>plan.sourceSuggestionKey===sourceSuggestionKey))return [];
-   const cause=next.causeItems?.find(item=>item.text.trim()===action.cause.trim());
-   return [{...action,id:crypto.randomUUID(),owner:"",dueDate:"",status:"pending" as const,
-    ...(cause?{causeId:cause.id,causeCategory:cause.category??undefined}:{}),sourceSuggestionKey}];
-  });
-  next.plans=next.plans.map(plan=>{
-    if(!additions.length || plan.description.trim() || plan.owner || plan.dueDate || plan.cause || plan.causeCategory || plan.expectedResult || plan.completionEvidence || plan.effectivenessMethod)return plan;
-    return {...plan,...additions.shift()!,id:plan.id};
-  }).concat(additions);
+  const identified=new Set<string>();
+  for(const [index,action] of suggestion.actions.entries()){
+    const plan=next.plans.find(p=>p.id===action.id);
+    if(action.id && (!plan || identified.has(action.id))) throw new Error("La propuesta no corresponde a las acciones solicitadas.");
+    if(action.id) identified.add(action.id);
+    if(plan && plan.status !== "pending" && plan.status !== "in_progress") continue;
+    const key=suggestedActionKey(7,index,action.description,action.cause);
+    if(!plan && next.plans.some(p=>p.sourceSuggestionKey===key))continue;
+    const row:A3Analysis["plans"][number]=plan??{id:crypto.randomUUID(),description:"",owner:"",dueDate:"",status:"pending",sourceSuggestionKey:key};
+    for(const field of ["description","expectedResult","completionEvidence","effectivenessMethod"] as const){
+      if(action[field]?.trim() && (!fillOnly || !row[field]?.trim()))row[field]=action[field].trim();
+    }
+    const same=(a:string,b:string)=>a.trim().toLocaleLowerCase("es")===b.trim().toLocaleLowerCase("es");
+    const candidates=(next.causeItems??[]).filter(c=>c.category && (!row.causeCategory || row.causeCategory===c.category));
+    const matches=candidates.filter(c=>row.causeId?c.id===row.causeId:row.cause?.trim()?same(c.text,row.cause):action.causeId?c.id===action.causeId:same(c.text,action.cause));
+    const match=matches.length===1?matches[0]:!row.causeId && !row.cause && !action.causeId && candidates.length===1?candidates[0]:undefined;
+    if(match){
+      row.causeId=match.id;
+      row.causeCategory=match.category??undefined;
+      row.cause=match.text;
+    }else if(!row.causeId && !row.cause && !candidates.length) row.cause=action.cause;
+    if(!plan)next.plans.push(row);
+  }
  }
  return next;
 }

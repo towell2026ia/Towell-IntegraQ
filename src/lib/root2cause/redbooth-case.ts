@@ -6,7 +6,10 @@ import {withRedboothClient} from "./redbooth-mcp";
 import {ConnectionError} from "./redbooth-mcp-auth";
 import {linked,redboothOperations,syncEntity,hash} from "./redbooth-operations";
 import {ROOT2CAUSE_REDBOOTH_TARGET as target} from "./redbooth-target";
-import {resolveRedboothOwner} from "./redbooth";
+import {mapProjectOwners} from "./redbooth-owners";
+import {mapStoredAction} from "@/lib/corrective-action-storage";
+import {linkIssues} from "./link-requirements";
+import {correctiveActionPlanColumns} from "@/lib/corrective-action-query";
 import {delivery,refreshProgress} from "./redbooth-progress";
 import {syncOfficialPdf} from "./redbooth-pdf";
 
@@ -22,7 +25,7 @@ export async function caseOperation(operation:string,body:Row,owner:string,acces
   const db=await createClient();
   const scope=await db.rpc("iq_u08_read_case",{p_action:actionId});
   if(scope.error||scope.data!==true)throw new ConnectionError("Expediente fuera del alcance autorizado.",403);
-  const result=await db.from("corrective_actions").select("id,folio,title,problem,owner_name,due_date,process_id,corrective_action_a3(root_cause,workflow_metadata),corrective_action_plans(id,description,owner_name,due_date,status,cause_text,expected_result,completion_evidence,effectiveness_method)")
+  const result=await db.from("corrective_actions").select(correctiveActionPlanColumns)
     .eq("id",actionId).eq("organization_id",org).neq("source","supplier").is("deleted_at",null).maybeSingle();
   if(result.error||!result.data)throw new ConnectionError("No se encontró el expediente autorizado.",404);
   const action=result.data;
@@ -34,14 +37,21 @@ export async function caseOperation(operation:string,body:Row,owner:string,acces
     return {state:"confirmada",...await refreshProgress(link,access)};
   }
   if(operation!=="sync") throw new ConnectionError("Operación no disponible.",400);
-  await preparePdf();
+  const stored=mapStoredAction(action);
+  const issues=linkIssues(stored);
+  if(issues.length)throw new ConnectionError(issues.map(issue=>issue.message).join(" · "),422);
+  const identity=stored.ownerId!;
   const plans=orderedA3Plans(action.corrective_action_plans??[],analysis.workflow_metadata?.planOrder);
   const ledger=operationLedger(org,actionId,actor);
   async function run(remote:ReturnType<typeof redboothOperations>){
     await remote.assertList();
     const members=await remote.projectMembers();
-    const record=await ledger.read("principal");
-    const planRecords=new Map(await Promise.all(plans.map(async plan=>[plan.id,await ledger.read(plan.id)] as const)));
+    const mappings=(body.members && typeof body.members==="object"?body.members:{}) as Record<string,number>;
+    const owners=await mapProjectOwners(org,actor,[{id:identity,name:action.owner_name},
+      ...plans.map(p=>({id:p.owner_id,name:p.owner_name}))],members,mappings);
+    const mainOwner=owners.get(identity)!;
+    const children=plans.map(plan=>({plan,member:owners.get(plan.owner_id)!}));
+    await preparePdf();
     const caseTitle=string(analysis.workflow_metadata?.descriptiveTitle)||action.title;
     const titles=Object.fromEntries(plans.map(p=>[p.id,p.description]));
     const mainTitle=caseTitle;
@@ -56,61 +66,66 @@ export async function caseOperation(operation:string,body:Row,owner:string,acces
     const bytes=Buffer.from(await download.data.arrayBuffer());
     if(hash(bytes)!==file.sha256||!bytes.includes(Buffer.from("/Subject (IntegraQ A3 analysis v2)")))throw new ConnectionError("Genera una versión oficial del formato A3 actualizado.",409);
     const process=action.process_id?await db.from("processes").select("name").eq("id",action.process_id).eq("organization_id",org).maybeSingle():null;
-    const mappings=(body.members && typeof body.members==="object"?body.members:{}) as Record<string,number>;
-    const assignee=(key:string,name:string)=>{
-      const previous=key==="principal"?record?.task:planRecords.get(key)?.task;
-      try {
-        return resolveRedboothOwner(name,members,mappings[key]??(previous?.sourceOwner===name?previous.ownerId:undefined));
-      } catch {
-        throw new ConnectionError("Selecciona el responsable de esta acción.",422,{key,owner:name,choices:members.map(({id,name})=>({id,name}))});
-      }
-    };
-    const mainOwner=assignee("principal",action.owner_name??"");
-    const children=plans.map(plan=>({plan,member:assignee(plan.id,plan.owner_name??"")}));
     const title=mainTitle;
     if(title.length>240)throw new ConnectionError("El título supera 240 caracteres.",422);
-    const required=[action.folio,title,action.problem,process?.data?.name,action.owner_name,action.due_date,analysis.root_cause,
-      ...plans.flatMap(p=>[p.description,p.owner_name,p.due_date,p.cause_text,p.expected_result,p.completion_evidence,p.effectiveness_method])];
-    if(required.some(v=>!string(v)))throw new ConnectionError("Faltan campos del expediente o del plan. Revisa causa, proceso, responsables, fechas, resultado, evidencia y efectividad.",422);
-    const marker="[IntegraQ A3 "+actionId+"]";
-    const description=[marker,action.problem,"Proceso: "+process?.data?.name,"Responsable: "+action.owner_name,"Fecha compromiso: "+action.due_date,
-      "Causa raíz: "+analysis.root_cause,"Expediente "+action.folio+": "+origin+"/?a3="+actionId+"#corrective-actions",
-      ...children.map(({plan,member},i)=>["Acción "+(i+1)+": "+plan.description,"Causa: "+plan.cause_text,"Responsable: "+member.name+" (Redbooth "+member.id+")",
+    if(!process?.data?.name)throw new ConnectionError("El proceso del expediente no está disponible.",422);
+    const marker="Expediente "+action.folio+": "+origin+"/?a3="+actionId+"#corrective-actions";
+    const description=[action.problem,"Proceso: "+process?.data?.name,"Responsable: "+action.owner_name,"Fecha compromiso: "+action.due_date,
+      "Causa raíz: "+analysis.root_cause,marker,
+      ...children.map(({plan,member},i)=>["Acción "+(i+1)+": "+plan.description,"Causa: "+plan.cause_text,"Responsable: "+member.name,
         "Compromiso: "+plan.due_date,"Resultado esperado: "+plan.expected_result,"Evidencia requerida: "+plan.completion_evidence,
         "Efectividad: "+plan.effectiveness_method,"Estado: "+plan.status].join("\n"))].join("\n\n");
     const main={project_id:target.projectId,task_list_id:target.listId,name:action.folio+" · "+title,description,due_on:action.due_date,assigned_user_ids:[mainOwner.id]};
-    let verifyMain=false;
+
     const parent=await syncEntity(ledger,"principal",hash(JSON.stringify(main)),async id=>{
-      const row=id?await remote.task(id):one((await remote.list("tasks",{project_id:target.projectId,task_list_id:target.listId})).filter(r=>Number(r.task_list_id)===target.listId && string(r.description).includes(marker)));
-      if(row && verifyMain && (string(row.name)!==main.name || string(row.description)!==main.description || string(row.due_on)!==main.due_on ||
+      const row=id?await remote.task(id):one((await remote.list("tasks",{project_id:target.projectId,task_list_id:target.listId})).filter(r=>Number(r.task_list_id)===target.listId && (string(r.description).includes(marker)||string(r.description).includes("[IntegraQ A3 "+actionId+"]"))));
+      if(row && !id && (string(row.name)!==main.name || !string(row.description).includes(marker) || string(row.due_on)!==main.due_on ||
         !(Array.isArray(row.assigned_user_ids)?row.assigned_user_ids.map(Number).includes(mainOwner.id):Number(row.assigned_id)===mainOwner.id))) {
-        throw new Error("Redbooth no confirmó los datos actualizados de la tarea principal.");
+        throw new ConnectionError("Redbooth no confirmó la tarea principal, su responsable o su fecha.",422);
       }
       return row?{...linked(row),displayTitle:title,sourceTitle:caseTitle,sourceOwner:action.owner_name??"",ownerId:mainOwner.id}:undefined;
     },async ()=>{
-      verifyMain=true;
+
       await remote.write("redbooth_create_task","tasks","POST",main);
     });
+    const limitations=new Set<string>();
+    const initialRows=await remote.list("subtasks",{task_id:parent.id});
+    const base=initialRows.length ? Math.min(...initialRows.map(row=>Number(row.position))) : 1;
     for(const [i,{plan,member}] of children.entries()){
       const subTitle=titles[plan.id];
       if(!subTitle||subTitle.length>1000)throw new ConnectionError("Revisa el título de la subtarea.",422);
       const suffix=" [IntegraQ "+plan.id+"]";
-      const sub={task_id:parent.id,name:subTitle+suffix,position:i+1,resolved:["completed","effective","closed"].includes(plan.status)};
-      let verifySubtask=false;
+      const name=(i+1)+". "+subTitle;
+      const sub={task_id:parent.id,name,position:base+i,resolved:["completed","effective","closed"].includes(plan.status),
+        ...(remote.assignee?{[remote.assignee]:remote.assignee==="assigned_user_ids"?[member.id]:member.id}:{}),
+        ...(remote.date?{[remote.date]:plan.due_date}:{})};
       await syncEntity(ledger,plan.id,hash(JSON.stringify(sub)),async id=>{
-        const row=one((await remote.list("subtasks",{task_id:parent.id})).filter(r=>Number(r.task_id)===parent.id && (id?Number(r.id)===id:string(r.name).endsWith(suffix))));
-        if(row && verifySubtask && (row.name!==sub.name || row.resolved!==sub.resolved))throw new Error("Redbooth no confirmó los datos actualizados de la subtarea.");
-        return row?{...linked(row,parent.id,"subtask"),displayTitle:subTitle,sourceTitle:plan.description,sourceOwner:plan.owner_name??"",ownerId:member.id}:undefined;
+        const row=one((await remote.list("subtasks",{task_id:parent.id})).filter(r=>Number(r.task_id)===parent.id && (id?Number(r.id)===id:string(r.name).endsWith(suffix)||string(r.name)===name)));
+        if(!row)return;
+        if(!id && !string(row.name).endsWith(suffix) && row.name!==name)throw new ConnectionError("No se pudo conciliar la subtarea.",409);
+        if(!id && row.resolved!==sub.resolved)throw new ConnectionError("No se confirmó el estado inicial de la subtarea.",409);
+        if(!id && remote.assignee && ![row[remote.assignee],row.assigned_id,row.assigned_user_id,row.assigned_user_ids].flat().some(v=>Number(v)===member.id))
+          throw new ConnectionError("Acción "+(i+1)+" · Redbooth no confirmó al responsable.",422);
+        if(!id && remote.date && String(row[remote.date]??row.due_on??"").slice(0,10)!==plan.due_date)
+          throw new ConnectionError("Acción "+(i+1)+" · Redbooth no confirmó la fecha.",422);
+        if(!remote.assignee)limitations.add("responsable");
+        if(!remote.date)limitations.add("fecha");
+        return {...linked(row,parent.id,"subtask"),displayTitle:subTitle,sourceTitle:plan.description,sourceOwner:plan.owner_name??"",...(remote.assignee?{ownerId:member.id}:{})};
       },async ()=>{
-        verifySubtask=true;
         await remote.task(parent.id);
         await remote.write("redbooth_create_subtask","subtasks","POST",sub);
       });
     }
+    const ordered=(await remote.list("subtasks",{task_id:parent.id})).filter(r=>Number(r.task_id)===parent.id)
+      .sort((a,b)=>Number(a.position)-Number(b.position));
+    const ids=await Promise.all(plans.map(async plan=>(await ledger.read(plan.id))?.task?.id));
+    const observed=ordered.filter(r=>ids.includes(Number(r.id)));
+    if(observed.length!==ids.length || observed.some((row,i)=>Number(row.id)!==ids[i]))throw new ConnectionError("Redbooth no confirmó el orden del plan.",409);
     await syncOfficialPdf(remote,ledger,parent.id,action.folio,file.version,file.sha256,bytes,file.created_at);
     const confirmed=await delivery(org,actionId);
     if(!confirmed)throw new ConnectionError("Vinculación incompleta.",409);
-    return {state:"confirmada",url:confirmed.url,progress:confirmed.progress};
+    return {state:"confirmada",...await refreshProgress(confirmed,access),
+      limitation:limitations.size?"Vínculo creado. La API y las herramientas disponibles no admiten "+[...limitations].join(" y ")+" en subtareas.":undefined};
   }
   const runWithRest=()=>run(redboothOperations(access));
   return withRedboothClient(access,tools=>run(redboothOperations(access,tools)),runWithRest);

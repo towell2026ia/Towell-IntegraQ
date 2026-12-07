@@ -6,7 +6,7 @@ export interface RedboothTaskInput {project_id:number;task_list_id:number;name:s
 export function resolveRedboothOwner(owner:string,members:RedboothMember[],selectedId?:number){
  const normalize=(v:string)=>v.trim().normalize('NFC').toLocaleLowerCase('es');
  if(selectedId!==undefined){const member=members.find(m=>m.id===selectedId);if(!member)throw new Error('Responsable no autorizado en el proyecto.');return member;}
- const matches=members.filter(m=>normalize(m.name)===normalize(owner)||Boolean(m.email&&normalize(m.email)===normalize(owner)));
+ const matches=members.filter(m=>Boolean(m.email&&normalize(m.email)===normalize(owner)));
  if(matches.length!==1)throw new Error('Selecciona manualmente al responsable: coincidencia ausente o ambigua.');return matches[0];
 }
 export function buildRedboothTask(action:CorrectiveAction,plan:A3ActionPlanItem,target:{projectId:number;listId:number},member:RedboothMember):RedboothTaskInput{

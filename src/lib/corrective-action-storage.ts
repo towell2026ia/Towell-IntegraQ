@@ -41,7 +41,7 @@ export function mapStoredAction(row: Record<string, unknown>): CorrectiveAction 
     folio: String(row.folio), title: String(row.title), problem: String(row.problem),
     source: row.source as CorrectiveAction["source"], severity: row.severity as CorrectiveAction["severity"],
     processId: row.process_id ? String(row.process_id) : undefined, area: String(row.area ?? ""),
-    owner: String(row.owner_name ?? ""), ownerId: row.owner_id ? String(row.owner_id) : undefined,
+    owner: String(row.owner_name ?? ""), ownerId: typeof metadata.analysisOwnerId==="string" ? metadata.analysisOwnerId : row.owner_id ? String(row.owner_id) : undefined,
     updatedAt: typeof row.updated_at === "string" ? row.updated_at : undefined,
     aiDraft: a3Row?.ai_draft as CorrectiveAction["aiDraft"] ?? undefined,
     createdAt: String(row.created_at).slice(0, 10), dueDate: String(row.due_date),

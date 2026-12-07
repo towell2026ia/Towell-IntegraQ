@@ -22,8 +22,9 @@ const ARRAY_FIELDS = new Set(["brainstorm", "nonDetectionWhys", "rootCauseWhys",
 const actionSchema = {
   type: "object",
   additionalProperties: false,
-  required: ["description", "cause", "expectedResult", "completionEvidence", "effectivenessMethod", "documentRefs"],
+  required: ["id", "causeId", "description", "cause", "expectedResult", "completionEvidence", "effectivenessMethod", "documentRefs"],
   properties: {
+    id: { type: "string" }, causeId: { type: "string" },
     description: { type: "string" },
     cause: { type: "string" },
     expectedResult: { type: "string" },
@@ -33,8 +34,17 @@ const actionSchema = {
   },
 };
 
-function schemaFor(mode: unknown, step: number) {
-  const stages = stageFields.map((names, index) => ({
+function schemaFor(mode: unknown, step: number, analysis:Record<string,unknown>) {
+  const stages = stageFields.map((all, index) => {
+    const names=all.filter(key=>{
+      if(mode!=="full")return true;
+      const [parent,child]=key.split(".");
+      const value=child?(analysis[parent] as Record<string,unknown>)?.[child]:analysis[parent];
+      if(typeof value==="string")return !value.trim();
+      if(Array.isArray(value))return value.filter(v=>typeof v==="string" && v.trim()).length < (index===6?5:index===3?3:1);
+      return true;
+    });
+    return ({
     type: "object", additionalProperties: false,
     required: ["step", "fields", "rationale", "missingData", "references", ...(index === 7 ? ["actions"] : [])],
     properties: {
@@ -46,7 +56,8 @@ function schemaFor(mode: unknown, step: number) {
       references: {type:"array",items:{type:"string"}},
       ...(index === 7 ? {actions:{type:"array",items:actionSchema}} : {}),
     },
-  }));
+    });
+  });
   return {type:"object", additionalProperties:false, required:["stages","warnings"], properties:{
     stages:{type:"array",items:mode === "step" ? stages[step] : {anyOf:stages}},
     warnings:{type:"array",items:{type:"string"}},
@@ -60,6 +71,8 @@ const instructions = [
   "Considera el análisis A3 completo y actualizado para mantener continuidad entre pasos. No dupliques causas existentes; conserva conceptos e IDs recibidos cuando corresponda.",
   "Propón mejoras específicas para la etapa solicitada. En la etapa 7, cada acción debe atender una causa identificada e incluir descripción concreta, causa, resultado esperado, evidencia de cumplimiento, método medible de efectividad y referencias documentales verificadas.",
   "Devuelve las ocho etapas en modo full y sólo la etapa indicada en modo step. No agregues responsables, fechas, estados ni aprobaciones.",
+  "Responde de forma concisa. Rationale y missingData pueden quedar vacíos. En full completa solo huecos y usa cadenas o listas vacías si ya hay datos. Devuelve cada etapa una vez. No repitas el contenido recibido.",
+  "En acciones devuelve exactamente una entrada por cada id de plans solicitado, copiando el id, sin nuevas filas. En step mejora todos los campos de cada acción. En full completa solo campos vacíos. Usa causeId y texto de la causa registrada compatible y conserva su M. Para una causa recién propuesta usa su texto literal e id de causa vacío. Si planRule indica que no hay pendientes, devuelve actions vacío. Si se solicita un plan nuevo, usa id vacío. Redacta evidencia y verificación como requisitos futuros.",
   "Las referencias sólo pueden usar IDs de documentos que aparecen en documents. No atribuyas afirmaciones a documentos salvo que el fragmento las sustente.",
 ].join(" ");
 
@@ -142,7 +155,7 @@ async function assist(request: Request, signal: AbortSignal) {
   const authMs = Math.round(performance.now() - start);
   const claimReference = typeof body.claimReference === "string" ? body.claimReference.slice(0,120) : "";
   const requestFingerprint = createHash("sha256").update(JSON.stringify({
-    userId: session.authUserId,
+    userId: session.authUserId, organizationId:session.organizationId,revision:body.revision,
     claimReference,
     processId: body.processId,
     area: typeof body.area === "string" ? body.area.trim() : "",
@@ -189,11 +202,16 @@ async function generateProposal({ session, body, origin, customerId, apiKey, req
   try {
     signal.throwIfAborted();
     const client = new OpenAI({ apiKey, baseURL: qualityAgentBaseURL, timeout: REQUEST_BUDGET_MS, maxRetries: 0 });
+    const analysisRecord = body.analysis && typeof body.analysis === "object" && !Array.isArray(body.analysis)
+      ? body.analysis as Record<string, unknown> : {};
+    const plans: Record<string,unknown>[] = Array.isArray(analysisRecord.plans)?analysisRecord.plans.filter(p=>p && typeof p.id==="string"):[];
+    const requestedPlans = plans.filter(p=>(!p.status || p.status==="pending" || p.status==="in_progress") && (body.mode!=="full" ||
+      ["description","expectedResult","completionEvidence","effectivenessMethod","causeId"].some(k=>!String(p[k]??"").trim())));
     const proposalSchema = body.target ? {
       type:"object", additionalProperties:false, required:["value","references"], properties:{
         value:{type:"string"}, references:{type:"array",items:{type:"string"}}
       }
-    } : schemaFor(body.mode, Number(body.step));
+    } : schemaFor(body.mode, Number(body.step),analysisRecord);
     const outputLimit = body.mode === "step" ? 1_500 : 4_000;
     const input = {
       mode: body.mode,
@@ -204,12 +222,11 @@ async function generateProposal({ session, body, origin, customerId, apiKey, req
       processId: body.processId,
       area: typeof body.area === "string" ? body.area.trim() : "",
       customer: origin === "customer" ? customerId ? await measure("customerAuthorization", () => resolveCustomer(session, customerId)) : { status: "no seleccionado" } : null,
-      analysis: body.analysis ?? null,
+      analysis: {...analysisRecord, plans: body.target || (body.mode==="step" && body.step!==7) ? plans : requestedPlans},
+      planRule: plans.length && !requestedPlans.length ? "El plan está completo o protegido. Devuelve actions vacío." : plans.length ? "Solo las filas solicitadas." : "Propón una acción nueva.",
     target: body.target, instruction: body.instruction,
     };
     const retrievalQuery = JSON.stringify({ problem: body.problem, analysis: body.analysis ?? null, processId: body.processId, area: input.area, origin, customer: input.customer }).slice(0, 16_000);
-    const analysisRecord = body.analysis && typeof body.analysis === "object" && !Array.isArray(body.analysis)
-      ? body.analysis as Record<string, unknown> : {};
     const planIds = Array.isArray(analysisRecord.plans)
       ? analysisRecord.plans.flatMap((plan) => plan && typeof plan === "object" && typeof (plan as Record<string, unknown>).id === "string" ? [(plan as Record<string, unknown>).id as string] : [])
       : [];
@@ -271,11 +288,22 @@ async function generateProposal({ session, body, origin, customerId, apiKey, req
     if (body.target) {
       const edit = decoded as {value?:unknown; references?:unknown};
       if (typeof edit?.value !== "string" || !edit.value.trim() || edit.value.length > 6000) throw new AssistError(422,"La información disponible no permite completar ese recuadro.");
-      return {status:200,data:{value:edit.value.trim(),documents:documents.filter(doc => Array.isArray(edit.references) && edit.references.includes(doc.id))}};
+      return {status:200,data:{timings,value:edit.value.trim(),documents:documents.filter(doc => Array.isArray(edit.references) && edit.references.includes(doc.id))}};
+    }
+    if(plans.length && !requestedPlans.length && Array.isArray((decoded as {stages?:unknown[]})?.stages)){
+      for(const stage of (decoded as {stages:Record<string,unknown>[]}).stages)if(stage?.step===7)stage.actions=[];
     }
     const proposal = normalizeProposal(decoded, documents, body.mode === "step" ? Number(body.step) : undefined);
+    const stage=proposal.stages.find(s=>s.step===7);
+    if(stage && plans.length){
+      const byId=new Map(stage.actions.map(a=>[a.id,a]));
+      if(requestedPlans.some(plan=>!byId.has(String(plan.id))) || byId.size!==stage.actions.length) {
+        throw new AssistError(422,"La IA no identificó todas las acciones. El plan se conservó.");
+      }
+      stage.actions=requestedPlans.map(plan=>byId.get(String(plan.id))!);
+    }
     proposal.warnings.push(...warnings);
-    return { status: 200, data: proposal as unknown as Record<string, unknown> };
+    return { status: 200, data: {...proposal,timings} };
   } catch (error) {
     if (error instanceof AssistError) return { status: error.status, data: { error: error.message } };
     const status = (error as { status?: number })?.status;

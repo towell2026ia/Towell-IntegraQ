@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import {linkIssues,type A3Issue} from "@/lib/root2cause/link-requirements";
 import { confirmedTaskUrl } from "@/lib/root2cause/redbooth-target";
 import type { CorrectiveAction } from "@/lib/types";
 
@@ -29,16 +30,19 @@ type Mapping = {
 export function A3RedboothPlan({
   action,
   administer,
+  onIssue,
   onProgress,
 }: {
   action: CorrectiveAction;
   administer: boolean;
+  onIssue?:(issue:A3Issue)=>void;
   onProgress: (change: Partial<CorrectiveAction>) => void;
 }) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
-  const [mapping, setMapping] = useState<Mapping>();
+  const [mapping, setMapping] = useState<Mapping[]>();
+  const [issues,setIssues]=useState<A3Issue[]>([]);
   const members = useRef<Record<string, number>>({});
   const running = useRef(false);
 
@@ -105,6 +109,9 @@ export function A3RedboothPlan({
   const run = useCallback(
     async (renew = true) => {
       if (!administer || action.redboothUrl || running.current) return;
+      const missing=linkIssues(action);
+      setIssues(missing);
+      if(missing.length)return;
       running.current = true;
       setBusy(true);
       setError("");
@@ -134,7 +141,7 @@ export function A3RedboothPlan({
         }
         if (!response.ok || result.state !== "confirmada")
           throw new Error(
-            response.status === 422
+            [409,422].includes(response.status)
               ? result.error
               : "No se completó la sincronización. Vuelve a intentarlo.",
           );
@@ -149,7 +156,7 @@ export function A3RedboothPlan({
           progress: result.progress,
           progressUnavailable: false,
         });
-        setMessage("A3 sincronizado con Redbooth.");
+        setMessage(result.limitation || "A3 sincronizado con Redbooth.");
       } catch (e) {
         setError(e instanceof Error ? e.message : "No se pudo sincronizar.");
       } finally {
@@ -157,7 +164,7 @@ export function A3RedboothPlan({
         setBusy(false);
       }
     },
-    [action.id, action.redboothUrl, administer, connect],
+    [action, administer, connect],
   );
   useEffect(() => {
     if (
@@ -165,7 +172,7 @@ export function A3RedboothPlan({
       sessionStorage.getItem("root2cause.redbooth.resume") === action.id
     ) {
       sessionStorage.removeItem("root2cause.redbooth.resume");
-      void run(false);
+      queueMicrotask(()=>void run(false));
     }
   }, [action.id, administer, run]);
   if (action.redboothUrl)
@@ -179,6 +186,7 @@ export function A3RedboothPlan({
         >
           Ver en Redbooth
         </a>
+        {message && <span role="status">{message}</span>}
         {error && <span role="alert">{error}</span>}
       </>
     );
@@ -193,27 +201,16 @@ export function A3RedboothPlan({
       >
         {busy ? "Sincronizando…" : "Sincronizar con Redbooth"}
       </button>
-      {mapping && (
-        <label>
-          Responsable en Redbooth para {mapping.owner}
-          <select
-            defaultValue=""
-            onChange={(e) => {
-              if (e.target.value) {
-                members.current[mapping.key] = Number(e.target.value);
-                void run();
-              }
-            }}
-          >
+      {issues.length>0 && <ul role="alert">{issues.map(issue=><li key={issue.field}>{onIssue?<button type="button" className="button button-ghost" onClick={()=>onIssue(issue)}>{issue.message}</button>:issue.message}</li>)}</ul>}
+      {mapping && <form onSubmit={event=>{event.preventDefault();void run();}}>
+        {mapping.map(person=><label key={person.key}>Responsable en Redbooth para {person.owner}
+          <select required defaultValue="" onChange={e=>{members.current[person.key]=Number(e.target.value);}}>
             <option value="">Seleccionar responsable</option>
-            {mapping.choices.map((person) => (
-              <option key={person.id} value={person.id}>
-                {person.name}
-              </option>
-            ))}
+            {person.choices.map(choice=><option key={choice.id} value={choice.id}>{choice.name}</option>)}
           </select>
-        </label>
-      )}
+        </label>)}
+        <button className="button button-secondary" type="submit" disabled={busy}>Confirmar responsables</button>
+      </form>}
       {message && <span role="status">{message}</span>}
       {error && <span role="alert">{error}</span>}
     </>

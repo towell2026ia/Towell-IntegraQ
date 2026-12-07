@@ -16,7 +16,9 @@ export default function CustomerLinkPage() {
       const {signal} = controller;
       if (window.location.hash) {
         entry.current = window.location.hash.slice(1);
-        window.history.replaceState(window.history.state, "", window.location.pathname);
+        const action = new URLSearchParams(window.location.search).get("a3");
+        const path = window.location.pathname + (action && /^[a-f0-9-]{36}$/i.test(action) ? "?a3=" + action : "");
+        window.history.replaceState(window.history.state, "", path);
       }
       const key = entry.current;
       setAccess(null);

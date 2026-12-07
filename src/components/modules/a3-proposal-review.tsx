@@ -5,7 +5,7 @@ export function A3ProposalReview({accepted,references,onAccept,onRevert}:{
 }) {
   return <span className="a3-stage-hint">
     {accepted ? "Edición aceptada" : "Borrador IA · requiere revisión"} {references.join(", ")}
-    {!accepted && <button type="button" onClick={onAccept}>Aceptar</button>}
-    <button type="button" onClick={onRevert}>{accepted?"Deshacer":"Rechazar"}</button>
+    {!accepted && <button className="button button-secondary" type="button" onClick={onAccept}>Aceptar</button>}
+    <button className="button button-secondary" type="button" onClick={onRevert}>{accepted?"Deshacer":"Rechazar"}</button>
   </span>;
 }

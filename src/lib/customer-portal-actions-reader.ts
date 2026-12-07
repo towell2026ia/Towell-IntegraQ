@@ -2,8 +2,19 @@ import { NextResponse } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { PortalReader } from "@/lib/customer-portal-link-server";
 
-export async function publishedActions(actor: PortalReader) {
-  if (actor?.kind !== "customer" || !actor.companyId) return Response.json({error:"Acceso de cliente no autorizado."},{status:403});
+export type A3Reader = PortalReader | {kind:"preview";workspaceId:string;companyId:string};
+export async function scopeA3Reader(actor:PortalReader, company?:string|null):Promise<A3Reader>{
+  if(!company) return actor;
+  if(actor?.kind==="customer") return actor.companyId===company ? actor : null;
+  if(actor?.kind!=="administrator" || !/^[a-f0-9-]{36}$/i.test(company))return null;
+  const result=await createAdminClient().from("organizations").select("id")
+    .eq("id",company).eq("kind","customer").eq("active",true).eq("owning_organization_id",actor.workspaceId).maybeSingle();
+  if(result.error || result.data?.id!==company)return null;
+  return {kind:"preview",workspaceId:actor.workspaceId,companyId:company};
+}
+
+export async function publishedActions(actor: A3Reader) {
+  if ((actor?.kind !== "customer" && actor?.kind !== "preview") || !actor.companyId) return Response.json({error:"Acceso de cliente no autorizado."},{status:403});
   const admin = createAdminClient();
   const result = await admin.from("corrective_actions")
     .select("id,folio,title,source,status,progress,due_date,external_organization_id,portal_visible,deleted_at")

@@ -177,13 +177,15 @@ export function CorrectiveActionsModule({
     : false;
 
   const canEditReport = canEditSelected && selected?.status !== "closed" && selected?.a3 && session.workspaceMode === "production" && canPerformModuleAction(session,"corrective-actions","update");
-  const openEditor = async () => {
+  const [focusIssue,setFocusIssue]=useState<import("@/lib/root2cause/link-requirements").A3Issue>();
+  const openEditor = async (issue?:import("@/lib/root2cause/link-requirements").A3Issue) => {
     if(!canEditReport || !selected)return;
     try {
       setPublicationError("");
       const fresh=(await loadStoredCorrectiveActions()).find(row=>row.id===selected.id);
       if(!fresh?.updatedAt || fresh.status==="closed")throw new Error("El expediente ya no está disponible para edición.");
       onActionsChange(actions.map(row=>row.id===fresh.id?fresh:row));
+      setFocusIssue(issue);
       setRegistryView("edit");
     } catch(error){setPublicationError(error instanceof Error?error.message:"No se pudo abrir el editor.");}
   };
@@ -277,7 +279,7 @@ export function CorrectiveActionsModule({
       progress: 0,
       evidenceCount: 0,
       rootCause: values.a3.rootCause,
-      ownerId: session.authUserId,
+      ownerId: values.ownerId,
       participantUserIds: [session.authUserId ?? session.userId],
       organizationId: session.organizationId,
       externalReference: values.externalClaimReference,
@@ -305,7 +307,9 @@ export function CorrectiveActionsModule({
     setPublishing(true); setPublicationError("");
     try {
       await publishCorrectiveAction(selected,files);
-      onActionsChange(actions.map(action => action.id === selected.id ? { ...action, portalVisible: true } : action));
+      const fresh=await loadStoredCorrectiveActions();
+      if(!fresh.some(a=>a.id===selected.id && a.portalVisible && a.relatedPartyId===selected.relatedPartyId))throw new Error("No se confirmó la publicación para este cliente.");
+      onActionsChange(fresh);
     } catch (error) { setPublicationError(error instanceof Error ? error.message : "No fue posible publicar el análisis."); }
     finally { setPublishing(false); }
   };
@@ -315,7 +319,7 @@ export function CorrectiveActionsModule({
     setPublishing(true); setPublicationError("");
     try {
       await unpublishCorrectiveAction(selected.id);
-      onActionsChange(actions.map(action => action.id === selected.id ? { ...action, portalVisible: false } : action));
+      onActionsChange(await loadStoredCorrectiveActions());
     } catch (error) { setPublicationError(error instanceof Error ? error.message : "No fue posible retirar la publicación."); }
     finally { setPublishing(false); }
   };
@@ -485,7 +489,7 @@ export function CorrectiveActionsModule({
           </div> : <p className="corrective-empty" role="status">Sin acciones para esta consulta.</p>}
         </div> : null}
 
-        {registryView === "edit" && selected && canEditReport && <A3AnalysisWorkbench editing={selected} session={session} onCancel={()=>setRegistryView("report")} onComplete={saveEditedReport}/>}
+        {registryView === "edit" && selected && canEditReport && <A3AnalysisWorkbench focusIssue={focusIssue} editing={selected} session={session} onCancel={()=>setRegistryView("report")} onComplete={saveEditedReport}/>}
         {registryView === "report" && !selected && <div className="access-empty"><p>El expediente ya no está disponible en tu listado.</p><button type="button" className="button button-secondary" onClick={()=>setRegistryView("index")}>Volver al listado</button></div>}
         {registryView === "report" && selected ? <article className="corrective-report-view">
           {selected.progressExpired && isAdministrator(session) && <p role="status">No se pudo actualizar el avance. <button type="button" className="text-button" onClick={()=>void connectRedbooth(selected.id,false).catch(()=>window.alert("No se pudo renovar el acceso."))}>Renovar acceso de lectura</button></p>}
@@ -493,7 +497,7 @@ export function CorrectiveActionsModule({
             {canEditReport && <button type="button" className="button button-secondary" onClick={()=>void openEditor()}>Editar</button>}
             {isAdministrator(session) && session.workspaceMode !== "demo" && (/^[0-9a-f]{8}-[0-9a-f-]{27,}$/i.test(selected.id) || ["ca-001", "ca-002", "ca-003"].includes(selected.id)) ? <button className="button button-secondary" type="button" onClick={() => { setDeleteCandidateId(selected.id); setDeleteReason(""); setDeleteError(""); }}><Trash2 size={16} /> Eliminar</button> : null}
           </>}>
-            {selected.a3 && session.workspaceMode === "production" && <A3RedboothPlan key={selected.id} action={selected} onProgress={changes=>onActionsChange(actions.map(row=>row.id===selected.id?{...row,...changes}:row))} administer={isAdministrator(session) && canPerformModuleAction(session,"corrective-actions","update")}/>}
+            {selected.a3 && session.workspaceMode === "production" && <A3RedboothPlan onIssue={canEditReport?openEditor:undefined} key={selected.id} action={selected} onProgress={changes=>onActionsChange(actions.map(row=>row.id===selected.id?{...row,...changes}:row))} administer={isAdministrator(session) && canPerformModuleAction(session,"corrective-actions","update")}/>}
           </A3ActionReport>
             {isAdministrator(session) && selected.source === "customer" && session.workspaceMode !== "demo" ?
               <A3PortalPublication key={selected.id + ":" + selected.portalVisible} action={selected} busy={publishing}

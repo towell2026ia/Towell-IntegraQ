@@ -7,6 +7,7 @@ const state = vi.hoisted(() => ({
   responses: {} as Record<string, Array<{ data: unknown; error: unknown; count?: number }>>,
 }));
 
+vi.mock("./[actionId]/pdf/route",()=>({POST:async()=>Response.json({fileId:"version-1"})}));
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/supabase/auth-session", () => ({ getAuthenticatedSession: async () => state.session }));
 vi.mock("@/lib/access-policy", () => ({ canAccessModule: () => true }));
@@ -173,10 +174,12 @@ describe("Root2Cause portal authorization", () => {
     ];
     state.responses.corrective_action_a3 = [{ data: null, error: null }, { data: null, error: { code: "42703", message: "column workflow_metadata does not exist" } }, { data: null, error: null }];
     state.responses.audit_log = [{ data: null, error: null }, { data: null, error: null }];
-    const published = await POST(request("POST", { action: { ...customerAction, folio: "AC-2026-015" }, publish: true }));
+    state.responses["rpc:iq_a3_publish_version"]=[{data:true,error:null}];
+    const published = await POST(request("POST", { action: { ...customerAction, folio: "AC-2026-015",updatedAt:"2026-11-06T00:00:00Z" }, publish: true }));
     expect(published.status).toBe(200);
     expect(await published.json()).toMatchObject({ portalVisible: true });
-    expect(calls("corrective_actions", "update").at(-1)?.args[0]).toEqual({ portal_visible: true });
+    expect(calls("rpc","iq_a3_publish_version")[0].args[0]).toMatchObject({p_action:actionId,p_company:customerA,p_file:"version-1"});
+    expect(calls("corrective_actions","update")).toHaveLength(0);
     const withdrawn = await PATCH(request("PATCH", { id: actionId }));
     expect(withdrawn.status).toBe(200);
     expect(calls("corrective_actions", "update").at(-1)?.args[0]).toEqual({ portal_visible: false });

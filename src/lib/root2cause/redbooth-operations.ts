@@ -61,13 +61,15 @@ export function redboothOperations(access:string,tools?:RedboothTools) {
         return;
       }
     }
+    if(path==="subtasks" && Object.keys(body).some(k=>!["task_id","position","name","resolved"].includes(k)))
+      throw new ConnectionError("El contrato de subtareas no permite confirmar asignación y fecha.",422);
     await rest(path,method,body);
   }
   async function projectMembers() {
     const people=await list("people",{project_id:target.projectId});
     const ids=new Set(people.filter(row=>Number(row.project_id)===target.projectId).map(row=>numericId(row.user_id)));
     const users=await list("users",{});
-    return users.filter(user=>ids.has(Number(user.id))&&!user.deleted).map(user=>({id:numericId(user.id),name:[user.first_name,user.last_name].filter(Boolean).join(" "),email:String(user.email??"")}));
+    return users.filter(user=>ids.has(Number(user.id))&&!user.deleted && user.active!==false && !user.deleted_at).map(user=>({id:numericId(user.id),name:[user.first_name,user.last_name].filter(Boolean).join(" "),email:String(user.email??"")}));
   }
   async function task(id:number) {
     const row=await rest("tasks/"+numericId(id)) as Row;
@@ -78,7 +80,10 @@ export function redboothOperations(access:string,tools?:RedboothTools) {
     const row=await rest("task_lists/"+target.listId) as Row;
     if(Number(row.id)!==target.listId||Number(row.project_id)!==target.projectId)throw new Error("La lista no pertenece al proyecto QTW.");
   }
-  return {list,rest,write,task,assertList,projectMembers};
+  const props=tools?.catalog.find(t=>t.name==="redbooth_create_subtask")?.inputSchema.properties??{};
+  const assignee=["assigned_user_id","assigned_id","assigned_user_ids","assignee_id"].find(k=>k in props);
+  const date=["due_on","due_date"].find(k=>k in props);
+  return {list,rest,write,task,assertList,projectMembers,assignee,date};
 }
 
 export function linked(row:Row,parent?:number,kind:"task"|"subtask"|"file"="task"):LinkedEntity {

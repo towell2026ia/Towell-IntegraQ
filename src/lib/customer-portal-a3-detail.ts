@@ -1,13 +1,15 @@
 import { createAdminClient } from "@/lib/supabase/admin";
 import { certificationUuid } from "@/lib/customer-certifications";
-import type { PortalReader } from "@/lib/customer-portal-link-server";
+import type { A3Reader } from "@/lib/customer-portal-actions-reader";
+import { createHash } from "node:crypto";
+import { orderedA3Plans } from "@/lib/corrective-action-query";
 
 const headers = {"Cache-Control":"private, no-store","Referrer-Policy":"no-referrer"};
 const missing = () => Response.json({error:"Expediente o evidencia no disponible."},{status:404,headers});
 const unavailable = () => Response.json({error:"No se pudo verificar el expediente."},{status:503,headers});
 
 type Plan = {id:string; corrective_action_id:string; description:string; status:string; due_date:string; evidence_file_id:string|null};
-type Analysis = {root_cause:string|null; event_type:string|null; non_detection_cause:string|null; root_cause_whys?: unknown; non_detection_whys?: unknown; five_w_two_h?: Record<string, unknown> | null; workflow_metadata?:{evidenceId?:string;portalEvidence?:{actionId:string;customerId:string;ids:string[]}}|null};
+type Analysis = {root_cause:string|null; event_type:string|null; non_detection_cause:string|null; root_cause_whys?: unknown; non_detection_whys?: unknown; five_w_two_h?: Record<string, unknown> | null; workflow_metadata?:{planOrder?:string[];portalPdf?:{fileId:string;customerId:string;actionId:string};evidenceId?:string;portalEvidence?:{actionId:string;customerId:string;ids:string[]}}|null};
 type FileRow = {id:string; workspace_id:string|null; external_organization_id:string|null; audience:string; module_id:string; resource_type:string;
   resource_key:string; bucket_id:string; object_path:string; uploaded_by:string; original_name:string; is_current:boolean; deleted_at:string|null};
 
@@ -79,8 +81,8 @@ export async function validatePortalEvidenceSelection(db: ReturnType<typeof crea
   return files !== null && selected.every(id => files.has(id));
 }
 
-export async function readPortalA3(actor: PortalReader, actionId: string, fileId?: string) {
-  if (actor?.kind !== "customer" || !actor.companyId) return Response.json({error:"Acceso no autorizado."},{status:403,headers});
+export async function readPortalA3(actor: A3Reader, actionId: string, fileId?: string, pdf=false) {
+  if ((actor?.kind !== "customer" && actor?.kind !== "preview") || !actor.companyId) return Response.json({error:"Acceso no autorizado."},{status:403,headers});
   if (!certificationUuid.test(actionId) || (fileId !== undefined && !certificationUuid.test(fileId))) return missing();
   const db = createAdminClient();
   const result = await db.from("corrective_actions")
@@ -92,7 +94,36 @@ export async function readPortalA3(actor: PortalReader, actionId: string, fileId
   if (!row || row.id !== actionId || row.organization_id !== actor.workspaceId || row.external_organization_id !== actor.companyId ||
       row.source !== "customer" || row.portal_visible !== true || row.deleted_at !== null) return missing();
   const detail: Analysis | undefined = Array.isArray(row.corrective_action_a3) ? row.corrective_action_a3[0] : row.corrective_action_a3;
-  const plans: Plan[] = (row.corrective_action_plans ?? []).filter((plan:Plan) => plan.corrective_action_id === actionId);
+  if(pdf) {
+    const grant=detail?.workflow_metadata?.portalPdf;
+    if(grant && (grant.customerId!==actor.companyId || grant.actionId!==actionId || !certificationUuid.test(grant.fileId)))return missing();
+    let query=db.from("file_objects").select("id,object_path,bucket_id,sha256")
+      .eq("workspace_id",actor.workspaceId).eq("resource_type","root2cause_official_pdf").eq("resource_id",actionId)
+      .eq("bucket_id","integraq-private").is("deleted_at",null);
+    if(grant)query=query.eq("id",grant.fileId);
+    else {
+      // Legacy publications predate explicit PDF grants. Never expose a later version.
+      const published=await db.from("audit_log").select("created_at,metadata").eq("organization_id",actor.workspaceId)
+        .eq("resource_id",actionId).eq("action","corrective_action.portal_published").order("created_at",{ascending:false}).limit(1).maybeSingle();
+      if(published.error)return unavailable();
+      if(published.data?.metadata?.customer_id!==actor.companyId)return missing();
+      query=query.lte("created_at",published.data.created_at).order("version",{ascending:false}).limit(1);
+    }
+    const file=await query.maybeSingle();
+    if(file.error)return unavailable();
+    const meta=file.data;
+    if(!meta || !/^[a-f0-9]{64}$/.test(meta.sha256) ||
+      meta.object_path!=="root2cause-official-pdf/"+actor.workspaceId+"/"+actionId+"/"+meta.sha256+".pdf")return missing();
+    const stored=await db.storage.from("integraq-private").download(meta.object_path);
+    const bytes=stored.data && await stored.data.arrayBuffer();
+    if(!bytes || createHash("sha256").update(Buffer.from(bytes)).digest("hex")!==meta.sha256)return unavailable();
+    const check=await db.from("corrective_actions").select("id").eq("id",actionId).eq("source","customer")
+      .eq("external_organization_id",actor.companyId).eq("organization_id",actor.workspaceId).eq("portal_visible",true).is("deleted_at",null).maybeSingle();
+    if(check.error || !check.data)return missing();
+    return new Response(bytes,{headers:{...headers,"Content-Type":"application/pdf","X-Content-Type-Options":"nosniff",
+      "Content-Disposition":'inline; filename="'+row.folio.replace(/[^a-z0-9-]/gi,"")+'.pdf"'}});
+  }
+  const plans: Plan[] = orderedA3Plans((row.corrective_action_plans ?? []).filter((plan:Plan) => plan.corrective_action_id === actionId),detail?.workflow_metadata?.planOrder);
   const files = await authorizedEvidence(db,actor.workspaceId,actor.companyId,actionId,detail,plans,fileId);
   if (!files) return unavailable();
   if (fileId) {

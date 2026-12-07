@@ -15,8 +15,9 @@ async function responseBody<T>(response: Response): Promise<T> {
   return body;
 }
 
-export async function loadPublishedCorrectiveActions(): Promise<PublishedCorrectiveAction[]> {
-  const response = await fetch("/api/root2cause/published-actions", { cache: "no-store" });
+export async function loadPublishedCorrectiveActions(companyId?:string): Promise<PublishedCorrectiveAction[]> {
+  const response = await fetch("/api/root2cause/published-actions"+(companyId?"?customerId="+encodeURIComponent(companyId):""), { cache: "no-store" });
+  if(response.status===401||response.status===403)throw new Error("Sin autorización para consultar estos análisis.");
   const body = await responseBody<{ actions: PublishedCorrectiveAction[] }>(response);
   return body.actions;
 }
@@ -25,7 +26,8 @@ export async function publishCorrectiveAction(action: CorrectiveAction, portalEv
   const response = await fetch("/api/root2cause/published-actions", {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action, publish: true, portalEvidenceIds }),
   });
-  await responseBody<{ ok: true }>(response);
+  const result=await responseBody<{ ok: true; portalVisible?:boolean }>(response);
+  if(!result.portalVisible)throw new Error("No se confirmó la publicación.");
 }
 
 export async function saveCorrectiveAction(action: CorrectiveAction): Promise<{ folio?: string; title?: string }> {

@@ -1,5 +1,5 @@
 import { validatePortalEvidenceSelection } from "@/lib/customer-portal-a3-detail";
-import { publishedActions } from "@/lib/customer-portal-actions-reader";
+import { publishedActions,scopeA3Reader } from "@/lib/customer-portal-actions-reader";
 import { NextResponse } from "next/server";
 
 import { canPerformModuleAction } from "@/lib/module-permissions";
@@ -57,8 +57,8 @@ function externalReferenceOf(action: CorrectiveAction): string | undefined {
 }
 
 
-export async function GET() {
-  return publishedActions(await resolveCustomerPortalActor(await getAuthenticatedSession()));
+export async function GET(request?:Request) {
+  return publishedActions(await scopeA3Reader(await resolveCustomerPortalActor(await getAuthenticatedSession()),request && new URL(request.url).searchParams.get("customerId")));
 }
 
 export async function POST(request: Request) {
@@ -128,6 +128,18 @@ export async function POST(request: Request) {
   if (!current.data && !canPerformModuleAction(session, "corrective-actions", "create")) {
     return NextResponse.json({ error: "No tienes permiso para crear análisis." }, { status: 403 });
   }
+  if (body.publish) {
+    if (!current.data || !companyId || !action.folio || !action.updatedAt)
+      return NextResponse.json({error:"Abre la versión guardada del expediente antes de publicar."},{status:409});
+    const {POST:prepare}=await import("./[actionId]/pdf/route");
+    const prepared=await prepare(request,{params:Promise.resolve({actionId:action.id})});
+    if(!prepared.ok)return NextResponse.json({error:"No se confirmó el PDF vigente. El expediente se conservó."},{status:409});
+    const {fileId}=await prepared.json();
+    const result=await admin.rpc("iq_a3_publish_version",{p_actor:session.authUserId,p_org:organizationId,p_action:action.id,
+      p_company:companyId,p_file:fileId,p_evidence:[...new Set(evidenceIds)],p_updated:action.updatedAt});
+    if(result.error || result.data!==true)return NextResponse.json({error:"No se confirmó la publicación. Actualiza el expediente."},{status:409});
+    return NextResponse.json({ok:true,portalVisible:true,id:action.id,customerId:companyId});
+  }
   if (action.a3!.plans.length) {
     const existingPlans = await admin.from("corrective_action_plans").select("id,corrective_action_id")
       .in("id", action.a3!.plans.map(plan => plan.id));
@@ -141,7 +153,7 @@ export async function POST(request: Request) {
     const db = await createClient();
     const created = await db.rpc("iq_root2cause_create_action", { p_action: {
       id: action.id, source: action.source, severity: action.severity, title: action.title,
-      problem: action.problem, area: action.area, owner: action.owner, dueDate: action.dueDate,
+      problem: action.problem, area: action.area, owner: action.owner, ownerId: action.ownerId, dueDate: action.dueDate,
       processId: action.processId ?? null, relatedPartyId: companyId, qualityCaseId: action.qualityCaseId ?? null,
       externalClaimReference: externalReferenceOf(action) ?? null,
       a3: action.a3, aiDraft: action.aiDraft ?? null,
@@ -153,16 +165,7 @@ export async function POST(request: Request) {
         : "No fue posible crear el análisis de forma atómica. No se guardó el expediente." }, { status: missingRpc ? 503 : 500 });
     }
     const result = created.data as { id: string; folio: string; title: string };
-    if (body.publish) {
-      const published = await admin.from("corrective_actions").update({ portal_visible: true })
-        .eq("id", result.id).eq("organization_id", organizationId).eq("source", "customer")
-        .is("deleted_at", null).select("id").maybeSingle();
-      if (published.error || !published.data) return NextResponse.json({ error: "El análisis se guardó, pero no se confirmó su publicación." }, { status: 500 });
-      await admin.from("audit_log").insert({ actor_id: session.authUserId, organization_id: organizationId,
-        action: "corrective_action.portal_published", resource_type: "corrective_action", resource_id: result.id,
-        metadata: { customer_id: companyId } });
-    }
-    return NextResponse.json({ ok: true, id: result.id, folio: result.folio, title: result.title, portalVisible: Boolean(body.publish) });
+    return NextResponse.json({ ok: true, id: result.id, folio: result.folio, title: result.title, portalVisible: false });
   }
   const flowColumns = await admin.from("corrective_action_a3").select("workflow_metadata").limit(1);
   const flowSchemaAvailable = !flowColumns.error;
@@ -195,7 +198,7 @@ export async function POST(request: Request) {
     non_detection_whys: a3.nonDetectionWhys, root_cause: a3.rootCause,
     root_cause_whys: a3.rootCauseWhys, ai_draft: action.aiDraft ?? null,
     ...(flowSchemaAvailable ? { workflow_metadata: { evidenceId: a3.evidenceId,
-      ...(body.publish && evidenceIds.length ? {portalEvidence:{actionId:action.id,customerId:companyId,ids:[...new Set(evidenceIds)]}} : {}),
+      analysisOwnerId:action.ownerId, planOrder:a3.plans.map(plan=>plan.id),
       descriptiveTitle: a3.descriptiveTitle, brainstormIds: a3.brainstormIds, causeItems: a3.causeItems,
       rootCauseCauseId: a3.rootCauseCauseId } } : {}), updated_by: session.authUserId,
   }, { onConflict: "corrective_action_id" });
@@ -210,16 +213,12 @@ export async function POST(request: Request) {
     })), { onConflict: "id" });
     if (plans.error) return NextResponse.json({ error: "Se guardó el expediente sin publicarlo; no fue posible registrar los planes." }, { status: 500 });
   }
-  if (body.publish) {
-    const published = await admin.from("corrective_actions").update({ portal_visible: true }).eq("id", action.id).eq("organization_id", organizationId).is("deleted_at", null).select("id").maybeSingle();
-    if (published.error || !published.data) return NextResponse.json({ error: "El expediente se guardó, pero no se autorizó su publicación." }, { status: 500 });
-  }
   await admin.from("audit_log").insert({ actor_id: session.authUserId, organization_id: organizationId,
-    action: body.publish ? "corrective_action.portal_published" : current.data ? "corrective_action.updated" : "corrective_action.created",
+    action: current.data ? "corrective_action.updated" : "corrective_action.created",
     resource_type: "corrective_action", resource_id: action.id,
     previous_value: previousSnapshot,
     new_value: { ...fields, a3: a3, plans: a3.plans }, metadata: { customer_id: companyId } });
-  return NextResponse.json({ ok: true, id: action.id, portalVisible: Boolean(body.publish) });
+  return NextResponse.json({ ok: true, id: action.id, portalVisible: false });
 }
 
 export async function PATCH(request: Request) {

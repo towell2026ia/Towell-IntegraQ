@@ -32,6 +32,6 @@ export async function POST(request:Request) {
     const token=await accessForDiscovery(origin,owner);
     return NextResponse.json({tools:await discoverRedboothTools(token)},{headers});
   } catch(e) {
-    return NextResponse.json({mapping:e instanceof ConnectionError?e.mapping:undefined,error:e instanceof Error?e.message:"No se pudo completar la operación."},{status:e instanceof ConnectionError?e.status:502,headers});
+    return NextResponse.json({mapping:e instanceof ConnectionError && "pending" in e ? e.pending:undefined,error:e instanceof Error?e.message:"No se pudo completar la operación."},{status:e instanceof ConnectionError?e.status:502,headers});
   }
 }
