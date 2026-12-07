@@ -78,7 +78,7 @@ export function buildMatrixDashboard(all: MatrixReport[], filters = emptyMatrixF
   metrics.responseCompliance = metrics.measurable ? metrics.timely / metrics.measurable * 100 : null;
   const bySupplier = [...suppliers.values()].sort((a, b) => b.count - a.count || a.label.localeCompare(b.label, "es"));
   let cumulative = 0;
-  for (const supplier of bySupplier) { cumulative += supplier.count; supplier.cumulativePercent = reports.length ? cumulative / official.length * 100 : 0; }
+  for (const supplier of bySupplier) { cumulative += supplier.count; supplier.cumulativePercent = official.length ? cumulative / official.length * 100 : 0; }
   return { reports, metrics, filters, now,
     byMaterial: [...materials].map(([label, count]) => ({ label, count })).sort((a, b) => legendPosition(a.label, materialColors) - legendPosition(b.label, materialColors) || a.label.localeCompare(b.label, "es")),
     byStatus: [...statuses].map(([label, count]) => ({ label, count })).sort((a, b) => legendPosition(a.label, statusColors) - legendPosition(b.label, statusColors)), bySupplier,
