@@ -1,3 +1,4 @@
+import { supplierReadSession } from "./read-session.fixture";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import sharp from "sharp";
 vi.mock("server-only",()=>({}));
@@ -69,7 +70,7 @@ beforeEach(async()=>{
   if(fail==="changed-size")return {data:new Blob(["invalid"],{type:"image/png"}),error:null};
   return {data:objects.get(path),error:null};
  });
- state.context.mockResolvedValue({organizationId:"org-a",supabase:{from:()=>query,rpc:state.user},admin:{rpc:state.admin,storage:{from:(bucket:string)=>{expect(bucket).toBe("integraq-private");return {upload:state.upload,download:state.download};}}}});
+ state.context.mockResolvedValue({session:{...supplierReadSession,specificPermissions:{...supplierReadSession.specificPermissions,"rncp.editar_rncp":true}},organizationId:"org-a",supabase:{from:()=>query,rpc:state.user},admin:{rpc:state.admin,storage:{from:(bucket:string)=>{expect(bucket).toBe("integraq-private");return {upload:state.upload,download:state.download};}}}});
 });
 describe("V2 private upload orchestration",()=>{
  it("reserves before upload, downloads even successful uploads and attests backend-derived bytes before staging",async()=>{
