@@ -30,7 +30,7 @@ import { RncpInitialPhotos } from "./rncp-initial-photos";
 import { RncpGeneratedPreview } from "./rncp-generated-preview";
 import { buildRncpPdf, photoForPdf, loadRncpLogo } from "@/lib/rncp/generated-pdf";
 import styles from "./rncp-matrix.module.css";
-import { deriveLifecycle } from "@/lib/rncp/analytics";
+import { deriveLifecycle, isOfficialRncp } from "@/lib/rncp/analytics";
 import { EffectivenessValue } from "./rncp-effectiveness-value";
 import { MatrixListCache } from "@/hooks/use-rncp-matrix";
 import { useRncpReports } from "@/hooks/use-rncp-reports";
@@ -115,7 +115,7 @@ function SupplierWorkspace({ session, initialYear }: { session: ActiveSession; i
     const { reports, now } = matrixEntry.base;
     const totals = { total: 0, late: 0, inProgress: 0 };
     for (const report of reports) {
-      if (year && report.reportDate?.slice(0, 4) !== year) continue;
+      if (!isOfficialRncp(report) || (year && report.reportDate?.slice(0, 4) !== year)) continue;
       totals.total++;
       const { state } = deriveLifecycle(report, now);
       if (state === "late") totals.late++;
@@ -795,7 +795,12 @@ function SupplierAssessmentResults({ canUpdate, companies }: { canUpdate: boolea
   </section>;
 }
 
-function toSupplierQualityRecord(company: ExternalCompany, companyReports: RncpReport[]): SupplierQualityRecord {
+function officialReport(report: RncpReport) {
+  return report.origin === "historical" || report.status !== "draft";
+}
+
+function toSupplierQualityRecord(company: ExternalCompany, reports: RncpReport[]): SupplierQualityRecord {
+  const companyReports=reports.filter(officialReport);
   return {
     id: company.id,
     code: company.code,
@@ -813,7 +818,7 @@ function toSupplierQualityRecord(company: ExternalCompany, companyReports: RncpR
 
 function summarizeRncp(reports: RncpReport[]) {
   return {
-    total: reports.length,
+    total: reports.filter(officialReport).length,
     draft: reports.filter((report) => reportOperationalState(report) === "draft").length,
     submitted: reports.filter((report) => ["open","unattended","validation"].includes(reportOperationalState(report))).length,
     inProgress: reports.filter((report) => reportOperationalState(report) === "in_process").length,

@@ -46,7 +46,7 @@ export async function rncpContext(action: "view" | "update" | "config" | "admin"
     if (!scope.data || (!supplier && scope.data !== profile.organization_id)) throw new RncpError("La organización no coincide con la sesión.", 403);
   }
   timing?.("scope", performance.now() - scopeStart);
-  return { session, profile, supabase, admin, supplier, organizationId: supplier ? String(scope.data) : profile.organization_id! };
+  return { session, profile, supabase, admin, supplier, explicitRncpEvidenceDenial: verified.explicitRncpEvidenceDenial, organizationId: supplier ? String(scope.data) : profile.organization_id! };
 }
 export type RncpContext = Awaited<ReturnType<typeof rncpContext>>;
 

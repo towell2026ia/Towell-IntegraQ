@@ -19,7 +19,7 @@ beforeEach(()=>{
  state.adminRpc.mockImplementation(async(_name:string,args:Record<string,unknown>)=>args.p_file_id===null?{data:null,error:{code:"P0001",message:"PHOTO_VERIFICATION_MISMATCH"}}:{data:null,error:null});
  state.upload.mockImplementation(async(_path:string,bytes:Uint8Array,options:{contentType:string})=>{state.download.mockResolvedValue({data:new Blob([new Uint8Array(bytes).buffer],{type:options.contentType}),error:null});return {error:null};});state.download.mockResolvedValue({data:null,error:{message:"missing"}});
  state.file={bucket_id:"integraq-private",object_path:"rncp-initial/org-a/"+id+"/original.png"};
- state.context.mockResolvedValue({session:supplierReadSession,organizationId:"org-a",supabase:{from:()=>query,rpc:state.rpc},admin:{rpc:state.adminRpc,from:()=>fileQuery,storage:{from:()=>({upload:state.upload,download:state.download})}}});
+ state.context.mockResolvedValue({session:{...supplierReadSession,specificPermissions:{...supplierReadSession.specificPermissions,"rncp.editar_rncp":true,"rncp.revisar_evidencias":false}},organizationId:"org-a",supabase:{from:()=>query,rpc:state.rpc},admin:{rpc:state.adminRpc,from:()=>fileQuery,storage:{from:()=>({upload:state.upload,download:state.download})}}});
 });
 async function image(format:"png"|"jpeg"|"webp"="png"){return sharp({create:{width:32,height:24,channels:3,background:"#ff0011"}})[format]().toBuffer();}
 async function post(bytes:Uint8Array,name="defecto.png",type="image/png"){const form=new FormData();form.set("reportId",id);form.set("file",new File([new Uint8Array(bytes).buffer],name,{type}));return POST(new Request("https://local.test/api/suppliers/rncp/photos",{method:"POST",body:form}));}
@@ -30,6 +30,16 @@ describe("real initial photo decoding",()=>{
  it("rejects size, animation and decompression limits",async()=>{expect((await post(new Uint8Array(MAX_INITIAL_PHOTO_BYTES+1))).status).toBe(400);expect(()=>validatePhotoDimensions(6000,6000)).toThrow();expect(()=>validatePhotoDimensions(100,100,2)).toThrow();expect(state.upload).not.toHaveBeenCalled();});
 });
 describe("private draft-scoped photo API",()=>{
+ it("allows draft editors with the two scoped reads and respects explicit denies", async()=>{
+   const context=await state.context();
+   await expect(photoReport(id,true)).resolves.toMatchObject({report:{id}});
+   state.context.mockResolvedValueOnce({...context,explicitRncpEvidenceDenial:true});
+   await expect(photoReport(id,true)).rejects.toMatchObject({status:403});
+   for(const key of ["rncp.editar_rncp","rncp.consultar_expedientes","rncp.consultar_evidencias"]){
+     state.context.mockResolvedValueOnce({...context,session:{specificPermissions:{...context.session.specificPermissions,[key]:false,"rncp.revisar_evidencias":true}}});
+     await expect(photoReport(id,true)).rejects.toMatchObject({status:403});
+   }
+ });
  it.each(["historical","legacy"])("rejects %s without writing storage",async source_kind=>{state.report.source_kind=source_kind;expect((await post(await image())).status).toBe(403);expect(state.upload).not.toHaveBeenCalled();});
  it("rejects foreign organization and foreign report before access",async()=>{state.report.organization_id="org-b";await expect(photoReport(id)).rejects.toMatchObject({status:403});state.report.organization_id="org-a";await expect(photoReport(fid)).rejects.toMatchObject({status:403});});
  it("denies inactive/unapproved sessions through existing context",async()=>{state.context.mockRejectedValue(new Error("Denied"));expect((await post(await image())).status).not.toBe(200);expect(state.upload).not.toHaveBeenCalled();});

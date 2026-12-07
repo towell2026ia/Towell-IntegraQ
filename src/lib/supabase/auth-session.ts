@@ -145,6 +145,7 @@ export async function getVerifiedSessionContext(timing?: (phase: string, ms: num
     }),
   );
 
+  const explicitRncpEvidenceDenial = specificPermissions["rncp.revisar_evidencias"] === false;
   if (profile.workspace_mode === "production" && (profile.user_type === "internal" || profile.user_type === "administrator")) {
     const current = await supabase.rpc("iq_quality_session_permissions");
     if (current.error) return { session: null, supabase, profile: null, failure: "unavailable" as const };
@@ -190,7 +191,7 @@ export async function getVerifiedSessionContext(timing?: (phase: string, ms: num
           }
         : undefined,
   };
-  return { session, supabase, profile: profile && {
+  return { session, supabase, explicitRncpEvidenceDenial, profile: profile && {
     id: claims.sub, organization_id: profile.organization_id, user_type: profile.user_type,
     status: profile.status, workspace_mode: profile.workspace_mode, external_party_id: profile.external_party_id, external_site_id:profile.external_site_id,
   } };
