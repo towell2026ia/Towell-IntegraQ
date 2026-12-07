@@ -4,7 +4,7 @@ import {createClient} from "@/lib/supabase/server";
 import {operationLedger} from "./redbooth-ledger";
 import {withRedboothClient} from "./redbooth-mcp";
 import {ConnectionError} from "./redbooth-mcp-auth";
-import {linked,redboothOperations,syncEntity,hash} from "./redbooth-operations";
+import {linked,redboothOperations,subtaskAssignment,syncEntity,hash} from "./redbooth-operations";
 import {ROOT2CAUSE_REDBOOTH_TARGET as target} from "./redbooth-target";
 import {mapProjectOwners} from "./redbooth-owners";
 import {mapStoredAction} from "@/lib/corrective-action-storage";
@@ -68,9 +68,10 @@ export async function caseOperation(operation:string,body:Row,owner:string,acces
     const process=action.process_id?await db.from("processes").select("name").eq("id",action.process_id).eq("organization_id",org).maybeSingle():null;
     const title=mainTitle;
     if(title.length>240)throw new ConnectionError("El título supera 240 caracteres.",422);
-    if(!process?.data?.name)throw new ConnectionError("El proceso del expediente no está disponible.",422);
+    const processName=action.process_id?process?.data?.name:string(action.area);
+    if(!processName)throw new ConnectionError("El proceso del expediente no está disponible.",422);
     const marker="Expediente "+action.folio+": "+origin+"/?a3="+actionId+"#corrective-actions";
-    const description=[action.problem,"Proceso: "+process?.data?.name,"Responsable: "+action.owner_name,"Fecha compromiso: "+action.due_date,
+    const description=[action.problem,"Proceso: "+processName,"Responsable: "+action.owner_name,"Fecha compromiso: "+action.due_date,
       "Causa raíz: "+analysis.root_cause,marker,
       ...children.map(({plan,member},i)=>["Acción "+(i+1)+": "+plan.description,"Causa: "+plan.cause_text,"Responsable: "+member.name,
         "Compromiso: "+plan.due_date,"Resultado esperado: "+plan.expected_result,"Evidencia requerida: "+plan.completion_evidence,
@@ -99,21 +100,31 @@ export async function caseOperation(operation:string,body:Row,owner:string,acces
       const sub={task_id:parent.id,name,position:base+i,resolved:["completed","effective","closed"].includes(plan.status),
         ...(remote.assignee?{[remote.assignee]:remote.assignee==="assigned_user_ids"?[member.id]:member.id}:{}),
         ...(remote.date?{[remote.date]:plan.due_date}:{})};
-      await syncEntity(ledger,plan.id,hash(JSON.stringify(sub)),async id=>{
+      const reservation=await ledger.read(plan.id);
+      let createdHere=false;
+      await syncEntity(ledger,plan.id,hash(JSON.stringify(sub)),async (id,claimed)=>{
         const row=one((await remote.list("subtasks",{task_id:parent.id})).filter(r=>Number(r.task_id)===parent.id && (id?Number(r.id)===id:string(r.name).endsWith(suffix)||string(r.name)===name)));
         if(!row)return;
-        if(!id && !string(row.name).endsWith(suffix) && row.name!==name)throw new ConnectionError("No se pudo conciliar la subtarea.",409);
+        if(!id && !createdHere && !reservation && !string(row.name).endsWith(suffix))
+          throw new ConnectionError("Existe una subtarea homónima sin vínculo confirmado. Revisa el plan.",409);
         if(!id && row.resolved!==sub.resolved)throw new ConnectionError("No se confirmó el estado inicial de la subtarea.",409);
-        if(!id && remote.assignee && ![row[remote.assignee],row.assigned_id,row.assigned_user_id,row.assigned_user_ids].flat().some(v=>Number(v)===member.id))
+        // Never alter a confirmed receipt. Only finish missing fields on an initial delivery.
+        if(!claimed && reservation?.state!=="done")return linked(row,parent.id,"subtask");
+        const actual=claimed?await remote.completeAssignment(row,member.id,plan.due_date):row;
+        const assignment=subtaskAssignment(actual);
+        const correctOwner=assignment.owners.includes(member.id);
+        const correctDate=assignment.date===plan.due_date;
+        if(claimed && remote.verifyOwner && !correctOwner)
           throw new ConnectionError("Acción "+(i+1)+" · Redbooth no confirmó al responsable.",422);
-        if(!id && remote.date && String(row[remote.date]??row.due_on??"").slice(0,10)!==plan.due_date)
+        if(claimed && remote.verifyDate && !correctDate)
           throw new ConnectionError("Acción "+(i+1)+" · Redbooth no confirmó la fecha.",422);
-        if(!remote.assignee)limitations.add("responsable");
-        if(!remote.date)limitations.add("fecha");
-        return {...linked(row,parent.id,"subtask"),displayTitle:subTitle,sourceTitle:plan.description,sourceOwner:plan.owner_name??"",...(remote.assignee?{ownerId:member.id}:{})};
+        if(!correctOwner)limitations.add("responsable");
+        if(!correctDate)limitations.add("fecha");
+        return {...linked(actual,parent.id,"subtask"),displayTitle:subTitle,sourceTitle:plan.description,sourceOwner:plan.owner_name??"",...(correctOwner?{ownerId:member.id}:{})};
       },async ()=>{
         await remote.task(parent.id);
         await remote.write("redbooth_create_subtask","subtasks","POST",sub);
+        createdHere=true;
       });
     }
     const ordered=(await remote.list("subtasks",{task_id:parent.id})).filter(r=>Number(r.task_id)===parent.id)
@@ -125,7 +136,7 @@ export async function caseOperation(operation:string,body:Row,owner:string,acces
     const confirmed=await delivery(org,actionId);
     if(!confirmed)throw new ConnectionError("Vinculación incompleta.",409);
     return {state:"confirmada",...await refreshProgress(confirmed,access),
-      limitation:limitations.size?"Vínculo creado. La API y las herramientas disponibles no admiten "+[...limitations].join(" y ")+" en subtareas.":undefined};
+      limitation:limitations.size?"Vínculo creado. Redbooth no confirmó "+[...limitations].join(" y ")+" en subtareas.":undefined};
   }
   const runWithRest=()=>run(redboothOperations(access));
   return withRedboothClient(access,tools=>run(redboothOperations(access,tools)),runWithRest);

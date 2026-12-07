@@ -75,9 +75,9 @@ export async function POST(request: Request) {
       const finalized = await db.rpc("iq_root2cause_finalize_plan", { p_draft_id: body.id, p_expected_revision: body.expectedRevision });
       if (finalized.error) {
         const missing = finalized.error?.code === "PGRST202" || /iq_root2cause_finalize_plan/i.test(finalized.error?.message ?? "");
-        const linked = saved.error?.message === "ROOT2CAUSE_CLAIM_ALREADY_LINKED";
-    const denied = saved.error?.code === "42501";
-    const conflict = /CONCURRENT|REVISION/i.test(finalized.error?.message ?? "");
+        const linked = finalized.error?.message === "ROOT2CAUSE_CLAIM_ALREADY_LINKED";
+        const denied = finalized.error?.code === "42501";
+        const conflict = /CONCURRENT|REVISION/i.test(finalized.error?.message ?? "");
         return NextResponse.json({ error: missing ? "Finalizar análisis requiere instalar el SQL de persistencia Root2Cause; el borrador se conservó." : conflict ? "El borrador cambió en otra sesión. Recárgalo antes de finalizar." : "No se finalizó el borrador; su contenido permanece guardado." }, { status: missing ? 503 : (conflict || linked) ? 409 : denied ? 403 : 422, headers: noStore });
       }
       if (finalized.data?.id !== body.id || typeof finalized.data?.folio !== "string" || !/^AC-(?:\d{4}-)?\d+$/.test(finalized.data.folio)) {
@@ -86,23 +86,31 @@ export async function POST(request: Request) {
       return NextResponse.json(finalized.data, { headers: noStore });
     };
     if (isRetryableFinalization) return finalize();
-    type FinalizePlan = { id?: unknown; ownerUserId?: unknown; causeId?: unknown; causeCategory?: unknown; cause?: unknown };
+    type FinalizePlan = { expectedResult?:unknown;completionEvidence?:unknown;effectivenessMethod?:unknown;id?: unknown; ownerUserId?: unknown; causeId?: unknown; causeCategory?: unknown; cause?: unknown };
     type FinalizeCause = { id?: unknown; text?: unknown; category?: unknown };
-    const storedPayload = stored.data.payload as { draft?: { plans?: FinalizePlan[]; causeItems?: FinalizeCause[] } } | null;
+    const storedPayload = stored.data.payload as { draft?: { ownerId?:string; plans?: FinalizePlan[]; causeItems?: FinalizeCause[] } } | null;
     const draft = storedPayload?.draft;
     const plans = Array.isArray(draft?.plans) ? draft.plans : [];
     if (!plans.length || plans.some(plan => typeof plan.id !== "string" || !uuid.test(plan.id) || typeof plan.ownerUserId !== "string" || !uuid.test(plan.ownerUserId))) {
       return NextResponse.json({ error: "Asigna a cada acción una persona activa del catálogo interno antes de finalizar." }, { status: 422, headers: noStore });
     }
+    if(!draft?.ownerId || !uuid.test(draft.ownerId))
+      return NextResponse.json({error:"Selecciona al responsable del análisis en el catálogo interno."},{status:422,headers:noStore});
+    const fields={expectedResult:"resultado esperado",completionEvidence:"evidencia requerida",effectivenessMethod:"método de efectividad"};
+    const missing=plans.flatMap((plan,i)=>Object.entries(fields).flatMap(([key,label])=>{
+      const value=plan[key as keyof typeof fields];
+      return typeof value==="string" && value.trim()?[]:["Acción "+(i+1)+" · falta "+label];
+    }));
+    if(missing.length)return NextResponse.json({error:missing.join(". ")},{status:422,headers:noStore});
     const causeItems = Array.isArray(draft?.causeItems) ? draft.causeItems : [];
     if (plans.some(plan => {
       if (!new Set(["workforce", "machinery", "method", "material", "environment", "measurement"]).has(String(plan.causeCategory))) return true;
-      if (typeof plan.causeId !== "string") return false;
+      if (typeof plan.causeId !== "string" || typeof plan.cause!=="string" || !plan.cause.trim()) return true;
       const cause = causeItems.find(item => item.id === plan.causeId);
       return !cause || !cause.category || cause.category !== plan.causeCategory ||
         (typeof plan.cause === "string" && typeof cause.text === "string" && plan.cause.trim() !== cause.text.trim());
     })) return NextResponse.json({ error: "Cada acción debe conservar una causa real del Ishikawa y su clasificación M." }, { status: 422, headers: noStore });
-    const responsibleIds = [...new Set(plans.map(plan => plan.ownerUserId as string))];
+    const responsibleIds = [...new Set([draft.ownerId,...plans.map(plan => plan.ownerUserId as string)])];
     const responsibleProfiles = await admin.from("profiles")
       .select("id,user_type").in("id", responsibleIds).eq("organization_id", current.organizationId)
       .eq("status", "active").eq("workspace_mode", "production").in("user_type", ["internal", "administrator"]);

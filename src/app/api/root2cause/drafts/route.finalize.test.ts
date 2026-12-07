@@ -4,6 +4,7 @@ const mock = vi.hoisted(() => ({
   rpc: vi.fn(),
   session: { authUserId: "actor", userType: "Administrador", workspaceMode: "production", assignedProcessIds: [] },
   planCategory: "method",
+  method:"Comparar la medición",
   draftStatus: "draft",
   updates: [] as Array<{ table: string; values: unknown }>,
 }));
@@ -41,8 +42,9 @@ const responsibleId = "2a4b8c39-a6a2-47f2-9b2b-c8074f39b5d2";
 
 function draftRow() {
   return { organization_id: "org-a", process_id: null, created_by: "actor", status: mock.draftStatus, finalized_action_id: mock.draftStatus === "finalized" ? draftId : null, payload: { draft: {
+    ownerId:responsibleId,
     causeItems: [{ id: causeId, text: "Falta de control de ajuste", category: mock.planCategory }],
-    plans: [{ id: planId, description: "Acción", ownerUserId: responsibleId, causeId, causeCategory: "method", cause: "Falta de control de ajuste" }],
+    plans: [{ id: planId, description: "Acción", expectedResult:"Control de ajuste",completionEvidence:"Registro de control",effectivenessMethod:mock.method, ownerUserId: responsibleId, causeId, causeCategory: "method", cause: "Falta de control de ajuste" }],
   } } };
 }
 
@@ -52,6 +54,7 @@ function finalizeRequest() {
 
 beforeEach(() => {
   mock.planCategory = "method";
+  mock.method="Comparar la medición";
   mock.draftStatus = "draft";
   mock.updates = [];
   mock.rpc.mockReset().mockResolvedValue({ data: { id: draftId, folio: "AC-000001" }, error: null });
@@ -85,4 +88,18 @@ it("requires the same expediente and a server-issued AC before showing success",
     mock.rpc.mockResolvedValue({ data, error: null });
     expect((await POST(finalizeRequest())).status).toBe(502);
   }
+});
+
+it("identifies incomplete action fields before registration without losing the draft",async()=>{
+  mock.method="";
+  const result=await POST(finalizeRequest());
+  expect(result.status).toBe(422);
+  expect((await result.json()).error).toMatch(/Acción 1.*método de efectividad/);
+  expect(mock.rpc).not.toHaveBeenCalled();
+  expect(mock.updates).toHaveLength(0);
+});
+it("retains the confirmed draft when the database rejects a stale revision",async()=>{
+  mock.rpc.mockResolvedValueOnce({error:{code:"40001",message:"REVISION_CONFLICT"}});
+  expect((await POST(finalizeRequest())).status).toBe(409);
+  expect(mock.updates).toHaveLength(0);
 });

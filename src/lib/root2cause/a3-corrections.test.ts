@@ -28,7 +28,7 @@ it("edits by ID, respects manual content in full mode, protected rows, owners an
   expect(()=>applyStageSuggestion(data,stage,snapshot,true)).toThrow(/validada/);
 });
 it("reports all missing plan fields with stable editor targets",()=>{
-  const list=linkIssues({a3:data,title:"Título",problem:"Problema documentado",dueDate:"",owner:"Ana",processId:"p"}).map(i=>i.field);
+  const list=linkIssues({a3:data,source:"internal",area:"Área",title:"Título",problem:"Problema documentado",dueDate:"",owner:"Ana",processId:"p"}).map(i=>i.field);
   expect(list).toEqual(expect.arrayContaining(["owner","dueDate","plans.a.expectedResult","plans.b.effectivenessMethod","plans.c.completionEvidence"]));
 });
 it("does not assign by name or ambiguous email and reuses only confirmed project members",async()=>{

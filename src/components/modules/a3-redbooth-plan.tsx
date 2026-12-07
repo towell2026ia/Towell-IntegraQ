@@ -85,6 +85,7 @@ export function A3RedboothPlan({
           !Number.isFinite(result.progress)
         )
           throw new Error();
+        setMessage(result.limitation || "");
         notify.current({
           progress: result.progress,
           progressUnavailable: false,

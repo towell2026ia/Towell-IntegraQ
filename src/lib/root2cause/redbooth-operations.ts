@@ -28,6 +28,21 @@ async function providerDetail(response:Response) {
   return "";
 }
 
+const ownerFields=["assigned_user_id","assigned_id","assigned_user_ids","assignee_id"];
+const dateFields=["due_on","due_date"];
+export function subtaskContract(catalog:RedboothTools["catalog"],name:string){
+  const schema=catalog.find(t=>t.name===name)?.inputSchema;
+  const props=schema?.properties??{};
+  const assignee=ownerFields.find(k=>k in props);
+  const date=dateFields.find(k=>k in props);
+  return {assignee,date,properties:Object.keys(props),required:schema?.required??[]};
+}
+export function subtaskAssignment(row:Row) {
+  return {
+    owners:ownerFields.flatMap(k=>[row[k]].flat()).map(Number).filter(n=>Number.isSafeInteger(n)&&n>0),
+    date:dateFields.map(k=>String(row[k]??"").slice(0,10)).find(d=>/^\d{4}-\d\d-\d\d$/.test(d))
+  };
+}
 export function redboothOperations(access:string,tools?:RedboothTools) {
   async function rest(path:string,method="GET",body?:Row|FormData):Promise<unknown> {
     const form=body instanceof FormData;
@@ -80,10 +95,28 @@ export function redboothOperations(access:string,tools?:RedboothTools) {
     const row=await rest("task_lists/"+target.listId) as Row;
     if(Number(row.id)!==target.listId||Number(row.project_id)!==target.projectId)throw new Error("La lista no pertenece al proyecto QTW.");
   }
-  const props=tools?.catalog.find(t=>t.name==="redbooth_create_subtask")?.inputSchema.properties??{};
-  const assignee=["assigned_user_id","assigned_id","assigned_user_ids","assignee_id"].find(k=>k in props);
-  const date=["due_on","due_date"].find(k=>k in props);
-  return {list,rest,write,task,assertList,projectMembers,assignee,date};
+  const create=subtaskContract(tools?.catalog??[],"redbooth_create_subtask");
+  const update=subtaskContract(tools?.catalog??[],"redbooth_update_subtask");
+  const canUpdate=update.properties.includes("subtask_id") &&
+    update.required.every(k=>["subtask_id","task_id",update.assignee,update.date].includes(k));
+  async function completeAssignment(row:Row,memberId:number,dueDate:string){
+    const actual=subtaskAssignment(row);
+    const body:Row={};
+    if(canUpdate && update.assignee && !actual.owners.length)
+      body[update.assignee]=update.assignee==="assigned_user_ids"?[memberId]:memberId;
+    if(canUpdate && update.date && !actual.date)body[update.date]=dueDate;
+    if(!Object.keys(body).length)return row;
+    const id=numericId(row.id), parent=numericId(row.task_id);
+    if(update.required.includes("task_id"))body.task_id=parent;
+    await task(parent);
+    await write("redbooth_update_subtask","subtasks","PUT",body,id);
+    const verified=(await list("subtasks",{task_id:parent})).find(r=>Number(r.id)===id && Number(r.task_id)===parent);
+    if(!verified)throw new ConnectionError("No se pudo verificar la subtarea actualizada.",409);
+    return verified;
+  }
+  return {list,rest,write,task,assertList,projectMembers,completeAssignment,
+    assignee:create.assignee,date:create.date,verifyOwner:!!(create.assignee || canUpdate && update.assignee),
+    verifyDate:!!(create.date || canUpdate && update.date)};
 }
 
 export function linked(row:Row,parent?:number,kind:"task"|"subtask"|"file"="task"):LinkedEntity {
@@ -96,7 +129,7 @@ export function linked(row:Row,parent?:number,kind:"task"|"subtask"|"file"="task
 }
 
 export async function syncEntity(ledger:ReturnType<typeof operationLedger>,item:string,fingerprint:string,
-  lookup:(id?:number)=>Promise<LinkedEntity|undefined>,mutate:(id?:number)=>Promise<void>,
+  lookup:(id?:number,claimed?:boolean)=>Promise<LinkedEntity|undefined>,mutate:(id?:number)=>Promise<void>,
   recoverIncomplete?:()=>Promise<LinkedEntity|undefined>){
   const previous=await ledger.read(item);
   if(previous?.state==="reserved" && Date.now()-Date.parse(previous.updated_at)<120000)throw new Error("Hay una operación en curso. Actualiza el avance antes de reintentar.");
@@ -110,7 +143,7 @@ export async function syncEntity(ledger:ReturnType<typeof operationLedger>,item:
   try{
     await ledger.audit("iniciada",item,existing?.id);
     if(!existing || (!confirmed && item.startsWith("attachment-"))) await mutate(existing?.id);
-    known=await lookup(existing?.id);
+    known=await lookup(existing?.id,true);
     if(!known)throw new Error("La escritura todavía no aparece en la consulta de Redbooth.");
     await ledger.audit("confirmada",item,known.id);
     await ledger.finish(item,lease,true,known);

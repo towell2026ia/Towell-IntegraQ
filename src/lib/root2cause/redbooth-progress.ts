@@ -4,7 +4,7 @@ import {
   confirmedTaskUrl,
   ROOT2CAUSE_REDBOOTH_TARGET as target,
 } from "./redbooth-target";
-import { redboothOperations } from "./redbooth-operations";
+import { redboothOperations, subtaskAssignment } from "./redbooth-operations";
 import type { LinkedEntity } from "./redbooth-ledger";
 
 type Receipt = {
@@ -131,11 +131,14 @@ export async function refreshProgress(
   const { parent, ids, url } = link;
   const id = parent.task.id;
   await remote.task(id);
-  const progress = verifiedPercentage(
-    ids,
-    id,
-    await remote.list("subtasks", { task_id: id }),
-  );
+  const rows=await remote.list("subtasks",{task_id:id});
+  const progress=verifiedPercentage(ids,id,rows);
+  const linkedRows=rows.filter(r=>ids.includes(Number(r.id)) && Number(r.task_id)===id).map(subtaskAssignment);
+  const missingOwners=linkedRows.filter(r=>!r.owners.length).length;
+  const missingDates=linkedRows.filter(r=>!r.date).length;
+  const limitation=missingOwners || missingDates ? "Redbooth no confirmó "+[
+    missingOwners && "responsable en "+missingOwners,missingDates && "fecha en "+missingDates
+  ].filter(Boolean).join(" y ")+" de "+ids.length+" subtareas." : undefined;
   const db = createAdminClient();
   const { error, data } = await db
     .from("root2cause_redbooth_reservations")
@@ -153,7 +156,7 @@ export async function refreshProgress(
     const [org, action] = parent.correlation.split(":");
     const latest = await delivery(org, action);
     if (!latest) throw new Error("Consulta de vínculo incompleta.");
-    return { url: latest.url, progress: latest.progress };
+    return { url: latest.url, progress: latest.progress, limitation };
   }
-  return { url, progress };
+  return { url, progress, limitation };
 }

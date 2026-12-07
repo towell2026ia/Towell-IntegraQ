@@ -5,7 +5,7 @@ vi.mock("./redbooth-mcp-auth", () => ({
   ConnectionError: class extends Error {},
 }));
 import { readDelivery, verifiedPercentage } from "./redbooth-progress";
-import { linked } from "./redbooth-operations";
+import { linked,redboothOperations,subtaskAssignment } from "./redbooth-operations";
 
 it("only counts the linked children, including reopened tasks", () => {
   const ids = [11, 12, 13];
@@ -48,4 +48,25 @@ it("requires confirmed task, child and delivery receipts and retains the last ve
   expect(
     readDelivery([...rows, saved("attachment-" + "a".repeat(64), file)]),
   ).toMatchObject({ progress: 33.33, ids: [11], url: task.url });
+});
+
+it("only sends assignment and date when the advertised subtask contract supports them",async()=>{
+  const remote=redboothOperations("test");
+  expect(remote.verifyOwner).toBe(false);
+  expect(remote.verifyDate).toBe(false);
+  expect(subtaskAssignment({name:"Ana 2026-12-21",assigned_id:null})).toEqual({owners:[],date:undefined});
+  const row={id:13,task_id:10};
+  const callTool=vi.fn(async(args:unknown)=>({isError:false,args}));
+  const adapter=redboothOperations("test",{catalog:[{name:"redbooth_update_subtask",inputSchema:{
+    type:"object",required:["subtask_id"],properties:{subtask_id:{},assigned_id:{},due_on:{}}
+  }}],client:{callTool}} as unknown as NonNullable<Parameters<typeof redboothOperations>[1]>);
+  vi.stubGlobal("fetch",vi.fn().mockResolvedValueOnce(Response.json({id:10,project_id:2233821,task_list_id:6673813}))
+    .mockResolvedValueOnce(Response.json([{...row,assigned_id:7,due_on:"2026-12-21"}])));
+  try{
+    const result=await adapter.completeAssignment(row,7,"2026-12-21");
+    expect(callTool.mock.calls[0][0]).toMatchObject({arguments:{subtask_id:13,assigned_id:7,due_on:"2026-12-21"}});
+    expect(subtaskAssignment(result)).toEqual({owners:[7],date:"2026-12-21"});
+    await adapter.completeAssignment(result,7,"2026-12-21");
+    expect(callTool).toHaveBeenCalledTimes(1);
+  }finally{vi.unstubAllGlobals();}
 });

@@ -1,7 +1,7 @@
 import type { CorrectiveAction } from "@/lib/types";
 
 export type A3Issue = {stage:number;field:string;message:string};
-export function linkIssues(action:Pick<CorrectiveAction,"a3"|"problem"|"owner"|"ownerId"|"dueDate"|"processId"|"title">) {
+export function linkIssues(action:Pick<CorrectiveAction,"a3"|"problem"|"owner"|"ownerId"|"dueDate"|"processId"|"title"|"area"|"source">) {
   const issues:A3Issue[]=[];
   const requireField=(value:unknown,stage:number,field:string,label:string,prefix="")=>{
     if(typeof value!=="string" || !value.trim())issues.push({stage,field,message:prefix+"Falta "+label});
@@ -9,7 +9,7 @@ export function linkIssues(action:Pick<CorrectiveAction,"a3"|"problem"|"owner"|"
   const a=action.a3;
   requireField(a?.descriptiveTitle||action.title,0,"title","título");
   requireField(action.problem?.trim().length>=15?action.problem:"",0,"problem","descripción del problema (15 caracteres)");
-  requireField(action.processId,0,"processId","proceso");
+  if(action.source==="sgc" || !action.area?.trim())requireField(action.processId,0,action.source==="internal"?"area":"processId","proceso o área");
   requireField(action.owner && action.ownerId,0,"owner","seleccionar al responsable del análisis en el catálogo");
   requireField(action.dueDate,0,"dueDate","fecha compromiso");
   requireField(a?.severityJustification,1,"severityJustification","justificación de severidad");
