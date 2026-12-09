@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { calculateMetrologyNextDueDate, getMetrologyReportTemplate, latestReportForAsset, normalizeMetrologyWorkspace, type MetrologyReport } from "@/lib/metrology-report-data";
+import { calculateMetrologyNextDueDate, getMetrologyReportTemplate, latestReportForAsset, selectMetrologyDocument, normalizeMetrologyWorkspace, type MetrologyReport } from "@/lib/metrology-report-data";
 import { renderMetrologyReportSvg } from "@/lib/metrology-report-svg";
 import type { MeasurementAsset } from "@/lib/types";
 
@@ -25,6 +25,19 @@ describe("metrology report workflow", () => {
   it("returns only the latest report for one equipment", () => {
     const common = { assetId: "asset-1", assetCode: "TOW-MAS-001", template: "F-CA-51", nextDueDate: "2026-01-01", result: "accepted", performedBy: "Calidad", performedByUserId: "user", signedAt: "2026-01-01", values: {}, createdAt: "2026-01-01" } as unknown as MetrologyReport;
     expect(latestReportForAsset([{ ...common, id: "old", completedAt: "2025-01-01" }, { ...common, id: "new", completedAt: "2026-01-01" }], "asset-1")?.id).toBe("new");
+  });
+
+  it("selects the original within the chosen equipment and historical report", () => {
+    const archived = { id: "prior", assetId: "asset-1", completedAt: "2025-01-01", createdAt: "2025-01-01",
+      template: "CALIBRATION", values: { certificates: [{ id: "one" }, { id: "two" }] } } as MetrologyReport;
+    const recent = { ...archived, id: "recent", completedAt: "2026-01-01", values: { certificates: [{ id: "three" }] } } as MetrologyReport;
+    const reports = [archived, recent];
+    expect(selectMetrologyDocument(reports, "asset-1", null, null)?.file?.id).toBe("three");
+    const historical = selectMetrologyDocument(reports, "asset-1", "prior", "two");
+    expect(historical?.file?.id).toBe("two");
+    expect(historical?.files.map(file => file.id)).toEqual(["one", "two"]);
+    expect(selectMetrologyDocument(reports, "asset-1", "prior", "three")).toBeNull();
+    expect(selectMetrologyDocument(reports, "other", "prior", "one")).toBeNull();
   });
 
   it("renders the immutable public report as an SVG image", () => {

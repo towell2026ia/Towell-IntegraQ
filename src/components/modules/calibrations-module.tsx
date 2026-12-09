@@ -18,7 +18,7 @@ import {
   Wrench,
   X,
 } from "lucide-react";
-import { type FormEvent, useEffect, useMemo, useState } from "react";
+import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 
 import { calculateNextDueDate, getAssetDueStatus, toIsoDate } from "@/lib/domain";
 import { getCurrentReferenceStandards, getVerificationReadiness } from "@/lib/metrology-data";
@@ -63,6 +63,7 @@ export function CalibrationsModule({ assets, focusId, onAssetsChange, session }:
   const [formAssetId, setFormAssetId] = useState(focusedAsset?.id ?? assets.find((asset) => !asset.isReferenceStandard)?.id ?? assets[0]?.id ?? "");
   const [qrAsset, setQrAsset] = useState<MeasurementAsset | null>(null);
   const [reports, setReports] = useState<MetrologyReport[]>([]);
+  const workspaceVersion = useRef("");
   const [serverConnected, setServerConnected] = useState(false);
   const [workspaceError, setWorkspaceError] = useState("");
   const canExecute = canPerformModuleAction(session, "calibrations", "update");
@@ -70,8 +71,9 @@ export function CalibrationsModule({ assets, focusId, onAssetsChange, session }:
 
   useEffect(() => {
     let active = true;
-    void loadMetrologyWorkspace().then(({ workspace }) => {
+    void loadMetrologyWorkspace().then(({ workspace, updatedAt }) => {
       if (!active) return;
+      workspaceVersion.current = updatedAt;
       onAssetsChange(workspace.assets);
       setReports(workspace.reports);
       setServerConnected(true);
@@ -126,7 +128,8 @@ export function CalibrationsModule({ assets, focusId, onAssetsChange, session }:
   const formAssetReport = formAsset ? latestReportForAsset(reports, formAsset.id) : undefined;
 
   async function persist(nextAssets: MeasurementAsset[], nextReports: MetrologyReport[]) {
-    const saved = await saveMetrologyWorkspace({ assets: nextAssets, reports: nextReports });
+    const saved = await saveMetrologyWorkspace({ assets: nextAssets, reports: nextReports }, workspaceVersion.current);
+    workspaceVersion.current = saved.updatedAt;
     onAssetsChange(saved.workspace.assets);
     setReports(saved.workspace.reports);
     setServerConnected(true);
@@ -206,14 +209,14 @@ export function CalibrationsModule({ assets, focusId, onAssetsChange, session }:
             const readiness = getVerificationReadiness(asset, assets, today);
             return <tr key={asset.id}><td><div className="equipment-cell"><div className={`equipment-icon ${asset.isReferenceStandard ? "standard" : ""}`}>{asset.isReferenceStandard ? <FlaskConical size={17} /> : <Wrench size={17} />}</div><span><strong>{asset.name}</strong><small>{asset.code}{asset.model ? ` · ${asset.model}` : ""}{asset.isReferenceStandard ? " · Patrón" : ""}</small></span></div></td>
               <td><span className={`metrology-scope scope-${asset.activity}`}>{activityLabels[asset.activity]}</span></td>
-              <td><MetrologySupport asset={asset} readiness={readiness} /></td><td>{asset.location}</td><td><strong>{formatDate(asset.nextDueDate)}</strong></td><td><span className={`due-badge due-${status}`}>{formatDueLabel(asset, status)}</span></td><td>{asset.owner}</td><td><span className="metrology-table-actions">{canExecute ? <button className="icon-button compact-button" title={asset.activity === "verification" ? "Llenar verificación" : "Adjuntar certificados y confirmar OK"} type="button" onClick={() => setSelectedAsset(asset)}><ClipboardCheck size={17} /></button> : null}{latestReportForAsset(reports, asset.id) && asset.publicToken ? <a className="icon-button compact-button" href={`/equipment/${asset.publicToken}`} rel="noreferrer" target="_blank" title="Ver último informe"><ExternalLink size={16} /></a> : null}<button className="icon-button compact-button" disabled={!asset.publicToken} onClick={() => setQrAsset(asset)} title="Ver QR del equipo" type="button"><QrCode size={17} /></button></span></td></tr>;
+              <td><MetrologySupport asset={asset} readiness={readiness} /></td><td>{asset.location}</td><td><strong>{formatDate(asset.nextDueDate)}</strong></td><td><span className={`due-badge due-${status}`}>{formatDueLabel(asset, status)}</span></td><td>{asset.owner}</td><td><span className="metrology-table-actions">{canExecute ? <button className="icon-button compact-button" title={asset.activity === "verification" ? "Llenar verificación" : "Adjuntar certificados y confirmar OK"} type="button" onClick={() => setSelectedAsset(asset)}><ClipboardCheck size={17} /></button> : null}{latestReportForAsset(reports, asset.id) && asset.publicToken ? <a className="icon-button compact-button" href={`/equipment/${asset.publicToken}`} rel="noreferrer" target="_blank" title={asset.activity === "calibration" ? "Ver certificado" : "Ver informe"}><ExternalLink size={16} /></a> : null}<button className="icon-button compact-button" disabled={!asset.publicToken} onClick={() => setQrAsset(asset)} title="Ver QR del equipo" type="button"><QrCode size={17} /></button></span></td></tr>;
           })}
         </tbody></table></div>
 
         <div className="mobile-asset-list">{filteredAssets.map((asset) => {
           const status = getAssetDueStatus(asset, today);
           const readiness = getVerificationReadiness(asset, assets, today);
-          return <article className="asset-mobile-row" key={asset.id}><div className="asset-mobile-header"><div><small>{asset.code}{asset.isReferenceStandard ? " · Patrón" : ""}</small><strong>{asset.name}</strong></div><span className={`due-badge due-${status}`}>{formatDueLabel(asset, status)}</span></div><dl><div><dt>Alcance</dt><dd>{activityLabels[asset.activity]}</dd></div><div><dt>Patrón / proveedor</dt><dd>{asset.activity === "verification" ? readiness.references.length === 1 ? readiness.reference?.code : `${readiness.references.length} patrones aplicables` : asset.externalProvider ?? "Sin proveedor"}</dd></div><div><dt>Próxima fecha</dt><dd>{formatDate(asset.nextDueDate)}</dd></div><div><dt>Responsable</dt><dd>{asset.owner}</dd></div></dl><div className="metrology-mobile-actions">{canExecute ? <button className="button button-secondary" type="button" onClick={() => setSelectedAsset(asset)}><ClipboardCheck size={16} /> {asset.activity === "calibration" ? "Certificados y OK" : "Llenar informe"}</button> : null}<button className="button button-secondary" disabled={!asset.publicToken} onClick={() => setQrAsset(asset)} type="button"><QrCode size={16} /> QR</button></div></article>;
+          return <article className="asset-mobile-row" key={asset.id}><div className="asset-mobile-header"><div><small>{asset.code}{asset.isReferenceStandard ? " · Patrón" : ""}</small><strong>{asset.name}</strong></div><span className={`due-badge due-${status}`}>{formatDueLabel(asset, status)}</span></div><dl><div><dt>Alcance</dt><dd>{activityLabels[asset.activity]}</dd></div><div><dt>Patrón / proveedor</dt><dd>{asset.activity === "verification" ? readiness.references.length === 1 ? readiness.reference?.code : `${readiness.references.length} patrones aplicables` : asset.externalProvider ?? "Sin proveedor"}</dd></div><div><dt>Próxima fecha</dt><dd>{formatDate(asset.nextDueDate)}</dd></div><div><dt>Responsable</dt><dd>{asset.owner}</dd></div></dl><div className="metrology-mobile-actions">{canExecute ? <button className="button button-secondary" type="button" onClick={() => setSelectedAsset(asset)}><ClipboardCheck size={16} /> {asset.activity === "calibration" ? "Certificados y OK" : "Llenar informe"}</button> : null}{latestReportForAsset(reports, asset.id) && asset.publicToken ? <a className="button button-secondary" href={`/equipment/${asset.publicToken}`} rel="noreferrer" target="_blank">{asset.activity === "calibration" ? "Ver certificado" : "Ver informe"}</a> : null}<button className="button button-secondary" disabled={!asset.publicToken} onClick={() => setQrAsset(asset)} type="button"><QrCode size={16} /> QR</button></div></article>;
         })}</div>
       </section>
 

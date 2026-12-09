@@ -46,14 +46,17 @@ export async function PUT(request: Request) {
     const permission = "metrology.verification.execute";
     const access = authorize({ user: session, permission, grants: [{ permission, scope: "global" }] });
     if (!access.allowed) return NextResponse.json({ error: access.reason }, { status: 403 });
-    const payload = await request.json() as { workspace?: unknown };
+    const payload = await request.json() as { workspace?: unknown; updatedAt?: unknown };
     if (!isMetrologyWorkspace(payload.workspace)) return NextResponse.json({ error: "El expediente enviado no tiene una estructura válida." }, { status: 400 });
     if (payload.workspace.reports.some((report) => report.signatureDataUrl && report.signatureDataUrl.length > 250_000)) return NextResponse.json({ error: "La firma libre excede el tamaño permitido." }, { status: 413 });
     const record = await ensureMetrologyWorkspace(actor);
+    const conflict = () => NextResponse.json({ error: "El padrón se actualizó. Recarga el expediente antes de guardar." }, { status: 409 });
+    if (payload.updatedAt !== record.updated_at) return conflict();
     const workspace = prepareMetrologyWorkspace(payload.workspace, isMetrologyWorkspace(record.values) ? record.values : undefined);
     const admin = createAdminClient();
-    const updated = await admin.from("form_records").update({ values: workspace }).eq("id", record.id).select("updated_at").single();
+    const updated = await admin.from("form_records").update({ values: workspace }).eq("id", record.id).eq("updated_at", record.updated_at).select("updated_at").maybeSingle();
     if (updated.error) throw updated.error;
+    if (!updated.data) return conflict();
     await admin.from("audit_log").insert({ actor_id: actor.id, action: "metrology.workspace_updated", resource_type: "metrology_workspace", resource_id: record.id, metadata: { asset_count: workspace.assets.length, report_count: workspace.reports.length } });
     return NextResponse.json({ workspace, updatedAt: updated.data.updated_at });
   } catch (error) {

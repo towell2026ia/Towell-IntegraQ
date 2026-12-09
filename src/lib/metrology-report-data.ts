@@ -112,8 +112,22 @@ export function buildReportIdentity(asset: MeasurementAsset, session: ActiveSess
   };
 }
 
+export function reportsForAsset(reports: MetrologyReport[], assetId: string) {
+  return reports.filter((report) => report.assetId === assetId).sort((a, b) => b.completedAt.localeCompare(a.completedAt) || b.createdAt.localeCompare(a.createdAt));
+}
+
 export function latestReportForAsset(reports: MetrologyReport[], assetId: string) {
-  return reports.filter((report) => report.assetId === assetId).sort((a, b) => b.completedAt.localeCompare(a.completedAt) || b.createdAt.localeCompare(a.createdAt))[0];
+  return reportsForAsset(reports, assetId)[0];
+}
+
+export function selectMetrologyDocument(reports: MetrologyReport[], assetId: string, reportId: string | null, fileId: string | null) {
+  const history = reportsForAsset(reports, assetId);
+  const report = reportId === null ? history[0] : history.find(item => item.id === reportId);
+  if (!report) return null;
+  const files = "certificates" in report.values && Array.isArray(report.values.certificates) ? report.values.certificates : [];
+  const file = fileId === null ? files[0] : files.find(item => item.id === fileId);
+  if (fileId !== null && !file) return null;
+  return { history, report, files, file };
 }
 
 export function calculateMetrologyNextDueDate(asset: MeasurementAsset, completedAt: string) {
