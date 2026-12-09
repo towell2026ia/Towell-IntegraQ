@@ -4,7 +4,7 @@ import { authorize } from "@/lib/access/authorize";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getAuthenticatedSession } from "@/lib/supabase/auth-session";
 import { createClient } from "@/lib/supabase/server";
-import { ensureMetrologyWorkspace, isMetrologyWorkspace, prepareMetrologyWorkspace, type MetrologyActor } from "@/lib/metrology-workspace-server";
+import { ensureMetrologyWorkspace, readMetrologyWorkspace, isMetrologyWorkspace, prepareMetrologyWorkspace, type MetrologyActor } from "@/lib/metrology-workspace-server";
 import type { MetrologyAttachment } from "@/lib/metrology-report-data";
 
 export const maxDuration = 30;
@@ -26,15 +26,50 @@ async function requireActor(requireWrite = false): Promise<MetrologyActor | null
   return actions.data?.length || modulePermission.data?.can_manage ? actor : null;
 }
 
+async function canMarkObsolete(actor: MetrologyActor) {
+  if (actor.userType !== "administrator") return false;
+  const client = await createClient();
+  const result = await client.rpc("has_permission", { requested_permission: "metrology.equipment.status.change" });
+  return !result.error && result.data === true;
+}
+
 export async function GET() {
   try {
     const actor = await requireActor();
     if (!actor) return NextResponse.json({ error: "Acceso interno requerido." }, { status: 403 });
     const record = await ensureMetrologyWorkspace(actor);
-    return NextResponse.json({ workspace: record.values, updatedAt: record.updated_at, storage: "supabase" });
+    return NextResponse.json({ workspace: record.values, updatedAt: record.updated_at, storage: "supabase", canMarkObsolete: await canMarkObsolete(actor) });
   } catch (error) {
     console.error("No fue posible cargar el expediente de metrología.", error);
     return NextResponse.json({ error: "No fue posible cargar el expediente de metrología." }, { status: 500 });
+  }
+}
+
+export async function PATCH(request: Request) {
+  try {
+    const actor = await requireActor();
+    if (!actor || !await canMarkObsolete(actor)) return NextResponse.json({ error: "Se requiere un administrador autorizado." }, { status: 403 });
+    const { assetId, updatedAt, reason } = await request.json();
+    if (typeof assetId !== "string" || typeof updatedAt !== "string" || typeof reason !== "string" || reason.length > 500) {
+      return NextResponse.json({ error: "Revisa los datos de la baja." }, { status: 400 });
+    }
+    const record = await readMetrologyWorkspace();
+    const asset = record?.values.assets.find(item => item.id === assetId);
+    if (!record || !asset) return NextResponse.json({ error: "Equipo no encontrado." }, { status: 404 });
+    if (asset.obsolescence) return NextResponse.json({ workspace: record.values, updatedAt: record.updated_at });
+    const conflict = () => NextResponse.json({ error: "El padrón cambió. Recarga el expediente y verifica el estado del equipo." }, { status: 409 });
+    if (record.updated_at !== updatedAt) return conflict();
+    const client = await createClient();
+    const assets = record.values.assets.map(item => item.id === assetId ? { ...item, obsolescence: { reason: reason.trim() } } : item);
+    const saved = await client.from("form_records").update({ values: { ...record.values, assets } })
+      .eq("id", record.id).eq("updated_at", updatedAt).select("values,updated_at").maybeSingle();
+    if (saved.error?.code === "42501") return NextResponse.json({ error: "No tienes permiso para dar de baja el equipo." }, { status: 403 });
+    if (saved.error) throw saved.error;
+    if (!saved.data) return conflict();
+    return NextResponse.json({ workspace: saved.data.values, updatedAt: saved.data.updated_at });
+  } catch (error) {
+    console.error("No fue posible marcar el equipo como obsoleto.", error);
+    return NextResponse.json({ error: "No fue posible marcar el equipo como obsoleto." }, { status: 500 });
   }
 }
 
@@ -55,6 +90,8 @@ export async function PUT(request: Request) {
     const workspace = prepareMetrologyWorkspace(payload.workspace, isMetrologyWorkspace(record.values) ? record.values : undefined);
     const admin = createAdminClient();
     const updated = await admin.from("form_records").update({ values: workspace }).eq("id", record.id).eq("updated_at", record.updated_at).select("updated_at").maybeSingle();
+    if (updated.error?.code === "23514") return NextResponse.json({ error: "Un equipo obsoleto y su historial son de solo lectura." }, { status: 409 });
+    if (updated.error?.code === "42501") return NextResponse.json({ error: "El cambio de estado requiere una baja autorizada." }, { status: 403 });
     if (updated.error) throw updated.error;
     if (!updated.data) return conflict();
     await admin.from("audit_log").insert({ actor_id: actor.id, action: "metrology.workspace_updated", resource_type: "metrology_workspace", resource_id: record.id, metadata: { asset_count: workspace.assets.length, report_count: workspace.reports.length } });
@@ -86,6 +123,8 @@ export async function POST(request: Request) {
     if (!isMetrologyWorkspace(record.values)) return NextResponse.json({ error: "El expediente de metrología no está disponible." }, { status: 409 });
     const asset = record.values.assets.find((item) => item.id === payload.assetId && item.activity === "calibration");
     if (!asset) return NextResponse.json({ error: "El equipo no corresponde a una calibración externa." }, { status: 400 });
+
+    if (asset.obsolescence) return NextResponse.json({ error: "El equipo está obsoleto." }, { status: 409 });
 
     const expectedPrefix = `${actor.id}/metrology/${safeObjectName(asset.code)}/`;
     const candidates = payload.files.map((value) => normalizeCertificateCandidate(value, expectedPrefix));

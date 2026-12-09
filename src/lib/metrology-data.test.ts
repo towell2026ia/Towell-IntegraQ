@@ -45,6 +45,17 @@ describe("F-CA-37 metrology catalog", () => {
     expect(scaleToday.reason).toContain("8 patrones");
   });
 
+  it("excludes a retired standard from new verifications while preserving its assignment", () => {
+    const tape = demoMeasurementAssets.find(item => item.code === "TOW-LON-001")!;
+    const standard = demoMeasurementAssets.find(item => item.code === "TOW-LON-01")!;
+    const obsolete = { ...standard, obsolescence: { at: sourceDate, by: "admin", reason: "Equipo sustituido" } };
+    const catalog = [tape, obsolete];
+    expect(getCurrentReferenceStandards(catalog, sourceDate)).toEqual([]);
+    expect(getVerificationReadiness(tape, catalog, sourceDate)).toMatchObject({ ready: false, currentReferences: [] });
+    expect(getVerificationReadiness(obsolete, catalog, sourceDate).ready).toBe(false);
+    expect(tape.referenceStandardIds).toContain(standard.id);
+  });
+
   it("restores missing catalog records while preserving saved changes", () => {
     const saved = [{
       ...demoMeasurementAssets.find((asset) => asset.code === "TOW-BA-001")!,

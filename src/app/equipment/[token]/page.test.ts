@@ -10,7 +10,10 @@ const report = (id: string, date: string, ids: string[]) => ({ id, assetId: asse
   createdAt: date, completedAt: date, performedBy: "Prueba", values: { certificates: ids.map(attachment) } });
 const reports = [report("vigente", "2026-12-01", ["tercero"]), report("anterior", "2026-06-01", ["primero", "segundo"])];
 vi.mock("@/lib/metrology-workspace-server", () => ({
-  readMetrologyWorkspace: async () => ({ values: { assets: [asset], reports } }),
+  readMetrologyWorkspace: async () => ({ values: {
+    assets: [asset, { ...asset, id: "retired", publicToken: "original-qr", obsolescence: { at: "2026-12-01", by: "admin", reason: "" } }],
+    reports: [...reports, { ...reports[0], assetId: "retired", id: "archived" }],
+  } }),
 }));
 
 const sign = vi.fn(async (path: string, _ttl: number, options?: { download: string }) => ({
@@ -34,6 +37,15 @@ vi.mock("@/lib/supabase/admin", () => ({
     storage: { from: () => ({ createSignedUrl: sign }) },
   }),
 }));
+
+it("keeps the original QR and certificate available for retired equipment", async () => {
+  const params = Promise.resolve({ token: "original-qr" });
+  const html = renderToStaticMarkup(await EquipmentPortalPage({ params, searchParams: Promise.resolve({}) }));
+  expect(html).toContain("Obsoleto");
+  expect(html).toContain("Sin programación");
+  expect(html).toContain("tercero.pdf");
+  expect(html).toContain("/api/metrology/public/original-qr/report?report=archived");
+});
 
 it("shows both originals of a historical report and opens and downloads the one selected", async () => {
   const params = Promise.resolve({ token: asset.publicToken });

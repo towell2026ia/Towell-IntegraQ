@@ -191,10 +191,11 @@ export function buildManagementReviewContext(
     ["Programada", "Planeada", "Pendiente"].includes(audit.status),
   );
 
-  const overdueAssets = sources.assets.filter(
+  const activeAssets = sources.assets.filter(asset => !asset.obsolescence);
+  const overdueAssets = activeAssets.filter(
     (asset) => getAssetDueStatus(asset, today) === "overdue",
   );
-  const dueSoonAssets = sources.assets.filter(
+  const dueSoonAssets = activeAssets.filter(
     (asset) => getAssetDueStatus(asset, today) === "due_soon",
   );
 
@@ -289,10 +290,10 @@ export function buildManagementReviewContext(
       id: "calibrations",
       label: "Calibración y verificación",
       status: "connected",
-      recordCount: sources.assets.length,
-      summary: `${sources.assets.length - overdueAssets.length} de ${sources.assets.length} equipos no están vencidos; ${overdueAssets.length} están fuera de vigencia y ${dueSoonAssets.length} próximos a vencer.`,
+      recordCount: activeAssets.length,
+      summary: `${activeAssets.length - overdueAssets.length} de ${activeAssets.length} equipos no están vencidos; ${overdueAssets.length} están fuera de vigencia y ${dueSoonAssets.length} próximos a vencer.`,
       metrics: [
-        { label: "Controlados", value: String(sources.assets.length), tone: "neutral" },
+        { label: "Controlados", value: String(activeAssets.length), tone: "neutral" },
         { label: "Vencidos", value: String(overdueAssets.length), tone: overdueAssets.length ? "danger" : "success" },
         { label: "Próximos", value: String(dueSoonAssets.length), tone: dueSoonAssets.length ? "warning" : "success" },
       ],

@@ -265,6 +265,7 @@ export function buildHomeDashboard(
     return Boolean(processId && effectiveProcessIdSet.has(processId));
   });
   const accessibleAssets = sources.assets.filter((asset) => {
+    if (asset.obsolescence) return false;
     const processId = resolveRecordProcessId(asset.processId, asset.location);
     return Boolean(processId && effectiveProcessIdSet.has(processId));
   });

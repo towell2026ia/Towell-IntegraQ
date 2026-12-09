@@ -136,6 +136,7 @@ export interface CorrectiveAction {
 export type MeasurementActivity = "calibration" | "verification";
 
 export interface MeasurementAsset {
+  obsolescence?: { at: string; by: string; reason: string };
   id: string;
   processId?: string;
   code: string;

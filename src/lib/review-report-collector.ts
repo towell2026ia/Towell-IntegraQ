@@ -681,7 +681,7 @@ export async function collectReview(
     const seedIds = new Set(demoMeasurementAssets.map((a) => a.id));
     const all = data.flatMap((r) => {
       if (!Array.isArray(r.assets)) throw Error("EXPEDIENTE");
-      return r.assets as MeasurementAsset[];
+      return (r.assets as MeasurementAsset[]).filter(asset => !asset.obsolescence);
     });
     const assets = all.filter((a) => !seedIds.has(a.id));
     return {

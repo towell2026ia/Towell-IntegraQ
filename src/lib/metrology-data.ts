@@ -20,6 +20,7 @@ export function getVerificationReadiness(
   assets: MeasurementAsset[],
   today: string,
 ): VerificationReadiness {
+  if (asset.obsolescence) return { ready: false, references: [], currentReferences: [], reason: "Equipo obsoleto." };
   if (asset.activity !== "verification") {
     return {
       ready: true,
@@ -35,7 +36,7 @@ export function getVerificationReadiness(
       ? [asset.referenceStandardId]
       : [];
   const references = referenceIds
-    .map((id) => assets.find((candidate) => candidate.id === id && candidate.isReferenceStandard))
+    .map((id) => assets.find((candidate) => candidate.id === id && candidate.isReferenceStandard && !candidate.obsolescence))
     .filter((candidate): candidate is MeasurementAsset => Boolean(candidate));
   const currentReferences = references.filter(
     (reference) => !reference.schedulePending && getAssetDueStatus(reference, today) !== "overdue",
@@ -47,7 +48,9 @@ export function getVerificationReadiness(
       ready: false,
       references,
       currentReferences,
-      reason: "No tiene un patrón interno asignado.",
+      reason: referenceIds.some(id => assets.some(candidate => candidate.id === id && candidate.obsolescence))
+        ? "El patrón asignado está obsoleto. Selecciona un patrón vigente."
+        : "No tiene un patrón interno asignado.",
     };
   }
   if (!currentReferences.length) {
@@ -77,7 +80,7 @@ export function getCurrentReferenceStandards(
   today: string,
 ) {
   return assets.filter(
-    (asset) => asset.isReferenceStandard && !asset.schedulePending && getAssetDueStatus(asset, today) !== "overdue",
+    (asset) => asset.isReferenceStandard && !asset.obsolescence && !asset.schedulePending && getAssetDueStatus(asset, today) !== "overdue",
   );
 }
 
@@ -142,7 +145,7 @@ export function buildMetrologyAgentContext(
   request: string,
 ) {
   if (!asset) return request.trim();
-  const dueStatus = getAssetDueStatus(asset, today);
+  const dueStatus = asset.obsolescence ? "Obsoleto" : getAssetDueStatus(asset, today);
   const readiness = getVerificationReadiness(asset, assets, today);
   const support = asset.activity === "verification"
     ? readiness.references.length
@@ -164,7 +167,7 @@ export function buildMetrologyAgentContext(
     `Ubicación: ${asset.location}. Responsable: ${asset.owner}.`,
     `Alcance: ${asset.activity === "verification" ? "verificación interna" : "calibración externa"}.`,
     `Soporte metrológico: ${support}.`,
-    `Última ejecución: ${asset.lastCompletedAt}. Próxima fecha: ${asset.nextDueDate}. Estado: ${dueStatus}.`,
+    `Última ejecución: ${asset.lastCompletedAt}. Próxima fecha: ${asset.obsolescence ? "sin programación" : asset.nextDueDate}. Estado: ${dueStatus}.`,
     `Método o referencia: ${asset.standard}.`,
     `Solicitud: ${request.trim() || "Revisa la aptitud metrológica y recomienda los siguientes pasos."}`,
     asset.observations ? `Observaciones: ${asset.observations}.` : "",

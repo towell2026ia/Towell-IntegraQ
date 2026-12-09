@@ -10,7 +10,15 @@ async function parseResponse<T>(response: Response): Promise<T> {
 }
 
 export async function loadMetrologyWorkspace() {
-  return parseResponse<{ workspace: MetrologyWorkspaceState; updatedAt: string; storage: "supabase" }>(await fetch("/api/metrology/workspace", { cache: "no-store" }));
+  return parseResponse<{ workspace: MetrologyWorkspaceState; updatedAt: string; storage: "supabase"; canMarkObsolete: boolean }>(await fetch("/api/metrology/workspace", { cache: "no-store" }));
+}
+
+export async function markMetrologyAssetObsolete(assetId: string, reason: string, updatedAt: string) {
+  return parseResponse<{ workspace: MetrologyWorkspaceState; updatedAt: string }>(await fetch("/api/metrology/workspace", {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ assetId, reason, updatedAt }),
+  }));
 }
 
 export async function saveMetrologyWorkspace(workspace: MetrologyWorkspaceState, updatedAt: string) {
