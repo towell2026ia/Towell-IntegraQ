@@ -21,13 +21,16 @@ import {
 } from "lucide-react";
 import { useMemo, useState } from "react";
 
+import { FormCapture } from "./form-capture";
+import type { StudioControls } from "./live-forms-module";
+import { saveCapture, type StructureOperation } from "@/lib/forms-studio";
 import { FormIntelligenceDashboard } from "@/components/modules/form-intelligence-dashboard";
 import { processCatalog } from "@/lib/configuration-data";
 import {
   createDraftAppForm,
   createImportedAppForm,
   generateDashboardDefinition,
-  serializeFormRecordsToCsv,
+  serializeFormRecordsToCsv, formHistoryFields, historicalValue, type AppFormRecord,
   type AppFormDefinition,
   type AppFormField,
   type AppFormFieldType,
@@ -55,11 +58,12 @@ const dateFormatter = new Intl.DateTimeFormat("es-MX", {
 export function FormsModule({
   forms,
   onFormsChange,
-  session,
+  session, studio,
 }: {
   forms: AppFormDefinition[];
   onFormsChange: (forms: AppFormDefinition[]) => void;
   session: ActiveSession;
+  studio?: StudioControls;
 }) {
   const documentAdministrator = isAdministrator(session);
   const [query, setQuery] = useState("");
@@ -77,6 +81,7 @@ export function FormsModule({
   const [metricFieldId, setMetricFieldId] = useState(
     forms[0]?.dashboard.metricField ?? "",
   );
+  const [capture,setCapture] = useState<AppFormRecord | "new" | null>(null);
   const [notice, setNotice] = useState("");
 
   const filteredForms = useMemo(() => {
@@ -98,10 +103,40 @@ export function FormsModule({
     (process) => process.id === selectedForm?.processId,
   );
 
+  const access = selectedForm?.access;
+  const canRead = !studio || !!access?.read;
+  const canDesign = !studio || !!access?.design;
+  const canConfigure = !studio || !!access?.configure;
+  const summaryForms = studio ? forms.filter(form => form.access?.read) : forms;
+  const canCreate = !studio || studio.processes.length > 0;
+  const visibleView = view === "dashboard" && !canRead && !canConfigure ? "structure" : view;
+  const allowedProcesses = studio ? studio.processes.map(id => ({id,name:studio.processNames[id] ?? id})) : processCatalog;
+
+  async function commit(form: AppFormDefinition, op: StructureOperation, message: string) {
+    if (!studio) return;
+    setNotice("Guardando…");
+    try {
+      await studio.save(form,op);
+      setNotice(message);
+      if (op === "dashboard") setConfigurationOpen(false);
+    } catch (e) {
+      setNotice("Cambios pendientes de guardar. " + (e instanceof Error ? e.message : "No se pudo confirmar el guardado."));
+    }
+  }
+  async function removeDraft(draft: AppFormRecord) {
+    if (!studio || !selectedForm || !window.confirm("¿Eliminar este borrador de respuesta?")) return;
+    try {
+      await saveCapture("discard",selectedForm.id,{recordId:draft.id,version:draft.version!,values:draft.values,revision:draft.updatedAt!});
+      await studio.refresh(selectedForm.id);
+      setNotice("Borrador eliminado.");
+    } catch (e) { setNotice("Cambios pendientes de guardar. " + (e instanceof Error ? e.message : "")); }
+  }
+
   function updateSelected(
     updater: (form: AppFormDefinition) => AppFormDefinition,
   ) {
     if (!selectedForm) return;
+    setNotice(studio ? "Cambios pendientes de guardar" : "");
     onFormsChange(
       forms.map((form) => (form.id === selectedForm.id ? updater(form) : form)),
     );
@@ -109,10 +144,10 @@ export function FormsModule({
 
   function generateDashboard() {
     if (!selectedForm) return;
-    updateSelected((form) => ({
-      ...form,
+    const next = {
+      ...selectedForm,
       dashboard: generateDashboardDefinition(
-        form,
+        selectedForm,
         agentInstruction,
         new Date().toISOString(),
         {
@@ -120,12 +155,15 @@ export function FormsModule({
           metricField: metricFieldId || undefined,
         },
       ),
-    }));
-    setNotice("Dashboard actualizado");
+    };
+    if (studio) { void commit(next,"dashboard","Dashboard guardado y verificado."); return; }
+    updateSelected(() => next);
+    setNotice("Dashboard actualizado en demostración");
     setConfigurationOpen(false);
   }
 
   function saveStructure() {
+    if (studio && selectedForm) { void commit(access?.approve ? selectedForm : { ...selectedForm,status:"Borrador" },"structure","Versión guardada y verificada."); return; }
     updateSelected((form) => ({
       ...form,
       version: form.version + 1,
@@ -134,7 +172,7 @@ export function FormsModule({
         generatedAt: new Date().toISOString(),
       },
     }));
-    setNotice("Nueva versión guardada");
+    setNotice("Versión actualizada en demostración");
   }
 
   function addField() {
@@ -199,6 +237,7 @@ export function FormsModule({
   function selectForm(formId: string) {
     const target = forms.find((form) => form.id === formId);
     setSelectedId(formId);
+    setCapture(null);
     setView("dashboard");
     setConfigurationOpen(false);
     setAgentInstruction(target?.dashboard.objective ?? "");
@@ -209,12 +248,13 @@ export function FormsModule({
 
   function addCreatedForm(form: AppFormDefinition) {
     onFormsChange([...forms, form]);
+    if (studio) void commit(form,"structure","Formulario guardado y verificado.");
     setSelectedId(form.id);
     setView("structure");
     setAgentInstruction(form.dashboard.objective);
     setCategoryFieldId(form.dashboard.categoryField);
     setMetricFieldId(form.dashboard.metricField ?? "");
-    setNotice("");
+    if (!studio) setNotice("");
   }
 
   return (
@@ -226,21 +266,21 @@ export function FormsModule({
           <p>Diseño central de formularios, resultados e historial.</p>
         </div>
         <div className="forms-heading-actions">
-          {documentAdministrator ? <button className="button button-secondary" type="button" onClick={() => setImportOpen(true)}>
+          {documentAdministrator && canCreate ? <button className="button button-secondary" type="button" onClick={() => setImportOpen(true)}>
             <Upload size={16} /> Importar con IA
           </button> : null}
-          <button className="button button-primary" type="button" onClick={() => setCreateOpen(true)}>
+          {canCreate && <button className="button button-primary" type="button" onClick={() => setCreateOpen(true)}>
             <Plus size={16} /> Nuevo formulario
-          </button>
+          </button>}
         </div>
       </section>
 
-      <section className="metric-grid" aria-label="Resumen de formularios">
-        <FormMetric label="Formularios" value={forms.length} />
-        <FormMetric label="Activos" value={forms.filter((form) => form.status === "Activo").length} />
-        <FormMetric label="Procesos vinculados" value={new Set(forms.map((form) => form.processId)).size} />
-        <FormMetric label="Dashboards configurados" value={forms.filter((form) => form.dashboard.insights.length > 0).length} />
-      </section>
+      {(!studio || forms.some(f => f.access?.read)) && <section className="metric-grid" aria-label="Resumen de formularios">
+        <FormMetric label="Formularios" value={summaryForms.length} />
+        <FormMetric label="Activos" value={summaryForms.filter((form) => form.status === "Activo").length} />
+        <FormMetric label="Procesos vinculados" value={new Set(summaryForms.map((form) => form.processId)).size} />
+        <FormMetric label="Dashboards configurados" value={summaryForms.filter((form) => form.dashboard.insights.length > 0).length} />
+      </section>}
 
       <section className="forms-studio-layout">
         <aside className="forms-catalog-panel">
@@ -267,7 +307,7 @@ export function FormsModule({
                   <span className="forms-catalog-code">{form.registrationNumber}</span>
                   <span>
                     <strong>{form.name}</strong>
-                    <small>{process?.id} · {process?.name}</small>
+                    <small>{form.processId} · {form.processName ?? process?.name}</small>
                   </span>
                   <ChevronRight size={15} />
                 </button>
@@ -283,38 +323,57 @@ export function FormsModule({
                 <div>
                   <span className="detail-eyebrow"><FileInput size={14} /> {selectedForm.registrationNumber}</span>
                   <h3>{selectedForm.name}</h3>
-                  <p>{selectedProcess?.id} · {selectedProcess?.name} · Versión {selectedForm.version}</p>
+                  <p>{selectedForm.processId} · {selectedForm.processName ?? selectedProcess?.name} · Versión {selectedForm.version}</p>
                 </div>
                 <span className={`quality-state ${selectedForm.status === "Activo" ? "success" : "warning"}`}>{selectedForm.status}</span>
               </header>
 
               <nav className="forms-studio-tabs" aria-label="Vistas de diseño del formulario">
-                <button className={view === "dashboard" ? "active" : ""} type="button" onClick={() => setView("dashboard")}>
+                {(canRead || canConfigure) && <button className={visibleView === "dashboard" ? "active" : ""} type="button" onClick={() => setView("dashboard")}>
                   <LayoutDashboard size={15} /> Dashboard
-                </button>
-                <button className={view === "structure" ? "active" : ""} type="button" onClick={() => setView("structure")}>
+                </button>}
+                {(canRead || canDesign) && <button className={visibleView === "structure" ? "active" : ""} type="button" onClick={() => setView("structure")}>
                   <Code2 size={15} /> Estructura
-                </button>
-                <button className={view === "history" ? "active" : ""} type="button" onClick={() => setView("history")}>
+                </button>}
+                {canRead && <button className={visibleView === "history" ? "active" : ""} type="button" onClick={() => setView("history")}>
                   <Database size={15} /> Historial
-                </button>
+                </button>}
               </nav>
 
-              {notice ? <div className="forms-save-notice">{notice}</div> : null}
+              {(notice || studio?.dirty(selectedForm.id)) && <div role="status" className="forms-save-notice">{notice}{studio?.dirty(selectedForm.id) && !notice.startsWith("Cambios pendientes") && notice !== "Guardando…" ? " Cambios pendientes de guardar" : ""}</div>}
+              {studio && studio.dirty(selectedForm.id) && selectedForm.revision && <button type="button" className="button button-secondary" onClick={() => {
+                if (window.confirm("¿Descartar la edición local y consultar la versión guardada?")) void studio.refresh(selectedForm.id,true).then(() => setNotice("Versión recuperada.")).catch(() => setNotice("Cambios pendientes de guardar. No se pudo consultar la versión."));
+              }}>Recuperar versión guardada</button>}
+              {studio && access?.capture && <div className="forms-toolbar-actions">
+                <button type="button" className="button button-secondary" onClick={() => setCapture("new")}>Capturar respuesta</button>
+                {selectedForm.drafts?.map(draft => <span key={draft.id}>
+                  <button type="button" className="button button-secondary" onClick={() => setCapture(draft)}>Continuar borrador · {draft.id.slice(0,8)}</button>
+                  {access.removeDraft && <button type="button" className="icon-button" aria-label="Eliminar borrador de respuesta" onClick={() => void removeDraft(draft)}><Trash2 size={15}/></button>}
+                </span>)}
+              </div>}
+              {studio && access?.remove && <button type="button" className="button button-secondary" onClick={() => {
+                if(window.confirm("¿Eliminar este borrador de formulario?")) void commit(selectedForm,"retire","Borrador eliminado.");
+              }}>Eliminar borrador de formulario</button>}
+              {capture && studio && access?.capture && <FormCapture key={selectedForm.id + (capture === "new" ? "new" : capture.id)}
+                form={selectedForm} draft={capture === "new" ? undefined : capture} storageKey={studio.storageKey}
+                onClose={() => setCapture(null)} onSaved={async record => {
+                  await studio.refresh(selectedForm.id);
+                  setNotice(record.number ? "Respuesta registrada · " + record.number : "Borrador guardado y verificado.");
+                }} />}
 
-              {view === "dashboard" ? (
+              {visibleView === "dashboard" && (canRead || canConfigure) ? (
                 <div className="forms-dashboard-designer">
                   <div className="forms-view-toolbar">
                     <div>
                       <small>Dashboard individual</small>
                       <strong>Resultados y hallazgos</strong>
                     </div>
-                    <button className="button button-secondary" type="button" onClick={() => setConfigurationOpen((open) => !open)}>
+                    {canConfigure && <button className="button button-secondary" type="button" onClick={() => { setAgentInstruction(selectedForm.dashboard.objective); setCategoryFieldId(selectedForm.dashboard.categoryField); setMetricFieldId(selectedForm.dashboard.metricField ?? ""); setConfigurationOpen((open) => !open); }}>
                       <Settings2 size={16} /> Configurar
-                    </button>
+                    </button>}
                   </div>
 
-                  {configurationOpen ? (
+                  {configurationOpen && canConfigure ? (
                     <section className="form-agent-studio">
                       <header>
                         <span><Bot size={18} /></span>
@@ -342,29 +401,30 @@ export function FormsModule({
                       </div>
                       <footer>
                         <span>Versión actual: {selectedForm.dashboard.version}</span>
-                        <button className="button button-primary" type="button" onClick={generateDashboard} disabled={!categoryFieldId}>
+                        <button className="button button-primary" type="button" onClick={generateDashboard} disabled={!categoryFieldId || studio?.busy}>
                           <Bot size={16} /> Generar dashboard
                         </button>
                       </footer>
                     </section>
                   ) : null}
 
-                  <FormIntelligenceDashboard form={selectedForm} />
+                  {canRead && <FormIntelligenceDashboard form={selectedForm} />}
                 </div>
               ) : null}
 
-              {view === "structure" ? (
-                <FormStructureEditor
+              {visibleView === "structure" && (canRead || canDesign) ? (
+                <fieldset style={{ display: "contents" }} disabled={!canDesign || studio?.busy}><FormStructureEditor
+                  lockedIdentity={!!studio && !!selectedForm.revision} canApprove={!studio || !!access?.approve} processes={selectedForm.revision ? [{id:selectedForm.processId,name:selectedForm.processName ?? selectedProcess?.name ?? selectedForm.processId}] : allowedProcesses}
                   form={selectedForm}
                   onAddField={addField}
-                  onRemoveField={documentAdministrator ? removeField : undefined}
+                  onRemoveField={documentAdministrator && canDesign ? removeField : undefined}
                   onSave={saveStructure}
                   onUpdateField={updateField}
                   onUpdateForm={(changes) => updateSelected((form) => ({ ...form, ...changes }))}
-                />
+                /></fieldset>
               ) : null}
 
-              {view === "history" ? <FormHistory form={selectedForm} /> : null}
+              {visibleView === "history" && canRead ? <FormHistory form={selectedForm} /> : null}
             </>
           ) : (
             <div className="forms-empty-state"><FileInput size={24} /><strong>Sin formularios</strong></div>
@@ -372,8 +432,8 @@ export function FormsModule({
         </div>
       </section>
 
-      {createOpen ? (
-        <CreateFormDialog
+      {createOpen && canCreate ? (
+        <CreateFormDialog processes={allowedProcesses}
           onClose={() => setCreateOpen(false)}
           onCreate={(form) => {
             addCreatedForm(form);
@@ -383,7 +443,7 @@ export function FormsModule({
       ) : null}
 
       {importOpen && documentAdministrator ? (
-        <ImportFormDialog
+        <ImportFormDialog processes={allowedProcesses}
           onClose={() => setImportOpen(false)}
           onCreate={(form) => {
             addCreatedForm(form);
@@ -401,8 +461,9 @@ function FormStructureEditor({
   onRemoveField,
   onSave,
   onUpdateField,
-  onUpdateForm,
+  onUpdateForm, lockedIdentity, canApprove, processes,
 }: {
+  lockedIdentity: boolean; canApprove: boolean; processes: {id:string;name:string}[];
   form: AppFormDefinition;
   onAddField: () => void;
   onRemoveField?: (fieldId: string) => void;
@@ -421,10 +482,10 @@ function FormStructureEditor({
       </div>
 
       <div className="forms-metadata-grid">
-        <label><span>Número de registro</span><input value={form.registrationNumber} onChange={(event) => onUpdateForm({ registrationNumber: event.target.value.toLocaleUpperCase("es-MX") })} /></label>
+        <label><span>Número de registro</span><input disabled={lockedIdentity} value={form.registrationNumber} onChange={(event) => onUpdateForm({ registrationNumber: event.target.value.toLocaleUpperCase("es-MX") })} /></label>
         <label className="forms-metadata-name"><span>Nombre</span><input value={form.name} onChange={(event) => onUpdateForm({ name: event.target.value })} /></label>
-        <label><span>Proceso</span><select value={form.processId} onChange={(event) => onUpdateForm({ processId: event.target.value })}>{processCatalog.map((process) => <option value={process.id} key={process.id}>{process.id} · {process.name}</option>)}</select></label>
-        <label><span>Estado</span><select value={form.status} onChange={(event) => onUpdateForm({ status: event.target.value as AppFormDefinition["status"] })}><option>Activo</option><option>Borrador</option></select></label>
+        <label><span>Proceso</span><select disabled={lockedIdentity} value={form.processId} onChange={(event) => onUpdateForm({ processId: event.target.value })}>{processes.map((process) => <option value={process.id} key={process.id}>{process.id} · {process.name}</option>)}</select></label>
+        <label><span>Estado</span><select value={form.status} onChange={(event) => onUpdateForm({ status: event.target.value as AppFormDefinition["status"] })}><option disabled={!canApprove}>Activo</option><option>Borrador</option></select></label>
       </div>
 
       <div className="forms-field-list">
@@ -449,17 +510,18 @@ function FormStructureEditor({
 }
 
 function FormHistory({ form }: { form: AppFormDefinition }) {
+  const columns = formHistoryFields(form);
   return (
     <div className="forms-history-view">
       <div className="forms-view-toolbar">
         <div><small>Historial de llenado</small><strong>{form.records.length} registros</strong></div>
-        <button className="button button-secondary" type="button" onClick={() => exportRecords(form)}><Download size={16} /> Exportar CSV</button>
+        {(!form.access || form.access.export) && <button className="button button-secondary" type="button" onClick={() => exportRecords(form)}><Download size={16} /> Exportar CSV</button>}
       </div>
       {form.records.length ? (
         <div className="form-data-table-wrap">
           <table className="form-data-table">
-            <thead><tr><th>Registro</th><th>Captura</th><th>Estado</th>{form.fields.map((field) => <th key={field.id}>{field.label}</th>)}</tr></thead>
-            <tbody>{form.records.map((record) => <tr key={record.id}><td><strong>{record.id}</strong></td><td>{dateFormatter.format(new Date(record.createdAt))}</td><td><span className="form-record-status">{record.status}</span></td>{form.fields.map((field) => <td key={field.id}>{formatValue(record.values[field.id], field)}</td>)}</tr>)}</tbody>
+            <thead><tr><th>Registro</th><th>Captura</th><th>Estado</th>{columns.map((field,index) => <th key={index}>{field.label}</th>)}</tr></thead>
+            <tbody>{form.records.map((record) => <tr key={record.id}><td><strong>{record.number ?? record.id}</strong>{record.version && <small> · V{record.version}</small>}</td><td>{dateFormatter.format(new Date(record.createdAt))}</td><td><span className="form-record-status">{record.status}</span></td>{columns.map((field,index) => <td key={index}>{formatValue(historicalValue(record,field), field)}</td>)}</tr>)}</tbody>
           </table>
         </div>
       ) : <div className="forms-empty-state"><Database size={22} /><strong>Sin registros capturados</strong></div>}
@@ -469,21 +531,22 @@ function FormHistory({ form }: { form: AppFormDefinition }) {
 
 function CreateFormDialog({
   onClose,
-  onCreate,
+  onCreate, processes,
 }: {
+  processes: {id:string;name:string}[];
   onClose: () => void;
   onCreate: (form: AppFormDefinition) => void;
 }) {
   const [registrationNumber, setRegistrationNumber] = useState("");
   const [name, setName] = useState("");
-  const [processId, setProcessId] = useState(processCatalog[0]?.id ?? "");
+  const [processId, setProcessId] = useState(processes[0]?.id ?? "");
 
   return (
     <div className="form-structure-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
       <form className="form-create-dialog" role="dialog" aria-modal="true" onSubmit={(event) => {
         event.preventDefault();
         const createdAt = new Date().toISOString();
-        onCreate(createDraftAppForm({ id: `FORM-${Date.now()}`, registrationNumber, name, processId, createdAt }));
+        onCreate(createDraftAppForm({ id: crypto.randomUUID(), registrationNumber, name, processId, createdAt }));
       }}>
         <header className="form-structure-dialog-header">
           <span><FileInput size={18} /></span>
@@ -493,7 +556,7 @@ function CreateFormDialog({
         <div className="form-create-fields">
           <label><span>Número de registro</span><input autoFocus value={registrationNumber} onChange={(event) => setRegistrationNumber(event.target.value)} placeholder="F-XX-00" required /></label>
           <label><span>Nombre</span><input value={name} onChange={(event) => setName(event.target.value)} required /></label>
-          <label><span>Proceso</span><select value={processId} onChange={(event) => setProcessId(event.target.value)}>{processCatalog.map((process) => <option value={process.id} key={process.id}>{process.id} · {process.name}</option>)}</select></label>
+          <label><span>Proceso</span><select value={processId} onChange={(event) => setProcessId(event.target.value)}>{processes.map((process) => <option value={process.id} key={process.id}>{process.id} · {process.name}</option>)}</select></label>
         </div>
         <footer className="form-create-actions"><button className="button button-secondary" type="button" onClick={onClose}>Cancelar</button><button className="button button-primary" type="submit"><Plus size={16} /> Crear formulario</button></footer>
       </form>
@@ -503,14 +566,15 @@ function CreateFormDialog({
 
 function ImportFormDialog({
   onClose,
-  onCreate,
+  onCreate, processes,
 }: {
+  processes: {id:string;name:string}[];
   onClose: () => void;
   onCreate: (form: AppFormDefinition) => void;
 }) {
   const [file, setFile] = useState<File | null>(null);
   const [draft, setDraft] = useState<FormImportDraft | null>(null);
-  const [processId, setProcessId] = useState(processCatalog[0]?.id ?? "");
+  const [processId, setProcessId] = useState(processes[0]?.id ?? "");
   const [analyzing, setAnalyzing] = useState(false);
   const [error, setError] = useState("");
 
@@ -593,7 +657,7 @@ function ImportFormDialog({
     const createdAt = new Date().toISOString();
     onCreate(
       createImportedAppForm({
-        id: `FORM-${Date.now()}`,
+        id: crypto.randomUUID(),
         registrationNumber: draft.registrationNumber,
         name: draft.name,
         processId,
@@ -647,7 +711,7 @@ function ImportFormDialog({
               <div className="form-import-metadata">
                 <label><span>Número de registro</span><input value={draft.registrationNumber} onChange={(event) => updateDraft({ registrationNumber: event.target.value.toLocaleUpperCase("es-MX") })} /></label>
                 <label className="form-import-name"><span>Nombre</span><input value={draft.name} onChange={(event) => updateDraft({ name: event.target.value })} /></label>
-                <label><span>Proceso</span><select value={processId} onChange={(event) => setProcessId(event.target.value)}>{processCatalog.map((process) => <option value={process.id} key={process.id}>{process.id} · {process.name}</option>)}</select></label>
+                <label><span>Proceso</span><select value={processId} onChange={(event) => setProcessId(event.target.value)}>{processes.map((process) => <option value={process.id} key={process.id}>{process.id} · {process.name}</option>)}</select></label>
               </div>
 
               <div className="form-import-fields-heading">

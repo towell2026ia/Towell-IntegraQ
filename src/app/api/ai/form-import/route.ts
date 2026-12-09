@@ -7,6 +7,7 @@ import {
   normalizeFormImportDraft,
   type FormImportDraft,
 } from "@/lib/form-import-data";
+import { isAdministrator } from "@/lib/session-data";
 import { getAuthenticatedSession } from "@/lib/supabase/auth-session";
 
 const maxFileSize = 15 * 1024 * 1024;
@@ -18,6 +19,7 @@ export async function POST(request: Request) {
   if (!session) return NextResponse.json({ error: "Inicia sesión para interpretar el formulario." }, { status: 401 });
   const access = authorizeLegacyAiRequest(session, "forms", "ai.generate_draft");
   if (!access.allowed) return NextResponse.json({ error: access.reason }, { status: 403 });
+  if (!isAdministrator(session)) return NextResponse.json({ error: "La importación requiere administración de formularios." }, {status:403});
   const body = await request.formData().catch(() => null);
   const file = body?.get("file");
   if (!(file instanceof File)) {

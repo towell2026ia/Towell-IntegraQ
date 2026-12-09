@@ -18,6 +18,10 @@ export interface AppFormField {
 
 export interface AppFormRecord {
   id: string;
+  number?: string | null;
+  updatedAt?: string;
+  version?: number;
+  fields?: AppFormField[];
   createdAt: string;
   status: string;
   values: Record<string, AppFormValue>;
@@ -52,7 +56,19 @@ export interface AppFormInsightDefinition {
   attentionAbove?: number;
 }
 
+export interface FormStudioAccess {
+  read: boolean; design: boolean; configure: boolean; capture: boolean;
+  approve: boolean; export: boolean; remove: boolean; removeDraft: boolean;
+}
+
 export interface AppFormDefinition {
+  revision?: string;
+  templateId?: string;
+  processName?: string;
+  access?: FormStudioAccess;
+  drafts?: AppFormRecord[];
+  captureFields?: AppFormField[];
+  captureVersion?: number;
   id: string;
   registrationNumber: string;
   name: string;
@@ -295,18 +311,35 @@ export function getFormsForProcess(processId: string) {
   return appFormCatalog.filter((form) => form.processId === processId);
 }
 
+export function formHistoryFields(form: AppFormDefinition) {
+  const fields = new Map<string, AppFormField>();
+  for (const field of [...form.fields, ...form.records.flatMap(record => record.fields ?? [])]) {
+    fields.set(JSON.stringify([field.id, field.label, field.type, field.unit]), field);
+  }
+  return [...fields.values()];
+}
+
+export function historicalValue(record: AppFormRecord, field: AppFormField) {
+  if (record.fields && !record.fields.some(f => f.id === field.id && f.type === field.type && f.label === field.label && f.unit === field.unit)) return undefined;
+  return record.values[field.id];
+}
+
 export function serializeFormRecordsToCsv(form: AppFormDefinition) {
+  const fields = formHistoryFields(form);
+  const versioned = form.records.some(record => record.version != null);
   const headers = [
     "Registro",
     "Fecha de captura",
     "Estado",
-    ...form.fields.map((field) => field.label),
+    ...(versioned ? ["Versión"] : []),
+    ...fields.map((field) => field.label),
   ];
   const rows = form.records.map((record) => [
-    record.id,
+    record.number ?? record.id,
     record.createdAt,
     record.status,
-    ...form.fields.map((field) => record.values[field.id] ?? ""),
+    ...(versioned ? [record.version ?? ""] : []),
+    ...fields.map((field) => historicalValue(record, field) ?? ""),
   ]);
 
   return `\uFEFF${[headers, ...rows]

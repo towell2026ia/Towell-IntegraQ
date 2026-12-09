@@ -50,7 +50,7 @@ import {
   isGroupedDocumentProcess,
 } from "@/lib/document-data";
 import {
-  serializeFormRecordsToCsv,
+  serializeFormRecordsToCsv, formHistoryFields, historicalValue,
   type AppFormDefinition,
   type AppFormField,
   type AppFormValue,
@@ -749,6 +749,7 @@ function FormFieldPreview({ field }: { field: AppFormField }) {
 }
 
 function FormDataTable({ form }: { form: AppFormDefinition }) {
+  const columns = formHistoryFields(form);
   return (
     <div className="form-data-view">
       <header className="form-data-toolbar">
@@ -756,9 +757,9 @@ function FormDataTable({ form }: { form: AppFormDefinition }) {
           <span className="detail-eyebrow"><Database size={14} /> Registros capturados</span>
           <h4>{form.records.length} registros</h4>
         </div>
-        <button className="button button-secondary" type="button" onClick={() => exportFormRecords(form)}>
+        {(!form.access || form.access.export) && <button className="button button-secondary" type="button" onClick={() => exportFormRecords(form)}>
           <Download size={16} /> Exportar CSV
-        </button>
+        </button>}
       </header>
       <div className="form-data-table-wrap">
         <table className="form-data-table">
@@ -767,17 +768,17 @@ function FormDataTable({ form }: { form: AppFormDefinition }) {
               <th>Registro</th>
               <th>Captura</th>
               <th>Estado</th>
-              {form.fields.map((field) => <th key={field.id}>{field.label}</th>)}
+              {columns.map((field,index) => <th key={index}>{field.label}</th>)}
             </tr>
           </thead>
           <tbody>
             {form.records.map((record) => (
               <tr key={record.id}>
-                <td><strong>{record.id}</strong></td>
+                <td><strong>{record.number ?? record.id}</strong></td>
                 <td>{formatDate(record.createdAt)}</td>
                 <td><span className="form-record-status">{record.status}</span></td>
-                {form.fields.map((field) => (
-                  <td key={field.id}>{formatFieldValue(record.values[field.id], field)}</td>
+                {columns.map((field,index) => (
+                  <td key={index}>{formatFieldValue(historicalValue(record,field), field)}</td>
                 ))}
               </tr>
             ))}

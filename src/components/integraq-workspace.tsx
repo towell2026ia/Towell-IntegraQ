@@ -133,6 +133,7 @@ const CalibrationsModule = dynamic(() => import("@/components/modules/calibratio
 const CorrectiveActionsModule = dynamic(() => import("@/components/modules/corrective-actions-module").then(module => module.CorrectiveActionsModule));
 const ContinuousImprovementModule = dynamic(() => import("@/components/modules/continuous-improvement-module").then(module => module.ContinuousImprovementModule));
 const CustomersModule = dynamic(() => import("@/components/modules/customers-module").then(module => module.CustomersModule));
+const LiveFormsModule = dynamic(() => import("@/components/modules/live-forms-module").then(module => module.LiveFormsModule));
 const FormsModule = dynamic(() => import("@/components/modules/forms-module").then(module => module.FormsModule));
 const HomeSettingsModule = dynamic(() => import("@/components/modules/home-settings-module").then(module => module.HomeSettingsModule));
 const IndicatorsModule = dynamic(() => import("@/components/modules/indicators-module").then(module => module.IndicatorsModule));
@@ -287,6 +288,15 @@ export function IntegraQWorkspace({
   const [forms, setForms] = useState<AppFormDefinition[]>(() =>
     normalizeAppForms(appFormCatalog.map(form => ({ ...form, records: [] }))),
   );
+  const [documentForms,setDocumentForms] = useState<{key: string; rows: AppFormDefinition[]} | null>(null);
+  useEffect(() => {
+    if (demoMode || activeModule !== "documents" || isExternalUser(session)) return;
+    let current = true;
+    import("@/lib/forms-studio").then(module => module.readForms()).then(result => {
+      if (current) setDocumentForms({key:sessionKey,rows:result.forms.filter(form => form.access?.read).map(form => ({...form,id:form.templateId ?? form.id}))});
+    }).catch(() => { if(current) setDocumentForms({key:sessionKey,rows:[]}); });
+    return () => { current=false; };
+  },[demoMode,activeModule,sessionKey,session]);
   const [demoIndicatorDefinitions, setDemoIndicatorDefinitions] = useState<ConfiguredIndicator[]>(
     () => demoMode ? buildInitialIndicatorDefinitions() : [],
   );
@@ -353,7 +363,7 @@ export function IntegraQWorkspace({
         const savedActions = demoMode ? window.localStorage.getItem("integraq.correctiveActions") : null;
         const savedAssets = window.localStorage.getItem("integraq.measurementAssets.v2");
         const savedDocuments = demoMode ? window.localStorage.getItem("integraq.controlledDocuments.v1") : null;
-        const savedForms = window.localStorage.getItem("integraq.appForms.v1");
+        const savedForms = demoMode ? window.localStorage.getItem("integraq.demoForms." + sessionKey) : null;
         const savedRiskWorkspace = window.localStorage.getItem("integraq.riskWorkspace.v1");
         const savedImprovementProjects = window.localStorage.getItem("integraq.improvementProjects.v2") ?? window.localStorage.getItem("integraq.improvementProjects.v1");
         const savedAudits = window.localStorage.getItem("integraq.auditOccurrences.v1");
@@ -366,7 +376,7 @@ export function IntegraQWorkspace({
           : appFormCatalog).map(form => ({ ...form,
           records: withoutUnchangedSamples(form.records, appFormCatalog.find(sample => sample.id === form.id)?.records ?? []),
         })));
-        setForms(hydratedForms);
+        if (demoMode) setForms(hydratedForms);
         if (demoMode) {
           const hydratedDocuments = savedDocuments
             ? mergeInitialControlledDocuments(JSON.parse(savedDocuments) as ControlledDocument[])
@@ -399,7 +409,7 @@ export function IntegraQWorkspace({
       }
     }, 0);
     return () => window.clearTimeout(hydrationTask);
-  }, [demoMode]);
+  }, [demoMode, sessionKey]);
 
   useEffect(() => {
     if (storageReady && demoMode) {
@@ -449,9 +459,8 @@ export function IntegraQWorkspace({
   }, [storageReady, demoMode, sessionKey, needsGlobalDocuments, externalScope]);
 
   useEffect(() => {
-    if (!storageReady) return;
-    window.localStorage.setItem("integraq.appForms.v1", JSON.stringify(forms));
-  }, [forms, storageReady]);
+    if (storageReady && demoMode) window.localStorage.setItem("integraq.demoForms." + sessionKey, JSON.stringify(forms));
+  }, [forms, storageReady, demoMode, sessionKey]);
 
   useEffect(() => {
     if (!storageReady) return;
@@ -771,8 +780,8 @@ export function IntegraQWorkspace({
             setControlledDocuments(current => current.map(document => document.id === updated.id ? updated : document));
           }} documents={controlledDocuments} session={session} onManageDocument={(id) => changeModule("documents", id)} /> : null}
           {activeModule === "data-traceability" ? <ActivityLogModule /> : null}
-          {activeModule === "documents" ? <DocumentsModule reviewDocument={visit?.sectionId === "policy" || visit?.sectionId === "manual" ? visit.sectionId : undefined} cache={catalogCache} liveCatalog={!demoMode} controlledDocuments={controlledDocuments} focusId={navigationTarget?.module === "documents" ? navigationTarget.id : undefined} forms={forms} key={sessionKey + (navigationTarget?.module === "documents" ? navigationTarget.id : "index")} onControlledDocumentsChange={setControlledDocuments} session={session} /> : null}
-          {activeModule === "forms" ? <FormsModule forms={forms} onFormsChange={changeForms} session={session} /> : null}
+          {activeModule === "documents" ? <DocumentsModule reviewDocument={visit?.sectionId === "policy" || visit?.sectionId === "manual" ? visit.sectionId : undefined} cache={catalogCache} liveCatalog={!demoMode} controlledDocuments={controlledDocuments} focusId={navigationTarget?.module === "documents" ? navigationTarget.id : undefined} forms={demoMode ? forms : documentForms?.key === sessionKey ? documentForms.rows : []} key={sessionKey + (navigationTarget?.module === "documents" ? navigationTarget.id : "index")} onControlledDocumentsChange={setControlledDocuments} session={session} /> : null}
+          {activeModule === "forms" ? (demoMode ? <FormsModule forms={forms} onFormsChange={changeForms} session={session} /> : <LiveFormsModule key={sessionKey} session={session} />) : null}
           {activeModule === "indicators" ? <IndicatorsModule initialYear={visit?.year} captureDaysAfterClose={demoMode ? demoIndicatorCaptureDays : indicatorRuntime.settings.captureDaysAfterClose} definitions={indicatorDefinitions} error={demoMode ? "" : indicatorRuntime.error} focusId={navigationTarget?.module === "indicators" ? navigationTarget.id : undefined} key={`indicators-${navigationTarget?.module === "indicators" ? navigationTarget.id : "index"}`} loading={!demoMode && indicatorRuntime.loading} onDefinitionDelete={demoMode ? async (indicatorId) => { setDemoIndicatorDefinitions((definitions) => definitions.filter((indicator) => indicator.id !== indicatorId)); setDemoIndicatorResults((results) => { const next = { ...results }; delete next[indicatorId]; return next; }); } : indicatorRuntime.disableDefinition} onDefinitionSave={demoMode ? async (indicator) => { setDemoIndicatorDefinitions((definitions) => definitions.some((item) => item.id === indicator.id) ? definitions.map((item) => item.id === indicator.id ? indicator : item) : [...definitions, indicator]); } : indicatorRuntime.saveDefinition} onRefresh={demoMode ? async () => undefined : indicatorRuntime.refresh} onResultSave={demoMode ? async (input) => { setDemoIndicatorResults((results) => ({ ...results, [input.indicatorId]: { ...(results[input.indicatorId] ?? {}), [String(input.year)]: { ...(results[input.indicatorId]?.[String(input.year)] ?? {}), [input.quarter]: { value: input.value, comments: input.comments, evidenceFileId: input.evidenceFileId, adminOverrideReason: input.adminOverrideReason, submittedAt: new Date().toISOString(), submittedBy: session.name } } } })); } : indicatorRuntime.saveResult} onSettingsSave={demoMode ? async (days) => setDemoIndicatorCaptureDays(days) : async (days) => indicatorRuntime.saveSettings({ captureDaysAfterClose: days, timezone: "America/Mexico_City" })} results={indicatorResults} saving={!demoMode && indicatorRuntime.saving} session={indicatorSession} /> : null}
           {activeModule === "risks" && !demoMode && !riskServerReady ? <section role={riskLoadError ? "alert" : "status"}><p>{(visit && riskLoadError ? "No fue posible consultar la matriz de riesgos." : riskLoadError) || <LoaderCircle className="spin" size={16} aria-label="Cargando riesgos" />}</p>{riskLoadError ? <button type="button" onClick={() => { setRiskLoadError(""); setRiskRetry(value => value + 1); }}>Reintentar</button> : null}</section> : null}
           {activeModule === "risks" && (demoMode || riskServerReady) ? <RisksOpportunitiesModule initialTab={visit?.sectionId === "risks" ? "swot" : undefined} indicatorResults={indicatorResults} indicators={indicatorDefinitions} onActivate={async () => { const result = await startRiskAnalysis(); setRiskWorkspace(result.state); setRiskServerReady(true); return result; }} onChange={setRiskWorkspace} onDeleteRisk={async (id, reason, kind) => { const result = await softDeleteStoredRisk(id, reason, kind); const normalized = normalizeRiskWorkspace(result.state); loadedRiskSnapshot.current = JSON.stringify(normalized); setRiskWorkspace(normalized); return result.auditLogged; }} onNavigateToIndicators={(indicatorId) => changeModule("indicators", indicatorId)} serverConnected={riskServerReady} session={session} state={riskWorkspace} /> : null}
