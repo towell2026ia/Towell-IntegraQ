@@ -42,7 +42,7 @@ function AssetAdjustForm({ asset, assets, onSave }: { asset: MeasurementAsset; a
   const [feedback, setFeedback] = useState("");
   const effectiveActivity: MeasurementActivity = isReferenceStandard ? "calibration" : activity;
   const schedulingAsset = { ...asset, frequencyDays: frequencyUnit === "days" ? frequencyValue : undefined, frequencyMonths: frequencyUnit === "months" ? frequencyValue : Math.max(1, Math.round(frequencyValue / 30)) };
-  const nextDueDate = calculateMetrologyNextDueDate(schedulingAsset, lastCompletedAt);
+  const nextDueDate = lastCompletedAt ? calculateMetrologyNextDueDate(schedulingAsset, lastCompletedAt) : "";
   const standards = assets.filter((candidate) => candidate.isReferenceStandard && candidate.id !== asset.id);
 
   async function submit(event: FormEvent) {
@@ -73,5 +73,6 @@ function AssetAdjustForm({ asset, assets, onSave }: { asset: MeasurementAsset; a
 }
 
 function formatDate(value: string) {
+  if (!value) return "Sin fecha";
   return new Intl.DateTimeFormat("es-MX", { day: "2-digit", month: "short", year: "numeric", timeZone: "UTC" }).format(new Date(`${value}T00:00:00Z`));
 }
