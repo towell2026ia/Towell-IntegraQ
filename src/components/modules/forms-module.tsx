@@ -30,7 +30,7 @@ import {
   createDraftAppForm,
   createImportedAppForm,
   generateDashboardDefinition,
-  serializeFormRecordsToCsv, formHistoryFields, historicalValue, type AppFormRecord,
+  serializeFormRecordsToCsv, formHistoryFields, formatFormDateValue, historicalValue, type AppFormRecord,
   type AppFormDefinition,
   type AppFormField,
   type AppFormFieldType,
@@ -770,7 +770,7 @@ function exportRecords(form: AppFormDefinition) {
 
 function formatValue(value: AppFormValue | undefined, field: AppFormField) {
   if (value === undefined || value === "") return "—";
-  if (field.type === "date" && typeof value === "string") return dateFormatter.format(new Date(`${value}T00:00:00.000Z`));
+  if (field.type === "date" && typeof value === "string") return formatFormDateValue(value);
   if (typeof value === "number") return `${value.toLocaleString("es-MX", { maximumFractionDigits: 1 })}${field.unit ? ` ${field.unit}` : ""}`;
   return value;
 }

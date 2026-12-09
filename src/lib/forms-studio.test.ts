@@ -1,11 +1,14 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { appFormCatalog, createDraftAppForm, normalizeAppForms } from "./form-data";
+import { appFormCatalog, createDraftAppForm, formatFormDateValue, normalizeAppForms } from "./form-data";
 import { pendingLegacyForms, saveCapture, saveStudioForm } from "./forms-studio";
 
 const rpc = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/supabase/client", () => ({ createClient: () => ({ rpc }) }));
 afterEach(() => rpc.mockReset());
 const form = createDraftAppForm({id:"template",name:"Prueba",registrationNumber:"F-TEST",processId:"P-01",createdAt:"2026-12-09"});
+it("preserves the entered calendar day in historical responses", () => {
+  expect(formatFormDateValue("2026-12-10")).toMatch(/^10\b/);
+});
 it("requires an independent read of the same version after saving one definition", async () => {
   rpc.mockResolvedValueOnce({ data:{id:form.id,revision:"v1"} }).mockResolvedValueOnce({data:{forms:[{...form,revision:"v2"}]}});
   await expect(saveStudioForm("structure",form,"one")).rejects.toThrow("verificar");

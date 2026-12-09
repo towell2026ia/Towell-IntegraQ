@@ -311,6 +311,12 @@ export function getFormsForProcess(processId: string) {
   return appFormCatalog.filter((form) => form.processId === processId);
 }
 
+const formDateFormatter = new Intl.DateTimeFormat("es-MX", { day:"2-digit",month:"short",year:"numeric",timeZone:"UTC" });
+export function formatFormDateValue(value: string) {
+  const date = new Date(value + "T00:00:00Z");
+  return Number.isNaN(date.getTime()) ? value : formDateFormatter.format(date);
+}
+
 export function formHistoryFields(form: AppFormDefinition) {
   const fields = new Map<string, AppFormField>();
   for (const field of [...form.fields, ...form.records.flatMap(record => record.fields ?? [])]) {

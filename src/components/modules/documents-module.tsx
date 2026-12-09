@@ -50,7 +50,7 @@ import {
   isGroupedDocumentProcess,
 } from "@/lib/document-data";
 import {
-  serializeFormRecordsToCsv, formHistoryFields, historicalValue,
+  serializeFormRecordsToCsv, formHistoryFields, formatFormDateValue, historicalValue,
   type AppFormDefinition,
   type AppFormField,
   type AppFormValue,
@@ -805,7 +805,7 @@ function exportFormRecords(form: AppFormDefinition) {
 function formatFieldValue(value: AppFormValue | undefined, field: AppFormField) {
   if (value === undefined || value === "") return "—";
   if (field.type === "date" && typeof value === "string") {
-    return formatDate(`${value}T00:00:00.000Z`);
+    return formatFormDateValue(value);
   }
   if (typeof value === "number") {
     return `${formatNumber(value)}${field.unit ? ` ${field.unit}` : ""}`;
