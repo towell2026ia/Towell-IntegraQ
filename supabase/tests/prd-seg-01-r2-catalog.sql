@@ -62,4 +62,27 @@ begin
 end $matrix$;
 select test_assert(events=(select count(*) from audit_log) and outbox=(select count(*) from supplier_rncp_notification_outbox)
  and reports=(select jsonb_agg(to_jsonb(r) order by id) from supplier_rncp_reports r),'R2-18 no report, mail or audit changes') from r2_snapshot;
+-- The bulk account editor must match the authorization primitives, including
+-- missing subjects, explicit denials, and dependent permissions requested alone.
+do $parity$
+declare
+  users uuid[] := array(select id from profiles);
+  requested text[];
+  all_codes text[] := array(select code from permissions);
+  expected jsonb;
+begin
+  for requested in select all_codes union all select array['rncp.consultar_evidencias']
+    union all select array['portal_clientes.emitir_invitaciones'] union all select '{}'::text[]
+  loop
+    select coalesce(jsonb_object_agg(id, permissions), '{}'::jsonb) into expected
+    from (
+      select p.id, jsonb_object_agg(k.code, jsonb_build_object(
+        'inherited', b.inherited, 'available', integraq_private.permission_available(p.id,k.code))) permissions
+      from profiles p cross join permissions k cross join lateral integraq_private.permission_basis(p.id,k.code) b
+      where p.id = any(users) and k.code = any(requested) group by p.id
+    ) reference;
+    perform test_assert(public.iq_account_permission_inheritance(users, requested) = expected,
+      'Account permission inheritance matches scalar decisions');
+  end loop;
+end $parity$;
 rollback;

@@ -119,6 +119,7 @@ routine(supplierCalendar,"iq_supplier_audit_org");
 sql.push(definition(supplierCalendar,/create policy supplier_audit_settings_read[^;]*;/));
 sql.push(read(migration+"20261203183448_prd_seg_01_1_r3_scoped_reads.sql"));
 sql.push(read("supabase/tests/prd-seg-01-r3.sql"));
+sql.push(read(migration+"20261209155424_batch_account_permission_inheritance.sql"));
 sql.push(read("supabase/tests/prd-seg-01-r2-catalog.sql").replace("/* editable catalogue */",catalogue));
 // Exercise the deployed photo RPC bodies with the scoped internal reader.
 sql.push("begin;");

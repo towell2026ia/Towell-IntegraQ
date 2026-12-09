@@ -14,18 +14,24 @@ const action={id,folio:"AC-TEST",organization_id:workspaceId,external_organizati
   corrective_action_a3:{workflow_metadata:{portalPdf:{customerId:a.companyId,actionId:id,fileId}}},corrective_action_plans:[]};
 const file={id:fileId,workspace_id:workspaceId,resource_type:"root2cause_official_pdf",resource_id:id,bucket_id:"integraq-private",deleted_at:null,
   object_path:"root2cause-official-pdf/"+workspaceId+"/"+id+"/"+sha256+".pdf",sha256};
+const publishedRecords = [action];
 function from(table:string){
-  let rows:Record<string,unknown>[]=table==="corrective_actions"?[action]:table==="file_objects"?[file]:[];
+  let rows:Record<string,unknown>[]=table==="corrective_actions"?publishedRecords:table==="file_objects"?[file]:[];
   const filter=(k:string,v:unknown)=>{rows=rows.filter(row=>row[k]===v);return q;};
   const q={select:()=>q,eq:filter,is:filter,order:async()=>({data:rows}),maybeSingle:async()=>({data:rows[0]??null})};
   return q;
 }
-beforeEach(()=>{action.portal_visible=true;download.mockClear();});
+beforeEach(()=>{publishedRecords.splice(1);action.portal_visible=true;download.mockClear();});
 it("uses the company from the private link and denies a second customer even with the correct action ID",async()=>{
+  const secondId=randomUUID();
+  publishedRecords.push({...action,id:secondId,folio:"AC-TEST-2"});
+  expect((await (await publishedActions(a)).json()).actions.map((row:{id:string})=>row.id)).toEqual([id,secondId]);
   expect(await scopeA3Reader(b,a.companyId)).toBeNull();
   expect(await (await publishedActions(b)).json()).toEqual({actions:[]});
-  expect((await readPortalA3(b,id)).status).toBe(404);
-  expect((await readPortalA3(b,id,undefined,true)).status).toBe(404);
+  for (const record of publishedRecords) {
+    expect((await readPortalA3(b,record.id)).status).toBe(404);
+    expect((await readPortalA3(b,record.id,undefined,true)).status).toBe(404);
+  }
   expect((await readPortalA3(null,id)).status).toBe(403);
   expect(download).not.toHaveBeenCalled();
 });
