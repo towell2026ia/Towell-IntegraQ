@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+vi.mock("server-only", () => ({}));
 
 const mocks = vi.hoisted(() => ({ session: null as unknown, admin: vi.fn(), rpc: vi.fn(), from: vi.fn(), bucket: vi.fn() }));
 vi.mock("@/lib/supabase/auth-session", () => ({ getAuthenticatedSession: async () => mocks.session }));

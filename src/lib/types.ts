@@ -1,3 +1,4 @@
+import type { PlanProgress } from "./root2cause/plan-progress";
 export type CorrectiveActionStatus =
   | "open"
   | "analysis"
@@ -115,6 +116,7 @@ export interface CorrectiveAction {
   status: CorrectiveActionStatus;
   progress: number;
   redboothUrl?: string;
+  planProgress?: PlanProgress;
   progressExpired?: boolean;
   progressUnavailable?: boolean;
   evidenceCount: number;

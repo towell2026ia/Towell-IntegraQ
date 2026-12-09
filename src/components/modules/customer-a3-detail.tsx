@@ -1,8 +1,10 @@
 "use client";
+import {planProgressLabel,type PlanProgress} from "@/lib/root2cause/plan-progress";
+
 import {useEffect,useState} from "react";
 import {readCustomerLink} from "@/lib/customer-portal-link-client";
 
-type Detail = {folio:string;title:string;area:string;problem:string;eventType?:string;rootCause?:string;nonDetection?:string;status:string;dueDate:string;progress:number;
+type Detail = {folio:string;title:string;area:string;problem:string;eventType?:string;rootCause?:string;nonDetection?:string;status:string;dueDate:string;planProgress:PlanProgress;
   characterization:{label:string;value:string}[]; causeAnalysis:string[]; detectionAnalysis:string[];
   plans:{id:string;description:string;dueDate:string;status:string}[];evidence:{id:string;name:string}[]};
 function read(path:string, key?:string, signal?:AbortSignal) {
@@ -46,7 +48,7 @@ export function CustomerA3Detail({id,accessKey,back,customerId}:{customerId?:str
     {error && <p role="alert">{error}</p>}{!item && !error && <p role="status">Consultando expediente…</p>}
     {item && <><header><code>{item.folio}</code><h3>{item.title}</h3><button type="button" className="button button-secondary" onClick={()=>void openPdf()}>Ver PDF</button></header>
       <p>{item.problem}</p><dl>{[["Área",item.area],["Tipo de evento",item.eventType],["Causa raíz",item.rootCause],["Causa de no detección",item.nonDetection],
-        ["Estado",item.status],["Avance",item.progress+"%"],["Vencimiento",item.dueDate]].map(([label,value])=>value && <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
+        ["Estado",item.status],["Avance",planProgressLabel(item.planProgress)],["Vencimiento",item.dueDate]].map(([label,value])=>value && <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
       {item.characterization.length>0 && <><h4>Descripción del problema</h4><dl>{item.characterization.map(field=><div key={field.label}><dt>{field.label}</dt><dd>{field.value}</dd></div>)}</dl></>}
       {[["Análisis de causa raíz",item.causeAnalysis],["Análisis de no detección",item.detectionAnalysis]].map(([heading,answers]) =>
         Array.isArray(answers) && answers.length>0 && <div key={String(heading)}><h4>{String(heading)}</h4><ol>{answers.map((answer,i)=><li key={i}>{answer}</li>)}</ol></div>)}

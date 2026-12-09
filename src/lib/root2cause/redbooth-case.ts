@@ -18,7 +18,7 @@ type Row=Record<string,unknown>;
 function one(rows:Row[]) {if(rows.length>1)throw new ConnectionError("Se encontró más de un vínculo coincidente en QTW.",409);return rows[0];}
 function string(value:unknown){return typeof value==="string"?value.trim():"";}
 
-export async function caseOperation(operation:string,body:Row,owner:string,access:string,origin:string,preparePdf:()=>Promise<void>){
+export async function caseOperation(operation:string,body:Row,owner:string,getAccess:()=>Promise<string>,origin:string,preparePdf:()=>Promise<void>){
   const [org,actor]=owner.split(":");
   const actionId=string(body.actionId);
   if(!uuid.test(actionId))throw new ConnectionError("Identificador de expediente inválido.",400);
@@ -32,6 +32,11 @@ export async function caseOperation(operation:string,body:Row,owner:string,acces
   const analysis=Array.isArray(action.corrective_action_a3)?action.corrective_action_a3[0]:action.corrective_action_a3;
   if(!analysis)throw new ConnectionError("El expediente carece de un análisis persistido.",409);
   const link=await delivery(org,actionId);
+  if(operation==="progress"){
+    if(!link)return {state:"pendiente",progress:null};
+    return {state:"confirmada",...await refreshProgress(link,getAccess)};
+  }
+  const access=await getAccess();
   if(operation==="complete-assignments"){
     if(!link || action.status==="closed" || body.expectedUpdatedAt!==action.updated_at)
       throw new ConnectionError("Actualiza el expediente antes de recuperar los campos.",409);
@@ -78,8 +83,7 @@ export async function caseOperation(operation:string,body:Row,owner:string,acces
       return {state:"confirmada",...await refreshProgress(updated,access)};
     });
   }
-  if(operation==="progress" || link){
-    if(!link)return {state:"pendiente",progress:0};
+  if(link){
     return {state:"confirmada",...await refreshProgress(link,access)};
   }
   if(operation!=="sync") throw new ConnectionError("Operación no disponible.",400);

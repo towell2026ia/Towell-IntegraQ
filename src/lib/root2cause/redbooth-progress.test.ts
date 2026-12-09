@@ -1,10 +1,11 @@
 import { expect, it, vi } from "vitest";
 vi.mock("server-only", () => ({}));
-vi.mock("@/lib/supabase/admin", () => ({}));
+const {from}=vi.hoisted(()=>({from:vi.fn()}));
+vi.mock("@/lib/supabase/admin", () => ({createAdminClient:()=>({from})}));
 vi.mock("./redbooth-mcp-auth", () => ({
   ConnectionError: class extends Error {},
 }));
-import { readDelivery, verifiedPercentage } from "./redbooth-progress";
+import { readDelivery, receiptProgress, refreshProgress, verifiedPercentage } from "./redbooth-progress";
 import { linked,redboothOperations,subtaskAssignment } from "./redbooth-operations";
 
 it("only counts the linked children, including reopened tasks", () => {
@@ -92,4 +93,32 @@ it("does not reopen initial assignment after a confirmed repair or a later exter
   const rows=[receipt("principal",10),receipt(plan,11),receipt("pdf-"+"a".repeat(64),17),receipt("attachment-"+"a".repeat(64),17)];
   expect(readDelivery(rows)?.unverified).toHaveLength(1);
   expect(readDelivery([...rows,receipt("assignment-"+plan,11)])?.unverified).toHaveLength(0);
+});
+
+it("keeps absence of measurement distinct from a confirmed zero and dates legacy readings",()=>{
+  const when="2026-12-04T17:00:00Z";
+  const parent=linked({id:10,project_id:2233821,task_list_id:6673813});
+  const receipt={correlation:"org:action:principal:2233821:6673813",task:parent,updated_at:when};
+  expect(receiptProgress()).toMatchObject({linked:false,value:null,verifiedAt:null});
+  expect(receiptProgress(receipt)).toMatchObject({linked:true,value:null,verifiedAt:null});
+  expect(receiptProgress({...receipt,task:{...parent,verifiedProgress:0}})).toMatchObject({value:0,verifiedAt:when});
+  expect(receiptProgress({...receipt,updated_at:"2026-12-05T17:00:00Z",
+    task:{...parent,verifiedProgress:33.33,verifiedAt:when,progressUnavailable:true}})).toEqual({
+    linked:true,value:33.33,verifiedAt:when,unavailable:true,
+  });
+});
+
+it("preserves the cached value and its original time when access to the provider fails",async()=>{
+  const when="2026-12-04T16:20:00Z";
+  const task={...linked({id:10,project_id:2233821,task_list_id:6673813}),verifiedProgress:66.67};
+  const parent={correlation:"org:case:principal:2233821:6673813",task,updated_at:when};
+  const write=vi.fn();
+  const query={eq:vi.fn().mockReturnThis(),error:null};
+  write.mockReturnValue(query);
+  from.mockReturnValue({update:write});
+  await expect(refreshProgress({parent,ids:[11,12,13],url:task.url,progress:66.67,unverified:[]},
+    async()=>{throw new Error("Sin conexión");})).rejects.toThrow("Sin conexión");
+  expect(from.mock.calls).toEqual([["root2cause_redbooth_reservations"]]);
+  expect(write).toHaveBeenCalledWith(expect.objectContaining({task:{...task,verifiedAt:when,progressUnavailable:true}}));
+  expect(query.eq).toHaveBeenCalledWith("updated_at",when);
 });

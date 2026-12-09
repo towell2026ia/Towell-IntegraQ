@@ -1,3 +1,4 @@
+import type { PlanProgress } from "./root2cause/plan-progress";
 import type { CorrectiveAction } from "@/lib/types";
 
 export interface PublishedCorrectiveAction {
@@ -5,7 +6,8 @@ export interface PublishedCorrectiveAction {
   folio: string;
   title: string;
   status: string;
-  progress: number;
+  progress: number | null;
+  planProgress: PlanProgress;
   dueDate: string;
 }
 

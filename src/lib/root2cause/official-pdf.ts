@@ -1,3 +1,4 @@
+import {planProgressLabel,type PlanProgress} from "./plan-progress";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -14,6 +15,7 @@ export interface RootCausePdfInput {
   severity: string;
   status?: CorrectiveActionStatus;
   progress?: number;
+  planProgress?: PlanProgress;
   area: string;
   process: string;
   owner: string;
@@ -79,6 +81,17 @@ const dateFormat = new Intl.DateTimeFormat("es-MX", {
   year: "numeric",
   timeZone: "UTC",
 });
+function pdfProgress(input: RootCausePdfInput) {
+  const reading = input.planProgress;
+  if (!reading) return Number.isFinite(input.progress) ? input.progress + "%" : "Pendiente";
+  const value = planProgressLabel(reading);
+  if (!reading.verifiedAt) return value;
+  const consulted = new Intl.DateTimeFormat("es-MX", {
+    dateStyle: "short", timeStyle: "short", timeZone: "America/Mexico_City",
+  }).format(new Date(reading.verifiedAt));
+  return value + "\nConsulta " + consulted;
+}
+
 function dateLabel(value: unknown) {
   const iso = typeof value === "string" && value.match(/^\d{4}-\d{2}-\d{2}/)?.[0];
   if (!iso) return "Pendiente";
@@ -323,7 +336,7 @@ export function buildRootCauseOfficialPdf(input: RootCausePdfInput) {
           fact(
             controlW,
             "Avance",
-            Number.isFinite(input.progress) ? input.progress + "%" : "Pendiente",
+            pdfProgress(input),
             "#f7f9f7",
           ),
         ],

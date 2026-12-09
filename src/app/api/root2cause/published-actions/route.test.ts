@@ -78,7 +78,8 @@ describe("Root2Cause portal authorization", () => {
     const response = await GET();
     expect(response.status).toBe(200);
     expect((await response.json()).actions).toEqual([{
-      id: actionId, folio: "AC-2026-015", title: "Caso", status: "open", progress: 20, dueDate: "2026-11-02",
+      id: actionId, folio: "AC-2026-015", title: "Caso", status: "open", progress:null, dueDate: "2026-11-02",
+      planProgress:{linked:false,value:null,verifiedAt:null,unavailable:false},
     }]);
     expect(calls("corrective_actions", "eq")).toContainEqual({ table: "corrective_actions", method: "eq", args: ["external_organization_id", customerA] });
     expect(calls("corrective_actions", "eq")).toContainEqual({ table: "corrective_actions", method: "eq", args: ["organization_id", organizationId] });

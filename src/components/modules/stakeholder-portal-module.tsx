@@ -1,4 +1,6 @@
 "use client";
+import { planProgressLabel } from "@/lib/root2cause/plan-progress";
+
 import { sendFileForm } from "@/lib/repositories/direct-storage-upload";
 import { CustomerA3Detail } from "./customer-a3-detail";
 import { readCustomerLink } from "@/lib/customer-portal-link-client";
@@ -297,7 +299,7 @@ export function CustomerPortal({ company, isAdministrator = false, accessKey, in
           {ready && actions.map((action) => (
             <article key={action.id}>
               <div><code>{action.folio}</code><h4>{action.title}</h4><button className="button button-secondary portal-report-link" type="button" onClick={() => setSelectedActionId(action.id)}><FileText size={15} /> Ver información compartida</button></div>
-              <dl><div><dt>Avance</dt><dd>{action.progress}%</dd></div><div><dt>Vencimiento</dt><dd>{formatDate(action.dueDate)}</dd></div></dl>
+              <dl><div><dt>Avance</dt><dd>{planProgressLabel(action.planProgress)}</dd></div><div><dt>Vencimiento</dt><dd>{formatDate(action.dueDate)}</dd></div></dl>
               <span className="quality-state warning">{action.status}</span>
             </article>
           ))}

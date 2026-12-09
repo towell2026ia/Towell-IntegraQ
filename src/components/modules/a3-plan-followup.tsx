@@ -1,4 +1,6 @@
 "use client";
+import { planProgressLabel } from "@/lib/root2cause/plan-progress";
+
 import { useEffect, useMemo, useState } from "react";
 import { CalendarClock, CheckCircle2, CircleDot, Clock, MoreHorizontal, Search } from "lucide-react";
 import type { CorrectiveAction } from "@/lib/types";
@@ -136,7 +138,7 @@ function PlanProgress({plan,action,write,quality,openReport,sync,overdue,onUpdat
     <h3>{plan.description}</h3><dl className={styles.details}>
       <div><dt>Responsable</dt><dd>{plan.owner_name || "Sin asignar"}</dd></div><div><dt>Compromiso</dt><dd>{plan.due_date || "Sin fecha"}</dd></div>
       <div><dt>Avance</dt><dd>{plan.note || "Sin registrar"}</dd></div><div><dt>Eficacia</dt><dd>{plan.effectiveness==="effective"?"Verificada":plan.effectiveness==="ineffective"?"Insuficiente":"Pendiente"} {plan.review_note}</dd></div>
-      <div><dt>Redbooth</dt><dd>{action?.redboothUrl ? "Avance del plan: "+action.progress+"%" : ROOT2CAUSE_REDBOOTH_ENABLED ? sync?.label ?? "Sin verificar" : "En espera"}</dd></div></dl>
+      <div><dt>Redbooth</dt><dd>{action?.planProgress ? planProgressLabel(action.planProgress) : action?.redboothUrl ? "Avance del plan: "+action.progress+"%" : ROOT2CAUSE_REDBOOTH_ENABLED ? sync?.label ?? "Sin verificar" : "En espera"}</dd></div></dl>
     <div className={styles.controls}>
       {openReport && <button className="button button-secondary" type="button" onClick={openReport}>Ver expediente A3</button>}
       {write && !closed && <button className="button button-primary" type="button" disabled={busy} onClick={()=>show("progress")}>Registrar avance</button>}

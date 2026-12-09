@@ -1,4 +1,5 @@
 "use client";
+import { planProgressLabel } from "@/lib/root2cause/plan-progress";
 
 import { ArrowLeft, Download, FileText } from "lucide-react";
 import {type ReactNode} from "react";
@@ -99,7 +100,7 @@ export function A3ActionReport({
           <div><small>Acción</small><strong>{action.title}</strong></div>
           <div><small>Proceso</small><strong>{action.area}</strong></div>
           <div><small>Responsable</small><strong>{action.owner}</strong></div>
-          <div><small>Avance</small><strong>{action.progress}%</strong>{analysis && !action.redboothUrl && <small>Pendiente de vincular</small>}{action.progressUnavailable && <small role="status">No se pudo actualizar</small>}</div>
+          <div><small>Avance</small><strong>{action.planProgress ? planProgressLabel(action.planProgress) : action.progress+"%"}</strong>{action.progressUnavailable && !action.planProgress?.unavailable && <small role="status">No se pudo actualizar</small>}</div>
         </div>
 
         <ReportSection number="1" title="Apertura y descripción del problema">

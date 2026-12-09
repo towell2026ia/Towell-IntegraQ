@@ -1,4 +1,6 @@
 "use client";
+import { planProgressLabel, unlinkedProgress } from "@/lib/root2cause/plan-progress";
+
 import "./corrective-actions.css";
 import { A3PortalPublication } from "./a3-portal-publication";
 import { A3PlanFollowup } from "./a3-plan-followup";
@@ -277,6 +279,7 @@ export function CorrectiveActionsModule({
       createdAt: today,
       status: "action_plan",
       progress: 0,
+      planProgress: unlinkedProgress,
       evidenceCount: 0,
       rootCause: values.a3.rootCause,
       ownerId: values.ownerId,
@@ -478,7 +481,7 @@ export function CorrectiveActionsModule({
                   <td data-label="Responsable">{action.owner}</td>
                   <td data-label="Compromiso">{formatDate(action.dueDate)}</td>
                   <td data-label="Estado"><span className={"status-badge " + (overdue ? "status-danger" : "status-" + action.status)}>{overdue ? "Vencida" : getCorrectiveActionLabel(action.status)}</span></td>
-                  <td data-label="Avance">{action.progress}%{action.a3 && !action.redboothUrl && <small> · Pendiente de vincular</small>}{action.progressUnavailable && <small> · No se pudo actualizar</small>}</td>
+                  <td data-label="Avance">{action.planProgress ? planProgressLabel(action.planProgress) : action.progress+"%"}{action.progressUnavailable && !action.planProgress?.unavailable && <small> · No se pudo actualizar</small>}</td>
                   <td><div className="corrective-row-actions">
                     <button className="button button-secondary" type="button" aria-label={"Abrir " + action.folio} onClick={() => {setSelectedId(action.id); setRegistryView("report");}}>Abrir</button>
                     {hardDeleteEnabled && hasHardDeletePermission && <button className="icon-button danger" type="button" title="Eliminar definitivamente" aria-label={"Eliminar definitivamente " + action.folio} onClick={() => requestHardDelete(action)}><Trash2 size={16}/></button>}

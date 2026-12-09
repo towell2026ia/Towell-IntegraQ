@@ -46,6 +46,7 @@ export function mapStoredAction(row: Record<string, unknown>): CorrectiveAction 
     aiDraft: a3Row?.ai_draft as CorrectiveAction["aiDraft"] ?? undefined,
     createdAt: String(row.created_at).slice(0, 10), dueDate: String(row.due_date),
     status: row.status as CorrectiveAction["status"], progress: Number(row.progress ?? 0),
+    planProgress: row.planProgress as CorrectiveAction["planProgress"],
     redboothUrl: typeof row.redboothUrl === 'string' ? row.redboothUrl : undefined,
     evidenceCount: plans.filter(plan => plan.evidence_file_id).length,
     rootCause: row.root_cause ? String(row.root_cause) : undefined,

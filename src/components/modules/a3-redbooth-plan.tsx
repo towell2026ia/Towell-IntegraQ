@@ -57,7 +57,7 @@ export function A3RedboothPlan({
   );
 
   useEffect(() => {
-    if (!action.redboothUrl) return;
+    if (!action.redboothUrl || !administer) return;
     const controller = new AbortController();
     let loading = false;
     async function refresh() {
@@ -90,6 +90,7 @@ export function A3RedboothPlan({
         setPending(result.pending===true);
         notify.current({
           progress: result.progress,
+          planProgress: result.planProgress,
           progressUnavailable: false,
           progressExpired: false,
         });
@@ -158,6 +159,7 @@ export function A3RedboothPlan({
         notify.current({
           redboothUrl: url,
           progress: result.progress,
+          planProgress: result.planProgress,
           progressUnavailable: false,
         });
         setPending(result.pending===true);

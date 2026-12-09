@@ -19,13 +19,13 @@ export async function POST(request:Request) {
       const body=await request.json().catch(()=>null);
       if(!body||typeof body!=="object")throw new ConnectionError("Solicitud inválida.",400);
       const {caseOperation}=await import("@/lib/root2cause/redbooth-case");
-      const access=await accessForDiscovery(origin,owner);
+      const getAccess=()=>accessForDiscovery(origin,owner);
       const prepare=async()=>{
         const {POST:preparePdf}=await import("@/app/api/root2cause/published-actions/[actionId]/pdf/route");
         const pdf=await preparePdf(request,{params:Promise.resolve({actionId:body.actionId})});
         if(!pdf.ok)throw new ConnectionError("No se pudo preparar el PDF oficial.",pdf.status);
       };
-      const result=await caseOperation(op,body,owner,access,origin,prepare);
+      const result=await caseOperation(op,body,owner,getAccess,origin,prepare);
       return NextResponse.json(result,{headers});
     }
     if(op!=="discover") throw new ConnectionError("Operación no disponible.",400);

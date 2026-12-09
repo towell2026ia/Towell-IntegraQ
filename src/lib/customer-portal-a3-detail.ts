@@ -1,3 +1,5 @@
+import { readPlanProgress } from "./root2cause/redbooth-progress";
+import { unlinkedProgress } from "./root2cause/plan-progress";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { certificationUuid } from "@/lib/customer-certifications";
 import type { A3Reader } from "@/lib/customer-portal-actions-reader";
@@ -86,7 +88,7 @@ export async function readPortalA3(actor: A3Reader, actionId: string, fileId?: s
   if (!certificationUuid.test(actionId) || (fileId !== undefined && !certificationUuid.test(fileId))) return missing();
   const db = createAdminClient();
   const result = await db.from("corrective_actions")
-    .select("id,organization_id,external_organization_id,source,portal_visible,deleted_at,folio,title,problem,area,status,progress,due_date,root_cause,corrective_action_a3(root_cause,event_type,non_detection_cause,root_cause_whys,non_detection_whys,five_w_two_h,workflow_metadata),corrective_action_plans(id,corrective_action_id,description,status,due_date,evidence_file_id)")
+    .select("id,organization_id,external_organization_id,source,portal_visible,deleted_at,folio,title,problem,area,status,due_date,root_cause,corrective_action_a3(root_cause,event_type,non_detection_cause,root_cause_whys,non_detection_whys,five_w_two_h,workflow_metadata),corrective_action_plans(id,corrective_action_id,description,status,due_date,evidence_file_id)")
     .eq("id",actionId).eq("organization_id",actor.workspaceId).eq("external_organization_id",actor.companyId)
     .eq("source","customer").eq("portal_visible",true).is("deleted_at",null).maybeSingle();
   if (result.error) return unavailable();
@@ -138,7 +140,9 @@ export async function readPortalA3(actor: A3Reader, actionId: string, fileId?: s
     return typeof value === "string" && value.trim() ? [{label,value}] : [];
   });
   const answers = (value: unknown) => Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string" && Boolean(entry.trim())) : [];
-  return Response.json({ characterization, causeAnalysis: answers(detail?.root_cause_whys), detectionAnalysis: answers(detail?.non_detection_whys), folio:row.folio,title:row.title,problem:row.problem,area:row.area,status:row.status,progress:row.progress,dueDate:row.due_date,
+  const readings = await readPlanProgress(actor.workspaceId,[actionId]);
+  const planProgress = readings.get(actionId) ?? unlinkedProgress;
+  return Response.json({ characterization, causeAnalysis: answers(detail?.root_cause_whys), detectionAnalysis: answers(detail?.non_detection_whys), folio:row.folio,title:row.title,problem:row.problem,area:row.area,status:row.status,progress:planProgress.value,planProgress,dueDate:row.due_date,
     eventType:detail?.event_type,rootCause:detail?.root_cause || row.root_cause,nonDetection:detail?.non_detection_cause,
     plans:plans.map(plan=>({id:plan.id,description:plan.description,status:plan.status,dueDate:plan.due_date})),
     evidence:[...files.values()].map(file=>({id:file.id,name:file.original_name}))},{headers});

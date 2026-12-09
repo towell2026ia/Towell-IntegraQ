@@ -1,3 +1,5 @@
+import {readPlanProgress} from "@/lib/root2cause/redbooth-progress";
+import {unlinkedProgress} from "@/lib/root2cause/plan-progress";
 import type { CorrectiveActionStatus } from "@/lib/types";
 import {orderedA3Plans} from "@/lib/corrective-action-query";
 import { createHash, randomUUID } from "node:crypto";
@@ -98,17 +100,9 @@ async function currentPdf(scope: Exclude<AuthorizedAction,{error:NextResponse}>,
     nonDetectionCause: analysisRow?.non_detection_cause, rootCause: analysisRow?.root_cause,
     nonDetectionWhys: analysisRow?.non_detection_whys, rootCauseWhys: analysisRow?.root_cause_whys,
   } as Record<string, unknown>;
-  const {delivery,refreshProgress}=await import("@/lib/root2cause/redbooth-progress");
-  const link=await delivery(organizationId,actionId);
-  let progress=link?.progress??0;
-  if(link && session.authUserId && isAdministrator(session) && canPerformModuleAction(session,"corrective-actions","update")){
-    try {
-      const {accessForDiscovery,connectionOrigin}=await import("@/lib/root2cause/redbooth-mcp-auth");
-      const access=await accessForDiscovery(connectionOrigin(request),organizationId+":"+session.authUserId);
-      progress=(await refreshProgress(link,access)).progress;
-    } catch { /* An unavailable provider never invalidates the last verified reading. */ }
-  }
-  const pdf = buildRootCauseOfficialPdf({ folio: String(action.folio), actionTitle: action.title, status:action.status, progress, title: String(workflow.descriptiveTitle ?? action.title), problem: String(action.problem), source: String(action.source),
+  const readings=await readPlanProgress(organizationId,[actionId]);
+  const planProgress=readings.get(actionId) ?? unlinkedProgress;
+  const pdf = buildRootCauseOfficialPdf({ folio: String(action.folio), actionTitle: action.title, status:action.status, planProgress, title: String(workflow.descriptiveTitle ?? action.title), problem: String(action.problem), source: String(action.source),
     severity: String(action.severity), area: String(action.area ?? ""), process: String(processResult.data?.name ?? ""), owner: String(action.owner_name ?? ""), reportDate: String(action.created_at ?? ""),
     dueDate: String(action.due_date ?? ""), customer: String(customerResult.data?.name ?? ""), externalReference: String(action.external_reference ?? ""),
     analysis: { ...a3, ...(workflow as Record<string, unknown>), eventType: analysisRow?.event_type }, plans:orderedA3Plans(plans,workflow.planOrder) });
