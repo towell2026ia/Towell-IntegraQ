@@ -10,7 +10,7 @@ export function FormCapture({form,draft,storageKey,onClose,onSaved}: {
 }) {
   const key = storageKey + ".capture." + form.id + "." + (draft?.id ?? "new");
   const [entry,setEntry] = useState(() => {
-    const initial = { id:draft?.id ?? crypto.randomUUID(), values:draft?.values ?? {}, revision:draft?.updatedAt ?? null,
+    const initial = { id:draft?.id ?? crypto.randomUUID(), attempted:false, values:draft?.values ?? {}, revision:draft?.updatedAt ?? null,
       fields:draft?.fields ?? form.captureFields ?? [], version:draft?.version ?? form.captureVersion! };
     try {
       const raw = sessionStorage.getItem(key);
@@ -31,7 +31,8 @@ export function FormCapture({form,draft,storageKey,onClose,onSaved}: {
     if (busy) return;
     setBusy(true);
     try {
-      const saved = await saveCapture(op,form.id,{recordId:entry.id,version:entry.version,values:entry.values,revision:entry.revision});
+      setEntry(current => ({...current, attempted:true}));
+      const saved = await saveCapture(op,form.id,{recordId:entry.id,version:entry.version,values:entry.values,revision:entry.revision},entry.attempted);
       await onSaved(saved);
       try { sessionStorage.removeItem(key); } catch { /* Server confirmation is authoritative. */ }
       onClose();

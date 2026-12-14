@@ -23,7 +23,7 @@ import { useMemo, useState } from "react";
 
 import { FormCapture } from "./form-capture";
 import type { StudioControls } from "./live-forms-module";
-import { saveCapture, type StructureOperation } from "@/lib/forms-studio";
+import { conflictNotice, FormsError, readStudioForm, saveCapture, type StructureOperation } from "@/lib/forms-studio";
 import { FormIntelligenceDashboard } from "@/components/modules/form-intelligence-dashboard";
 import { processCatalog } from "@/lib/configuration-data";
 import {
@@ -83,6 +83,8 @@ export function FormsModule({
   );
   const [capture,setCapture] = useState<AppFormRecord | "new" | null>(null);
   const [notice, setNotice] = useState("");
+  const [comparison, setComparison] = useState<AppFormDefinition | null>(null);
+  const [checking, setChecking] = useState(false);
 
   const filteredForms = useMemo(() => {
     const normalized = query.trim().toLocaleLowerCase("es-MX");
@@ -104,6 +106,9 @@ export function FormsModule({
   );
 
   const access = selectedForm?.access;
+  const conflict = !!selectedForm && !!studio?.conflict(selectedForm.id);
+  const reviewing = comparison?.id === selectedForm?.id && !!comparison;
+  const saveBlocked = conflict || checking || reviewing || !!studio?.busy;
   const canRead = !studio || !!access?.read;
   const canDesign = !studio || !!access?.design;
   const canConfigure = !studio || !!access?.configure;
@@ -120,8 +125,40 @@ export function FormsModule({
       setNotice(message);
       if (op === "dashboard") setConfigurationOpen(false);
     } catch (e) {
+      if (e instanceof FormsError && e.conflict) {
+        setNotice("");
+        return;
+      }
       setNotice("Cambios pendientes de guardar. " + (e instanceof Error ? e.message : "No se pudo confirmar el guardado."));
     }
+  }
+
+  async function consultCurrent() {
+    if (!selectedForm || !studio) return;
+    setChecking(true);
+    setNotice("");
+    try {
+      const latest = await readStudioForm(selectedForm.id);
+      if (!latest?.registrationNumber || !(latest.access?.design || latest.access?.configure)) {
+        setNotice("La versión vigente ya no está disponible para edición.");
+        return;
+      }
+      setComparison(latest);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "No se pudo consultar la versión vigente.");
+    } finally {
+      setChecking(false);
+    }
+  }
+
+  function applyReview(reviewed: AppFormDefinition) {
+    if (!studio || !comparison) return;
+    studio.reconcile(comparison, reviewed);
+    setAgentInstruction(reviewed.dashboard.objective);
+    setCategoryFieldId(reviewed.dashboard.categoryField);
+    setMetricFieldId(reviewed.dashboard.metricField ?? "");
+    setNotice(reviewed === comparison ? "Versión vigente recuperada." : "Cambios pendientes de guardar");
+    setComparison(null);
   }
   async function removeDraft(draft: AppFormRecord) {
     if (!studio || !selectedForm || !window.confirm("¿Eliminar este borrador de respuesta?")) return;
@@ -237,6 +274,7 @@ export function FormsModule({
   function selectForm(formId: string) {
     const target = forms.find((form) => form.id === formId);
     setSelectedId(formId);
+    setComparison(null);
     setCapture(null);
     setView("dashboard");
     setConfigurationOpen(false);
@@ -269,7 +307,7 @@ export function FormsModule({
           {documentAdministrator && canCreate ? <button className="button button-secondary" type="button" onClick={() => setImportOpen(true)}>
             <Upload size={16} /> Importar con IA
           </button> : null}
-          {canCreate && <button className="button button-primary" type="button" onClick={() => setCreateOpen(true)}>
+          {canCreate && <button className="button button-primary" type="button" disabled={studio?.busy || checking} onClick={() => setCreateOpen(true)}>
             <Plus size={16} /> Nuevo formulario
           </button>}
         </div>
@@ -301,6 +339,7 @@ export function FormsModule({
                 <button
                   className={form.id === selectedForm?.id ? "selected" : ""}
                   key={form.id}
+                  disabled={studio?.busy || checking}
                   type="button"
                   onClick={() => selectForm(form.id)}
                 >
@@ -340,10 +379,14 @@ export function FormsModule({
                 </button>}
               </nav>
 
-              {(notice || studio?.dirty(selectedForm.id)) && <div role="status" className="forms-save-notice">{notice}{studio?.dirty(selectedForm.id) && !notice.startsWith("Cambios pendientes") && notice !== "Guardando…" ? " Cambios pendientes de guardar" : ""}</div>}
-              {studio && studio.dirty(selectedForm.id) && selectedForm.revision && <button type="button" className="button button-secondary" onClick={() => {
-                if (window.confirm("¿Descartar la edición local y consultar la versión guardada?")) void studio.refresh(selectedForm.id,true).then(() => setNotice("Versión recuperada.")).catch(() => setNotice("Cambios pendientes de guardar. No se pudo consultar la versión."));
-              }}>Recuperar versión guardada</button>}
+              {conflict && <div role="alert" className="forms-save-notice">{conflictNotice}</div>}
+              {(notice || (!conflict && studio?.dirty(selectedForm.id))) && <div role="status" className="forms-save-notice">{notice}{!conflict && studio?.dirty(selectedForm.id) && !notice.startsWith("Cambios pendientes") && notice !== "Guardando…" ? " Cambios pendientes de guardar" : ""}</div>}
+              {studio && !reviewing && (conflict || (studio.dirty(selectedForm.id) && selectedForm.revision)) &&
+                <button type="button" className="button button-secondary" disabled={checking || studio.busy} onClick={consultCurrent}>
+                  {checking ? "Consultando…" : "Consultar versión vigente"}
+                </button>}
+              {reviewing && comparison && <FormRevisionReview local={selectedForm} latest={comparison}
+                onApply={applyReview} onClose={() => setComparison(null)} />}
               {studio && access?.capture && <div className="forms-toolbar-actions">
                 <button type="button" className="button button-secondary" onClick={() => setCapture("new")}>Capturar respuesta</button>
                 {selectedForm.drafts?.map(draft => <span key={draft.id}>
@@ -351,7 +394,7 @@ export function FormsModule({
                   {access.removeDraft && <button type="button" className="icon-button" aria-label="Eliminar borrador de respuesta" onClick={() => void removeDraft(draft)}><Trash2 size={15}/></button>}
                 </span>)}
               </div>}
-              {studio && access?.remove && <button type="button" className="button button-secondary" onClick={() => {
+              {studio && access?.remove && <button type="button" disabled={saveBlocked} className="button button-secondary" onClick={() => {
                 if(window.confirm("¿Eliminar este borrador de formulario?")) void commit(selectedForm,"retire","Borrador eliminado.");
               }}>Eliminar borrador de formulario</button>}
               {capture && studio && access?.capture && <FormCapture key={selectedForm.id + (capture === "new" ? "new" : capture.id)}
@@ -401,7 +444,7 @@ export function FormsModule({
                       </div>
                       <footer>
                         <span>Versión actual: {selectedForm.dashboard.version}</span>
-                        <button className="button button-primary" type="button" onClick={generateDashboard} disabled={!categoryFieldId || studio?.busy}>
+                        <button className="button button-primary" type="button" onClick={generateDashboard} disabled={!categoryFieldId || saveBlocked}>
                           <Bot size={16} /> Generar dashboard
                         </button>
                       </footer>
@@ -413,7 +456,8 @@ export function FormsModule({
               ) : null}
 
               {visibleView === "structure" && (canRead || canDesign) ? (
-                <fieldset style={{ display: "contents" }} disabled={!canDesign || studio?.busy}><FormStructureEditor
+                <fieldset style={{ display: "contents" }} disabled={!canDesign || studio?.busy || reviewing || checking}><FormStructureEditor
+                  saveBlocked={saveBlocked}
                   lockedIdentity={!!studio && !!selectedForm.revision} canApprove={!studio || !!access?.approve} processes={selectedForm.revision ? [{id:selectedForm.processId,name:selectedForm.processName ?? selectedProcess?.name ?? selectedForm.processId}] : allowedProcesses}
                   form={selectedForm}
                   onAddField={addField}
@@ -455,7 +499,77 @@ export function FormsModule({
   );
 }
 
+function fieldDescription(field?: AppFormField) {
+  if (!field) return "Campo ausente";
+  return [field.label, fieldTypeLabels[field.type], field.required ? "Obligatorio" : "Opcional",
+    field.unit, field.options?.join(", ")].filter(Boolean).join(" · ");
+}
+
+function FormRevisionReview({local, latest, onApply, onClose}: {
+  local: AppFormDefinition;
+  latest: AppFormDefinition;
+  onApply: (form: AppFormDefinition) => void;
+  onClose: () => void;
+}) {
+  const [choices, setChoices] = useState<Record<string, "mine" | "current">>({});
+  const saved = new Map(latest.fields.map(field => [field.id,field]));
+  const edited = new Map(local.fields.map(field => [field.id,field]));
+  const ids = [...new Set([...saved.keys(), ...edited.keys()])];
+  const changes = [
+    { key:"name", label:"Nombre", mine:local.name, current:latest.name },
+    { key:"status", label:"Estado", mine:local.status, current:latest.status },
+    ...ids.map((id,index) => ({
+      key:"field-"+id, label:"Campo "+(index+1),
+      mine:fieldDescription(edited.get(id)), current:fieldDescription(saved.get(id)),
+    })),
+  ];
+  if (latest.access?.configure) {
+    const describe = (form: AppFormDefinition) => {
+      const dash = form.dashboard;
+      const label = (id?: string) => form.fields.find(field => field.id === id)?.label;
+      return [dash.objective,label(dash.categoryField),label(dash.metricField)].filter(Boolean).join(" · ");
+    };
+    changes.push({key:"dashboard",label:"Dashboard",mine:describe(local),current:describe(latest)});
+  }
+  const differences = changes.filter(change => change.mine !== change.current);
+  const keep = (key: string) => choices[key] === "mine";
+  const fields = ids.map(id => (keep("field-"+id) ? edited : saved).get(id))
+    .filter((field): field is AppFormField => Boolean(field));
+  const keepLocal = differences.some(change => keep(change.key));
+  function apply() {
+    if (!keepLocal) return onApply(latest);
+    onApply({...latest, fields, name:keep("name") ? local.name : latest.name,
+      status:keep("status") ? local.status : latest.status,
+      dashboard:keep("dashboard") ? local.dashboard : latest.dashboard});
+  }
+  return <section className="forms-history-view" aria-label="Comparar versiones">
+    <div className="forms-view-toolbar"><div>
+      <small>Versión vigente · {latest.version}</small>
+      <strong>{differences.length ? "Elige qué valor conservar en cada cambio." : "La versión vigente coincide con tus datos."}</strong>
+    </div></div>
+    {differences.length > 0 && <div className="form-data-table-wrap"><table className="form-data-table">
+      <thead><tr><th>Dato</th><th>Versión vigente</th><th>Mis cambios</th></tr></thead>
+      <tbody>{differences.map(row => <tr key={row.key}>
+        <th scope="row">{row.label}</th>
+        {(["current","mine"] as const).map(side => <td key={side}><label>
+          <input type="radio" name={row.key} checked={choices[row.key] === side}
+            aria-label={row.label + (side === "mine" ? " · Mis cambios" : " · Versión vigente")}
+            onChange={() => setChoices(old => ({...old,[row.key]:side}))} /> {row[side]}
+        </label></td>)}
+      </tr>)}</tbody>
+    </table></div>}
+    <footer className="form-create-actions">
+      <button type="button" className="button button-secondary" onClick={onClose}>Volver sin aplicar</button>
+      <button type="button" className="button button-primary" onClick={apply}
+        disabled={!fields.length || differences.some(row => !choices[row.key])}>
+        {keepLocal ? "Aplicar selección al borrador" : "Usar versión vigente"}
+      </button>
+    </footer>
+  </section>;
+}
+
 function FormStructureEditor({
+  saveBlocked,
   form,
   onAddField,
   onRemoveField,
@@ -463,7 +577,7 @@ function FormStructureEditor({
   onUpdateField,
   onUpdateForm, lockedIdentity, canApprove, processes,
 }: {
-  lockedIdentity: boolean; canApprove: boolean; processes: {id:string;name:string}[];
+  saveBlocked: boolean; lockedIdentity: boolean; canApprove: boolean; processes: {id:string;name:string}[];
   form: AppFormDefinition;
   onAddField: () => void;
   onRemoveField?: (fieldId: string) => void;
@@ -477,7 +591,7 @@ function FormStructureEditor({
         <div><small>Definición</small><strong>Estructura del formulario</strong></div>
         <div className="forms-toolbar-actions">
           <button className="button button-secondary" type="button" onClick={onAddField}><Plus size={16} /> Campo</button>
-          <button className="button button-primary" type="button" onClick={onSave}><Save size={16} /> Guardar versión</button>
+          <button className="button button-primary" type="button" disabled={saveBlocked} onClick={onSave}><Save size={16} /> Guardar versión</button>
         </div>
       </div>
 

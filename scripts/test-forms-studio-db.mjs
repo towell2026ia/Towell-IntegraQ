@@ -7,12 +7,13 @@ import { readFileSync,readdirSync } from "node:fs";
 const migrations="supabase/migrations/";
 const original=readFileSync(migrations+"202608230003_documents_forms_indicators_risks.sql","utf8");
 const migration=readFileSync(migrations+readdirSync(migrations).find(name=>name.endsWith("_forms_studio_persistence.sql")),"utf8");
+const conflicts=readFileSync(migrations+readdirSync(migrations).find(name=>name.endsWith("_forms_studio_conflict.sql")),"utf8");
 const admin=randomUUID(), editor=randomUUID(), reader=randomUUID(), capturer=randomUUID(), foreign=randomUUID();
 const org=randomUUID(), org2=randomUUID(), fid=randomUUID();
 const quote=value=>"'"+String(value).replaceAll("'","''")+"'";
 async function execute(sql) {
   return await new Promise((resolve,reject)=>{
-    const child=spawn("psql",["-X","-qAt","-v","ON_ERROR_STOP=1"],{stdio:["pipe","pipe","pipe"]});
+    const child=spawn("psql",["-X","-qAt","-v","ON_ERROR_STOP=1","-v","VERBOSITY=verbose"],{stdio:["pipe","pipe","pipe"]});
     let result="",error="";
     child.stdout.on("data",s=>{result+=s;}); child.stderr.on("data",s=>{error+=s;});
     child.on("error",reject);child.on("close",code=>code ? reject(new Error(error)) : resolve(result.trim()));child.stdin.end(sql);
@@ -50,7 +51,8 @@ insert into acl_process values ('${editor}','P-01'),('${reader}','P-01'),('${cap
 insert into user_module_action_permissions values ('${editor}','forms','update'),('${editor}','forms','view'),('${reader}','forms','view'),('${capturer}','forms','create'),('${foreign}','forms','view');
 insert into form_definitions(registration_number,name,process_id,status,created_by) values('SYS-METROLOGY-WORKSPACE','Metrología','P-08','active','${admin}');
 insert into form_records(form_id,record_number,created_by,values) select id,'METROLOGY-WORKSPACE','${admin}','{"original":true}' from form_definitions;
-${migration}`);
+${migration}
+${conflicts}`);
 function session(user,sql) { return execute("set test.subject="+quote(user)+"; set role authenticated; "+sql); }
 async function read(user,id=null,record=null) {
   const result=await session(user,"select iq_forms_read("+[id,record].map(x=>x?quote(x):"null").join(",")+")");
@@ -88,7 +90,9 @@ await assert.rejects(write(capturer,"submit",fid,{...start,revision:persisted.up
 assert.equal((await read(capturer,fid,rid)).status,"Borrador");
 const operation={...definition,fields:[{id:"comment",label:"Nota",type:"text",required:false}],status:"Activo",revision:active.revision,operationId:randomUUID()};
 await write(admin,"structure",fid,operation);
-await assert.rejects(write(editor,"structure",fid,{...definition,revision:active.revision,operationId:randomUUID()}),/Otra sesión/);
+assert.equal((await form(admin)).lastOperationId,operation.operationId);
+assert.equal((await form(reader)).lastOperationId,null);
+await assert.rejects(write(editor,"structure",fid,{...definition,revision:active.revision,operationId:randomUUID()}),/PT409:.*Otra sesión/);
 const submission={...start,revision:persisted.updatedAt,values:{amount:12}};
 await Promise.all([write(capturer,"submit",fid,submission),write(capturer,"submit",fid,submission)]);
 const confirmed=await read(capturer,fid,rid);assert.equal(confirmed.number,"CAP-F-TEST-000001");assert.equal(confirmed.status,"Registrado");assert.equal(confirmed.values,undefined);
