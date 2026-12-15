@@ -9,6 +9,7 @@ const original=readFileSync(migrations+"202608230003_documents_forms_indicators_
 const migration=readFileSync(migrations+readdirSync(migrations).find(name=>name.endsWith("_forms_studio_persistence.sql")),"utf8");
 const conflicts=readFileSync(migrations+readdirSync(migrations).find(name=>name.endsWith("_forms_studio_conflict.sql")),"utf8");
 const guestMigration=readFileSync(migrations+readdirSync(migrations).find(name=>name.endsWith("_forms_guest_capture.sql")),"utf8");
+const dependencies=readFileSync(migrations+readdirSync(migrations).find(name=>name.endsWith("_forms_dashboard_dependencies.sql")),"utf8").replaceAll("\r","");
 const admin=randomUUID(), editor=randomUUID(), reader=randomUUID(), capturer=randomUUID(), foreign=randomUUID();
 const org=randomUUID(), org2=randomUUID(), fid=randomUUID();
 const quote=value=>"'"+String(value).replaceAll("'","''")+"'";
@@ -55,7 +56,8 @@ insert into form_definitions(registration_number,name,process_id,status,created_
 insert into form_records(form_id,record_number,created_by,values) select id,'METROLOGY-WORKSPACE','${admin}','{"original":true}' from form_definitions;
 ${migration}
 ${conflicts}
-${guestMigration}`);
+${guestMigration}
+${dependencies}`);
 function session(user,sql) { return execute("set test.subject="+quote(user)+"; set role authenticated; "+sql); }
 async function read(user,id=null,record=null) {
   const result=await session(user,"select iq_forms_read("+[id,record].map(x=>x?quote(x):"null").join(",")+")");
@@ -82,7 +84,7 @@ await assert.rejects(write(reader,"structure",fid,{...definition,operationId:ran
 await assert.rejects(write(editor,"structure",fid,{...definition,status:"Activo",operationId:randomUUID(),revision:draft.revision}));
 await write(admin,"structure",fid,{...definition,status:"Activo",revision:draft.revision,operationId:randomUUID()});
 const beforeDashboard=await form(admin);
-const changedDashboard={...beforeDashboard.dashboard,objective:"Criterio de aceptación"};
+const changedDashboard={...beforeDashboard.dashboard,objective:"Criterio de aceptación",metricField:"amount",insights:[{id:"peso",fieldId:"amount",label:"Peso",kind:"sum"}]};
 await assert.rejects(write(editor,"dashboard",fid,{revision:beforeDashboard.revision,dashboard:changedDashboard,operationId:randomUUID()}));
 await write(admin,"dashboard",fid,{revision:beforeDashboard.revision,dashboard:changedDashboard,operationId:randomUUID()});
 assert.equal((await form(reader)).dashboard.objective,changedDashboard.objective);
@@ -97,6 +99,9 @@ assert.equal((await read(capturer,fid,rid)).status,"Borrador");
 const operation={...definition,fields:[{id:"comment",label:"Nota",type:"text",required:false}],status:"Activo",revision:active.revision,operationId:randomUUID()};
 await write(admin,"structure",fid,operation);
 assert.equal((await form(admin)).lastOperationId,operation.operationId);
+assert.equal((await form(admin)).dashboard.metricField,"amount");
+assert.equal((await form(admin)).dashboard.calculationFields[0].id,"amount");
+assert.equal((await form(admin)).dashboard.insights[0].id,"peso");
 assert.equal((await form(reader)).lastOperationId,null);
 await assert.rejects(write(editor,"structure",fid,{...definition,revision:active.revision,operationId:randomUUID()}),/PT409:.*Otra sesión/);
 const submission={...start,revision:persisted.updatedAt,values:{amount:12}};
@@ -175,3 +180,32 @@ await share(admin,'disable',fresh.generation);
 assert.equal((await guest(fresh,two,'open')).error,'access');
 assert.equal(await execute("select count(*) from form_records where id="+quote(fourth.id)+" and status='draft' and record_number is null"),"1");
 console.log("PASS guest isolation, duplicate submit, two identical visitors, separate versions, scoped history, renewal and revocation.");
+
+// The largest supported design must also round-trip through guest capture.
+const generatedId=randomUUID();
+const many=Array.from({length:200},(_,i)=>({id:"f_"+i,label:"Lectura "+(i+1),type:"number",required:i===199}));
+const sample={...definition,registrationNumber:"PRUEBA-FOR-03",name:"PRUEBA-FOR-03",fields:many,
+  dashboard:{...seed.dashboard,metricField:"f_199",categoryField:"f_0",insights:[]},operationId:randomUUID()};
+const generated=await write(editor,"structure",generatedId,sample);
+const reopened=(await read(admin,generatedId)).forms[0];
+assert.equal(reopened.fields.length,200);assert.equal(reopened.records.length,0);
+const published=await write(admin,"structure",generatedId,{...sample,status:"Activo",revision:generated.revision,operationId:randomUUID()});
+const access=await share(admin,"enable",null,generatedId);
+const respondent=visitor(), startCapture=await guest(access,respondent,"open");
+assert.deepEqual(startCapture.fields,many);
+const answers=Object.fromEntries(many.map((field,i)=>[field.id,i+1]));
+const send={version:startCapture.version,values:answers,operation:randomUUID()};
+const result=await guest(access,respondent,"submit",send);
+assert.equal(result.operation,send.operation);
+const largeReceipt=await guest(access,respondent,"read");
+assert.equal(largeReceipt.number,"CAP-PRUEBA-FOR-03-000001");
+assert.equal((await guest(access,respondent,"submit",send)).number,largeReceipt.number);
+const revision={...sample,fields:[{...many[199],label:"Última lectura"},...many.slice(0,199)],revision:published.revision,operationId:randomUUID()};
+const staged=await write(admin,"structure",generatedId,revision);
+assert.deepEqual((await guest(access,visitor(),"open")).fields,many);
+await write(admin,"structure",generatedId,{...revision,status:"Activo",operationId:randomUUID(),revision:staged.revision});
+assert.deepEqual((await guest(access,visitor(),"open")).fields,revision.fields);
+const history=(await read(reader,generatedId)).forms[0].records;
+assert.equal(history.length,1);assert.deepEqual(history[0].fields,many);assert.deepEqual(history[0].values,answers);
+await share(admin,"disable",access.generation,generatedId);
+console.log("PASS PRUEBA-FOR-03 200 fields, draft, publication, guest link, unique registration, reorder, new version and history.");

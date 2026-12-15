@@ -19,7 +19,7 @@ import {
   Upload,
   X,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { FormShare } from "./form-share";
 import { FormCapture } from "./form-capture";
@@ -37,7 +37,10 @@ import {
   type AppFormFieldType,
   type AppFormValue,
 } from "@/lib/form-data";
-import type { FormImportDraft } from "@/lib/form-import-data";
+import { canUseAiCapability } from "@/ai/core/permissions";
+import { checkWorkbook, fieldLimit, fileLimit } from "@/lib/form-import-data";
+import { mergeFields, dependencyWarnings } from "@/lib/form-structure-changes";
+import { requestDesign, type DesignDraft, type DesignEdits } from "@/lib/form-design-client";
 import { isAdministrator, type ActiveSession } from "@/lib/session-data";
 
 type FormsView = "dashboard" | "structure" | "history";
@@ -109,7 +112,13 @@ export function FormsModule({
   const access = selectedForm?.access;
   const conflict = !!selectedForm && !!studio?.conflict(selectedForm.id);
   const reviewing = comparison?.id === selectedForm?.id && !!comparison;
-  const saveBlocked = conflict || checking || reviewing || !!studio?.busy;
+  const [designing,setDesigning]=useState(false);
+  const [instruction,setInstruction]=useState("");
+  const running=useRef<AbortController|null>(null);
+  const latestEditor=useRef({forms,onFormsChange});
+  useEffect(()=>{ latestEditor.current={forms,onFormsChange}; },[forms,onFormsChange]);
+  useEffect(()=>()=>running.current?.abort(),[]);
+  const saveBlocked = designing || conflict || checking || reviewing || !!studio?.busy;
   const canRead = !studio || !!access?.read;
   const canDesign = !studio || !!access?.design;
   const canConfigure = !studio || !!access?.configure;
@@ -118,12 +127,59 @@ export function FormsModule({
   const visibleView = view === "dashboard" && !canRead && !canConfigure ? "structure" : view;
   const allowedProcesses = studio ? studio.processes.map(id => ({id,name:studio.processNames[id] ?? id})) : processCatalog;
 
+  const canGenerate=(id:string)=>!!studio && canUseAiCapability({user:session,module:"forms",requiredPermissions:["ai.generate_draft"],record:{processId:id}}).allowed;
+  const aiProcesses=allowedProcesses.filter(p=>canGenerate(p.id));
+  const editable=selectedForm && canDesign && selectedForm.templateId!=="FORM-CA-25" && !["F-CA-25","F-CA-37"].includes(selectedForm.registrationNumber) && canGenerate(selectedForm.processId);
+
+  async function modify(){
+    if(!selectedForm || !editable || !instruction.trim() || saveBlocked || running.current) return;
+    const controller=new AbortController();
+    running.current=controller;
+    setDesigning(true);
+    setNotice("Preparando estructura…");
+    try {
+      const result=await requestDesign<DesignEdits>({mode:"modify",processId:selectedForm.processId,
+        instruction,fields:JSON.stringify(selectedForm.fields),fid:selectedForm.revision?selectedForm.id:""},controller.signal);
+      controller.signal.throwIfAborted();
+      const editor=latestEditor.current;
+      const current=editor.forms.find(f=>f.id===selectedForm.id);
+      if(!current || current.processId!==selectedForm.processId) throw new Error("El proceso cambió. Revisa la solicitud.");
+      const {fields,skipped}=mergeFields(selectedForm.fields,result.fields,current.fields);
+      if(!fields.length || fields.length>fieldLimit) throw new Error("La estructura combinada debe contener entre 1 y 200 campos. Se conservaron las ediciones manuales.");
+      const warnings=[...result.warnings,...dependencyWarnings(current,fields)];
+      if(skipped) warnings.push("Se respetaron los cambios manuales concurrentes. Revisa el conjunto antes de guardar.");
+      const next:AppFormDefinition={...current,status:"Borrador",fields,
+        aiReview:{previous:current.aiReview?{...current.aiReview,previous:undefined}:undefined,before:current.fields,after:fields,changes:skipped?["Se aplicaron únicamente cambios compatibles con tu edición."]:result.changes,
+          warnings,timing:result.timing,wasActive:current.status==="Activo"}};
+      editor.onFormsChange(editor.forms.map(f=>f.id===current.id?next:f));
+      setNotice("Listo para revisar.");
+      if(selectedForm.revision) await studio?.refresh(selectedForm.id).catch(()=>setNotice("No se pudo consultar la revisión actual. Se comprobará al guardar."));
+    } catch(error) {
+      setNotice(controller.signal.aborted?"Operación cancelada.":error instanceof Error?error.message:"No se pudo preparar la estructura.");
+    } finally { running.current=null;setDesigning(false); }
+  }
+  function undo(){
+    const review=selectedForm?.aiReview;
+    if(!review || !studio) return;
+    const restored=mergeFields(review.after,review.before,selectedForm.fields);
+    if(review.newForm && !restored.fields.length && !selectedForm.revision &&
+      review.identity===JSON.stringify([selectedForm.registrationNumber,selectedForm.name,selectedForm.processId])) {
+      studio.forget(selectedForm.id);
+      selectForm(forms.find(f=>f.id!==selectedForm.id)?.id??"");
+      return;
+    }
+    updateSelected(form=>({...form,fields:restored.fields,aiReview:review.previous,
+      status:review.wasActive && form.status==="Borrador"?"Activo":form.status}));
+    setNotice("Propuesta deshecha. Se conservaron las ediciones manuales.");
+  }
+
   async function commit(form: AppFormDefinition, op: StructureOperation, message: string) {
     if (!studio) return;
     setNotice("Guardando…");
     try {
+      const start=performance.now();
       await studio.save(form,op);
-      setNotice(message);
+      setNotice(form.aiReview && op==="structure"?message+" Guardado y lectura en "+Math.round(performance.now()-start)+" ms.":message);
       if (op === "dashboard") setConfigurationOpen(false);
     } catch (e) {
       if (e instanceof FormsError && e.conflict) {
@@ -201,6 +257,12 @@ export function FormsModule({
   }
 
   function saveStructure() {
+    if(selectedForm?.aiReview && !selectedForm.revision && selectedForm.fields.length) {
+      const created={...selectedForm,status:"Borrador" as const};
+      created.dashboard=generateDashboardDefinition(created,"");
+      void commit(created,"structure","Borrador guardado y verificado.");
+      return;
+    }
     if (studio && selectedForm) { void commit(access?.approve ? selectedForm : { ...selectedForm,status:"Borrador" },"structure","Versión guardada y verificada."); return; }
     updateSelected((form) => ({
       ...form,
@@ -215,7 +277,7 @@ export function FormsModule({
 
   function addField() {
     updateSelected((form) => {
-      const ids = new Set(form.fields.map((field) => field.id));
+      const ids = new Set([...form.fields,...(form.dashboard.calculationFields??[]),...form.records.flatMap(r=>r.fields??[])].map((field) => field.id));
       let index = form.fields.length + 1;
       while (ids.has(`campo${index}`)) index += 1;
       return {
@@ -274,6 +336,7 @@ export function FormsModule({
 
   function selectForm(formId: string) {
     const target = forms.find((form) => form.id === formId);
+    setInstruction("");
     setSelectedId(formId);
     setComparison(null);
     setCapture(null);
@@ -287,7 +350,9 @@ export function FormsModule({
 
   function addCreatedForm(form: AppFormDefinition) {
     onFormsChange([...forms, form]);
-    if (studio) void commit(form,"structure","Formulario guardado y verificado.");
+    if (studio && !form.aiReview) void commit(form,"structure","Formulario guardado y verificado.");
+    if(form.aiReview) setNotice("Listo para revisar. Confirma el código, el nombre y el proceso antes de guardar.");
+    setInstruction("");setComparison(null);setCapture(null);setQuery("");
     setSelectedId(form.id);
     setView("structure");
     setAgentInstruction(form.dashboard.objective);
@@ -305,10 +370,10 @@ export function FormsModule({
           <p>Diseño central de formularios, resultados e historial.</p>
         </div>
         <div className="forms-heading-actions">
-          {documentAdministrator && canCreate ? <button className="button button-secondary" type="button" onClick={() => setImportOpen(true)}>
+          {documentAdministrator && aiProcesses.length ? <button disabled={designing || studio?.busy} className="button button-secondary" type="button" onClick={() => setImportOpen(true)}>
             <Upload size={16} /> Importar con IA
           </button> : null}
-          {canCreate && <button className="button button-primary" type="button" disabled={studio?.busy || checking} onClick={() => setCreateOpen(true)}>
+          {canCreate && <button className="button button-primary" type="button" disabled={designing || studio?.busy || checking} onClick={() => setCreateOpen(true)}>
             <Plus size={16} /> Nuevo formulario
           </button>}
         </div>
@@ -340,7 +405,7 @@ export function FormsModule({
                 <button
                   className={form.id === selectedForm?.id ? "selected" : ""}
                   key={form.id}
-                  disabled={studio?.busy || checking}
+                  disabled={designing || studio?.busy || checking}
                   type="button"
                   onClick={() => selectForm(form.id)}
                 >
@@ -383,7 +448,7 @@ export function FormsModule({
               {conflict && <div role="alert" className="forms-save-notice">{conflictNotice}</div>}
               {(notice || (!conflict && studio?.dirty(selectedForm.id))) && <div role="status" className="forms-save-notice">{notice}{!conflict && studio?.dirty(selectedForm.id) && !notice.startsWith("Cambios pendientes") && notice !== "Guardando…" ? " Cambios pendientes de guardar" : ""}</div>}
               {studio && !reviewing && (conflict || (studio.dirty(selectedForm.id) && selectedForm.revision)) &&
-                <button type="button" className="button button-secondary" disabled={checking || studio.busy} onClick={consultCurrent}>
+                <button type="button" className="button button-secondary" disabled={designing || checking || studio.busy} onClick={consultCurrent}>
                   {checking ? "Consultando…" : "Consultar versión vigente"}
                 </button>}
               {reviewing && comparison && <FormRevisionReview local={selectedForm} latest={comparison}
@@ -461,7 +526,19 @@ export function FormsModule({
               ) : null}
 
               {visibleView === "structure" && (canRead || canDesign) ? (
-                <fieldset style={{ display: "contents" }} disabled={!canDesign || studio?.busy || reviewing || checking}><FormStructureEditor
+                <fieldset style={{ display: "contents" }} disabled={!canDesign || studio?.busy || reviewing || checking}>
+                  {editable && <div className="form-agent-studio">
+                    <div className="form-agent-fields"><label className="form-agent-objective"><span>Instrucciones de modificación</span>
+                      <textarea rows={2} maxLength={4000} value={instruction} disabled={designing} onChange={e=>setInstruction(e.target.value)} placeholder="Indica los campos y los cambios que necesitas."/>
+                    </label></div>
+                    <div className="forms-toolbar-actions">
+                      {designing?<button type="button" className="button button-secondary" onClick={()=>running.current?.abort()}>Cancelar</button>:
+                        <button type="button" className="button button-secondary" disabled={saveBlocked||!instruction.trim()} onClick={()=>void modify()}><Bot size={16}/> Modificar con IA</button>}
+                      {selectedForm.aiReview && <button type="button" disabled={saveBlocked} className="button button-secondary" onClick={undo}>Deshacer operación de IA</button>}
+                    </div>
+                    {selectedForm.aiReview && <ReviewMessages form={selectedForm}/>}
+                  </div>}
+                  <FormStructureEditor
                   saveBlocked={saveBlocked}
                   lockedIdentity={!!studio && !!selectedForm.revision} canApprove={!studio || !!access?.approve} processes={selectedForm.revision ? [{id:selectedForm.processId,name:selectedForm.processName ?? selectedProcess?.name ?? selectedForm.processId}] : allowedProcesses}
                   form={selectedForm}
@@ -482,7 +559,7 @@ export function FormsModule({
       </section>
 
       {createOpen && canCreate ? (
-        <CreateFormDialog processes={allowedProcesses}
+        <CreateFormDialog processes={allowedProcesses} aiProcesses={aiProcesses}
           onClose={() => setCreateOpen(false)}
           onCreate={(form) => {
             addCreatedForm(form);
@@ -492,7 +569,7 @@ export function FormsModule({
       ) : null}
 
       {importOpen && documentAdministrator ? (
-        <ImportFormDialog processes={allowedProcesses}
+        <ImportFormDialog processes={aiProcesses}
           onClose={() => setImportOpen(false)}
           onCreate={(form) => {
             addCreatedForm(form);
@@ -536,14 +613,18 @@ function FormRevisionReview({local, latest, onApply, onClose}: {
     };
     changes.push({key:"dashboard",label:"Dashboard",mine:describe(local),current:describe(latest)});
   }
+  const order=(form:AppFormDefinition)=>form.fields.map(f=>f.label).join(" → ");
+  const sharedIds=ids.filter(id=>saved.has(id) && edited.has(id));
+  if(local.fields.filter(f=>sharedIds.includes(f.id)).map(f=>f.id).join(",")!==latest.fields.filter(f=>sharedIds.includes(f.id)).map(f=>f.id).join(",")) changes.push({key:"order",label:"Orden de los campos",mine:order(local),current:order(latest)});
   const differences = changes.filter(change => change.mine !== change.current);
   const keep = (key: string) => choices[key] === "mine";
-  const fields = ids.map(id => (keep("field-"+id) ? edited : saved).get(id))
+  const orderedIds=keep("order")?[...new Set([...edited.keys(),...ids])]:ids;
+  const fields = orderedIds.map(id => (keep("field-"+id) ? edited : saved).get(id))
     .filter((field): field is AppFormField => Boolean(field));
   const keepLocal = differences.some(change => keep(change.key));
   function apply() {
     if (!keepLocal) return onApply(latest);
-    onApply({...latest, fields, name:keep("name") ? local.name : latest.name,
+    onApply({...latest, aiReview:local.aiReview, fields, name:keep("name") ? local.name : latest.name,
       status:keep("status") ? local.status : latest.status,
       dashboard:keep("dashboard") ? local.dashboard : latest.dashboard});
   }
@@ -595,8 +676,8 @@ function FormStructureEditor({
       <div className="forms-view-toolbar">
         <div><small>Definición</small><strong>Estructura del formulario</strong></div>
         <div className="forms-toolbar-actions">
-          <button className="button button-secondary" type="button" onClick={onAddField}><Plus size={16} /> Campo</button>
-          <button className="button button-primary" type="button" disabled={saveBlocked} onClick={onSave}><Save size={16} /> Guardar versión</button>
+          <button className="button button-secondary" type="button" disabled={form.fields.length>=fieldLimit} onClick={onAddField}><Plus size={16} /> Campo</button>
+          <button className="button button-primary" type="button" disabled={saveBlocked || !form.fields.length || !form.name.trim() || !form.registrationNumber.trim()} onClick={onSave}><Save size={16} /> Guardar versión</button>
         </div>
       </div>
 
@@ -614,7 +695,7 @@ function FormStructureEditor({
             <label><span>Etiqueta</span><input value={field.label} onChange={(event) => onUpdateField(field.id, { label: event.target.value })} /></label>
             <label><span>Tipo</span><select value={field.type} onChange={(event) => {
               const type = event.target.value as AppFormFieldType;
-              onUpdateField(field.id, { type, options: type === "select" ? field.options ?? ["Opción 1", "Opción 2"] : undefined, unit: type === "number" ? field.unit : undefined });
+              onUpdateField(field.id, { type, options: type === "select" ? field.options ?? [] : undefined, unit: type === "number" ? field.unit : undefined });
             }}>{Object.entries(fieldTypeLabels).map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label>
             {field.type === "select" ? <label className="forms-field-options"><span>Opciones</span><input value={field.options?.join(", ") ?? ""} onChange={(event) => onUpdateField(field.id, { options: event.target.value.split(",").map((option) => option.trim()).filter(Boolean) })} /></label> : null}
             {field.type === "number" ? <label className="forms-field-unit"><span>Unidad</span><input value={field.unit ?? ""} onChange={(event) => onUpdateField(field.id, { unit: event.target.value })} /></label> : null}
@@ -648,228 +729,134 @@ function FormHistory({ form }: { form: AppFormDefinition }) {
   );
 }
 
-function CreateFormDialog({
-  onClose,
-  onCreate, processes,
-}: {
-  processes: {id:string;name:string}[];
-  onClose: () => void;
-  onCreate: (form: AppFormDefinition) => void;
-}) {
-  const [registrationNumber, setRegistrationNumber] = useState("");
-  const [name, setName] = useState("");
-  const [processId, setProcessId] = useState(processes[0]?.id ?? "");
+type Process={id:string;name:string};
+type DialogProps={processes:Process[];onClose:()=>void;onCreate:(form:AppFormDefinition)=>void};
 
-  return (
-    <div className="form-structure-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-      <form className="form-create-dialog" role="dialog" aria-modal="true" onSubmit={(event) => {
-        event.preventDefault();
-        const createdAt = new Date().toISOString();
-        onCreate(createDraftAppForm({ id: crypto.randomUUID(), registrationNumber, name, processId, createdAt }));
-      }}>
-        <header className="form-structure-dialog-header">
-          <span><FileInput size={18} /></span>
-          <div><small>Alta</small><h4>Nuevo formulario</h4></div>
-          <button className="icon-button" type="button" onClick={onClose} title="Cerrar" aria-label="Cerrar"><X size={17} /></button>
-        </header>
-        <div className="form-create-fields">
-          <label><span>Número de registro</span><input autoFocus value={registrationNumber} onChange={(event) => setRegistrationNumber(event.target.value)} placeholder="F-XX-00" required /></label>
-          <label><span>Nombre</span><input value={name} onChange={(event) => setName(event.target.value)} required /></label>
-          <label><span>Proceso</span><select value={processId} onChange={(event) => setProcessId(event.target.value)}>{processes.map((process) => <option value={process.id} key={process.id}>{process.id} · {process.name}</option>)}</select></label>
-        </div>
-        <footer className="form-create-actions"><button className="button button-secondary" type="button" onClick={onClose}>Cancelar</button><button className="button button-primary" type="submit"><Plus size={16} /> Crear formulario</button></footer>
-      </form>
-    </div>
-  );
+function ReviewMessages({form}:{form:AppFormDefinition}){
+  const review=form.aiReview!;
+  return <div role="status">
+    <small>{review.changes.join(" ")} · Transferencia {review.timing.transfer} ms · Extracción {review.timing.extraction} ms · IA {review.timing.ai} ms</small>
+    {review.warnings.length>0 && <div className="form-import-warnings">{review.warnings.map((warning,i)=><p key={i}>{warning}</p>)}</div>}
+  </div>;
 }
 
-function ImportFormDialog({
-  onClose,
-  onCreate, processes,
-}: {
-  processes: {id:string;name:string}[];
-  onClose: () => void;
-  onCreate: (form: AppFormDefinition) => void;
-}) {
-  const [file, setFile] = useState<File | null>(null);
-  const [draft, setDraft] = useState<FormImportDraft | null>(null);
-  const [processId, setProcessId] = useState(processes[0]?.id ?? "");
-  const [analyzing, setAnalyzing] = useState(false);
-  const [error, setError] = useState("");
-
-  async function analyzeFile() {
-    if (!file) return;
-    setAnalyzing(true);
-    setError("");
+function useGeneration(onCreate:DialogProps["onCreate"]){
+  const running=useRef<AbortController|null>(null);
+  const [stage,setStage]=useState(""),[error,setError]=useState("");
+  useEffect(()=>()=>running.current?.abort(),[]);
+  async function generate(processId:string,source:{file:File;sheet:string;reading:number}|{instruction:string;registrationNumber:string;name:string}){
+    if(running.current) return;
+    const controller=new AbortController();
+    running.current=controller;
+    setStage("Leyendo archivo…");setError("");
     try {
-      const body = new FormData();
-      body.set("file", file);
-      const response = await fetch("/api/ai/form-import", {
-        method: "POST",
-        body,
-      });
-      const payload = (await response.json()) as {
-        draft?: FormImportDraft;
-        error?: string;
-      };
-      if (!response.ok || !payload.draft) {
-        throw new Error(payload.error ?? "No fue posible interpretar el archivo.");
+      const importing="file" in source;
+      const {draft,timing}=await requestDesign<DesignDraft>(importing?{mode:"import",processId,sheet:source.sheet}:
+        {mode:"create",processId,instruction:source.instruction},controller.signal,importing?source.file:undefined,setStage);
+      controller.signal.throwIfAborted();
+      if(importing) timing.extraction+=source.reading;
+      const form=createImportedAppForm({id:crypto.randomUUID(),processId,fields:draft.fields,createdAt:new Date().toISOString(),
+        registrationNumber:importing?draft.registrationNumber:source.registrationNumber,name:importing?draft.name:source.name});
+      const warnings=[...draft.warnings];
+      if(!form.name) warnings.push("Indica el nombre del formulario.");
+      if(!form.registrationNumber) warnings.push("Indica el código del formato.");
+      const summary=(importing?"Se identificaron ":"Se proponen ")+draft.fields.length+" campos"+(draft.sheetName?" en «"+draft.sheetName+"»":"")+".";
+      onCreate({...form,aiReview:{newForm:true,before:[],after:form.fields,wasActive:false,changes:[summary],warnings,timing,
+        identity:JSON.stringify([form.registrationNumber,form.name,processId])}});
+    } catch(e) {setError(controller.signal.aborted?"Operación cancelada.":e instanceof Error?e.message:"No se pudo preparar la estructura.");}
+    finally {running.current=null;setStage("");}
+  }
+  return {generate,stage,error,setError,cancel:()=>running.current?.abort()};
+}
+
+function CreateFormDialog({onCreate,onClose,processes,aiProcesses}:DialogProps & {aiProcesses:Process[]}) {
+  const [registrationNumber,setRegistrationNumber]=useState("");
+  const [name,setName]=useState("");
+  const [processId,setProcessId]=useState(processes[0]?.id??"");
+  const [description,setDescription]=useState("");
+  const [useAI,setUseAI]=useState(false);
+  const {generate,stage,error,cancel}=useGeneration(onCreate);
+  const allowed=aiProcesses.some(p=>p.id===processId);
+  return <div className="form-structure-backdrop" onMouseDown={e=>{if(e.target===e.currentTarget && !stage) onClose();}}>
+    <form className="form-create-dialog" role="dialog" aria-modal="true" onSubmit={e=>{
+      e.preventDefault();
+      if(stage || !name.trim() || !registrationNumber.trim()) return;
+      if(useAI && allowed) void generate(processId,{instruction:description,registrationNumber,name});
+      else onCreate(createDraftAppForm({id:crypto.randomUUID(),registrationNumber,name,processId,createdAt:new Date().toISOString()}));
+    }}>
+      <header className="form-structure-dialog-header">
+        <span><FileInput size={18}/></span><div><small>Alta</small><h4>Nuevo formulario</h4></div>
+        <button className="icon-button" type="button" onClick={stage?cancel:onClose} aria-label="Cerrar"><X size={17}/></button>
+      </header>
+      <div className="form-create-fields">
+        <label><span>Número de registro</span><input autoFocus disabled={!!stage} value={registrationNumber} onChange={e=>setRegistrationNumber(e.target.value)} placeholder="F-XX-00" required /></label>
+        <label><span>Nombre</span><input disabled={!!stage} value={name} onChange={e=>setName(e.target.value)} required /></label>
+        <label><span>Proceso</span><select disabled={!!stage} value={processId} onChange={e=>{setProcessId(e.target.value);if(!aiProcesses.some(p=>p.id===e.target.value))setUseAI(false);}}>{processes.map(p=><option value={p.id} key={p.id}>{p.id} · {p.name}</option>)}</select></label>
+        {allowed && <label><span>Creación</span><select disabled={!!stage} value={useAI?"ai":"manual"} onChange={e=>setUseAI(e.target.value==="ai")}><option value="manual">Manual</option><option value="ai">Crear mediante una descripción con IA</option></select></label>}
+        {allowed && useAI && <label><span>Descripción e instrucciones</span><textarea disabled={!!stage} required maxLength={4000} rows={4} value={description} onChange={e=>setDescription(e.target.value)} placeholder="Describe los campos, tipos, listas y requisitos."/></label>}
+        {error && <div role="alert" className="form-import-error">{error}</div>}
+      </div>
+      <footer className="form-create-actions"><button className="button button-secondary" type="button" onClick={stage?cancel:onClose}>Cancelar</button>
+        <button className="button button-primary" disabled={!!stage || (useAI && !description.trim())} type="submit"><Plus size={16}/>{stage||(useAI?"Crear con IA":"Crear formulario")}</button></footer>
+    </form>
+  </div>;
+}
+
+function ImportFormDialog({onClose,onCreate,processes}:DialogProps) {
+  const [file,setFile]=useState<File|null>(null);
+  const [processId,setProcessId]=useState(processes[0]?.id??"");
+  const [sheets,setSheets]=useState<string[]>([]),[sheet,setSheet]=useState("");
+  const [reading,setReading]=useState(false), [readTime,setReadTime]=useState(0);
+  const {generate,stage,error,setError,cancel}=useGeneration(onCreate);
+  const busy=reading || !!stage;
+  async function choose(next?:File) {
+    setFile(null);setSheets([]);setSheet("");setError("");
+    if(!next) return;
+    if(!next.size || next.size>fileLimit) return setError("Elige un archivo de hasta 15 MB.");
+    const start=performance.now();
+    setReading(true);
+    try {
+      if(/\.xls[xm]$/i.test(next.name)){
+        const bytes=await next.arrayBuffer();
+        checkWorkbook(bytes);
+        const {read}=await import("xlsx");
+        const names=read(bytes,{type:"array",bookSheets:true,bookVBA:false,cellFormula:false}).SheetNames;
+        if(!names.length) throw new Error("No se encontraron hojas legibles.");
+        setSheets(names);setSheet(names.length===1?names[0]:"");
       }
-      setDraft(payload.draft);
-    } catch (requestError) {
-      setError(
-        requestError instanceof Error
-          ? requestError.message
-          : "No fue posible interpretar el archivo.",
-      );
-    } finally {
-      setAnalyzing(false);
-    }
+      setFile(next);
+      setReadTime(Math.round(performance.now()-start));
+    } catch(e){setError(e instanceof Error?e.message:"No se pudo abrir el archivo.");}
+    finally {setReading(false);}
   }
-
-  function updateDraft(changes: Partial<FormImportDraft>) {
-    setDraft((current) => (current ? { ...current, ...changes } : current));
-  }
-
-  function updateDraftField(fieldId: string, changes: Partial<AppFormField>) {
-    setDraft((current) =>
-      current
-        ? {
-            ...current,
-            fields: current.fields.map((field) =>
-              field.id === fieldId ? { ...field, ...changes } : field,
-            ),
-          }
-        : current,
-    );
-  }
-
-  function removeDraftField(fieldId: string) {
-    setDraft((current) =>
-      current && current.fields.length > 1
-        ? { ...current, fields: current.fields.filter((field) => field.id !== fieldId) }
-        : current,
-    );
-  }
-
-  function addDraftField() {
-    setDraft((current) => {
-      if (!current) return current;
-      const index = current.fields.length + 1;
-      return {
-        ...current,
-        fields: [
-          ...current.fields,
-          {
-            id: `campoImportado${index}`,
-            label: "Nuevo campo",
-            type: "text",
-            required: false,
-          },
-        ],
-      };
-    });
-  }
-
-  function createImportedForm() {
-    if (!draft) return;
-    const createdAt = new Date().toISOString();
-    onCreate(
-      createImportedAppForm({
-        id: crypto.randomUUID(),
-        registrationNumber: draft.registrationNumber,
-        name: draft.name,
-        processId,
-        fields: draft.fields,
-        createdAt,
-      }),
-    );
-  }
-
-  return (
-    <div className="form-structure-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-      <section className="form-import-dialog" role="dialog" aria-modal="true" aria-labelledby="form-import-title">
-        <header className="form-structure-dialog-header">
-          <span><Bot size={18} /></span>
-          <div><small>Agente importador</small><h4 id="form-import-title">Generar desde Excel o fotografía</h4></div>
-          <button className="icon-button" type="button" onClick={onClose} title="Cerrar" aria-label="Cerrar importación"><X size={17} /></button>
-        </header>
-
-        <div className="form-import-body">
-          {!draft ? (
-            <>
-              <label className={`form-import-drop ${file ? "has-file" : ""}`}>
-                <input
-                  type="file"
-                  accept=".xlsx,.xlsm,image/jpeg,image/png,image/webp"
-                  onChange={(event) => {
-                    setFile(event.target.files?.[0] ?? null);
-                    setDraft(null);
-                    setError("");
-                  }}
-                />
-                <span className="form-import-drop-icon">
-                  {file?.type.startsWith("image/") ? <ImageIcon size={22} /> : <FileSpreadsheet size={22} />}
-                </span>
-                <div>
-                  <strong>{file?.name ?? "Seleccionar archivo"}</strong>
-                  <small>XLSX, XLSM, JPG, PNG o WEBP · Máximo 15 MB</small>
-                </div>
-                <span className="button button-secondary"><Upload size={15} /> Examinar</span>
-              </label>
-              {error ? <div className="form-import-error">{error}</div> : null}
-            </>
-          ) : (
-            <>
-              <div className="form-import-result-header">
-                <span className="form-import-source-icon">{draft.sourceType === "excel" ? <FileSpreadsheet size={18} /> : <ImageIcon size={18} />}</span>
-                <div><small>{draft.sourceName}{draft.sheetName ? ` · ${draft.sheetName}` : ""}</small><strong>{draft.fields.length} campos interpretados</strong></div>
-                <span className="form-import-confidence">{Math.round(draft.confidence * 100)}% confianza</span>
-              </div>
-
-              <div className="form-import-metadata">
-                <label><span>Número de registro</span><input value={draft.registrationNumber} onChange={(event) => updateDraft({ registrationNumber: event.target.value.toLocaleUpperCase("es-MX") })} /></label>
-                <label className="form-import-name"><span>Nombre</span><input value={draft.name} onChange={(event) => updateDraft({ name: event.target.value })} /></label>
-                <label><span>Proceso</span><select value={processId} onChange={(event) => setProcessId(event.target.value)}>{processes.map((process) => <option value={process.id} key={process.id}>{process.id} · {process.name}</option>)}</select></label>
-              </div>
-
-              <div className="form-import-fields-heading">
-                <div><small>Estructura detectada</small><strong>Campos del formulario</strong></div>
-                <button className="button button-secondary" type="button" onClick={addDraftField}><Plus size={15} /> Campo</button>
-              </div>
-              <div className="form-import-field-list">
-                {draft.fields.map((field, index) => (
-                  <article key={field.id}>
-                    <span>{index + 1}</span>
-                    <label><small>Etiqueta</small><input value={field.label} onChange={(event) => updateDraftField(field.id, { label: event.target.value })} /></label>
-                    <label><small>Tipo</small><select value={field.type} onChange={(event) => {
-                      const type = event.target.value as AppFormFieldType;
-                      updateDraftField(field.id, { type, options: type === "select" ? field.options ?? ["Opción 1", "Opción 2"] : undefined });
-                    }}>{Object.entries(fieldTypeLabels).map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label>
-                    <label className="forms-required-toggle"><input type="checkbox" checked={field.required} onChange={(event) => updateDraftField(field.id, { required: event.target.checked })} /><span>Obligatorio</span></label>
-                    <button className="icon-button" type="button" onClick={() => removeDraftField(field.id)} disabled={draft.fields.length === 1} title="Eliminar campo" aria-label={`Eliminar ${field.label}`}><Trash2 size={15} /></button>
-                  </article>
-                ))}
-              </div>
-              {draft.warnings.length ? <div className="form-import-warnings">{draft.warnings.map((warning) => <p key={warning}>{warning}</p>)}</div> : null}
-            </>
-          )}
+  return <div className="form-structure-backdrop" onMouseDown={event=>{if(event.target===event.currentTarget && !busy)onClose();}}>
+    <section className="form-import-dialog" role="dialog" aria-modal="true" aria-labelledby="form-import-title">
+      <header className="form-structure-dialog-header">
+        <span><Bot size={18}/></span><div><small>Agente importador</small><h4 id="form-import-title">Generar desde Excel o fotografía</h4></div>
+        <button className="icon-button" type="button" onClick={stage?cancel:onClose} title="Cerrar" aria-label="Cerrar importación"><X size={17}/></button>
+      </header>
+      <div className="form-import-body">
+        <label className={"form-import-drop "+(file?"has-file":"")}>
+          <input type="file" disabled={busy} accept=".xlsx,.xlsm,image/jpeg,image/png,image/webp" onChange={e=>{void choose(e.target.files?.[0]);e.target.value="";}}/>
+          <span className="form-import-drop-icon">{file?.type.startsWith("image/")?<ImageIcon size={22}/>:<FileSpreadsheet size={22}/>}</span>
+          <div><strong>{file?.name??"Seleccionar archivo"}</strong>
+            <small>XLSX, XLSM, JPG, PNG o WEBP · Hasta 15 MB y 200 campos · Excel hasta 64 MB descomprimidos y 50 000 celdas con datos · Imagen hasta 40 MP</small></div>
+          <span className="button button-secondary"><Upload size={15}/> Examinar</span>
+        </label>
+        <div className="form-import-metadata">
+          <label className="form-import-name"><span>Proceso</span><select disabled={busy} value={processId} onChange={e=>setProcessId(e.target.value)}>{processes.map(p=><option value={p.id} key={p.id}>{p.id} · {p.name}</option>)}</select></label>
+          {sheets.length>1 && <label><span>Hoja</span><select disabled={busy} value={sheet} onChange={e=>setSheet(e.target.value)}><option value="">Selecciona la hoja</option>{sheets.map(s=><option key={s}>{s}</option>)}</select></label>}
         </div>
-
-        <footer className="form-import-actions">
-          {draft ? <button className="button button-secondary" type="button" onClick={() => setDraft(null)}>Cambiar archivo</button> : <button className="button button-secondary" type="button" onClick={onClose}>Cancelar</button>}
-          {draft ? (
-            <button className="button button-primary" type="button" onClick={createImportedForm} disabled={!draft.name.trim() || !draft.registrationNumber.trim()}><Plus size={16} /> Crear borrador</button>
-          ) : (
-            <button className="button button-primary" type="button" onClick={analyzeFile} disabled={!file || analyzing}>
-              {analyzing ? <LoaderCircle className="spin" size={16} /> : <Bot size={16} />}
-              {analyzing ? "Interpretando" : "Interpretar archivo"}
-            </button>
-          )}
-        </footer>
-      </section>
-    </div>
-  );
+        {error && <div role="alert" className="form-import-error">{error}</div>}
+      </div>
+      <footer className="form-import-actions">
+        <button className="button button-secondary" type="button" onClick={stage?cancel:onClose}>Cancelar</button>
+        <button className="button button-primary" type="button" disabled={busy || !file || (!!sheets.length && !sheet)} onClick={()=>file && void generate(processId,{file,sheet,reading:readTime})}>
+          {busy?<LoaderCircle size={16}/>:<Bot size={16}/>}{reading?"Leyendo archivo…":stage||"Interpretar con IA"}
+        </button>
+      </footer>
+    </section>
+  </div>;
 }
 
 function FormMetric({ label, value }: { label: string; value: number }) {

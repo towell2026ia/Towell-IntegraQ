@@ -2,13 +2,13 @@
 
 import { BarChart3, BrainCircuit, Target, TrendingUp } from "lucide-react";
 
-import { buildFormDashboard, type AppFormDefinition } from "@/lib/form-data";
+import { calculationField, buildFormDashboard, type AppFormDefinition } from "@/lib/form-data";
 
 export function FormIntelligenceDashboard({ form }: { form: AppFormDefinition }) {
   const snapshot = buildFormDashboard(form);
   const trendMaximum = Math.max(...snapshot.resultTrend.map((item) => item.value), 1);
   const categoryMaximum = Math.max(...snapshot.categoryBreakdown.map((item) => item.value), 1);
-  const categoryField = form.fields.find((field) => field.id === form.dashboard.categoryField);
+  const categoryField = calculationField(form,form.dashboard.categoryField);
 
   return (
     <div className="form-dashboard-view">

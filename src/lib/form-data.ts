@@ -29,6 +29,7 @@ export interface AppFormRecord {
 }
 
 export interface AppFormDashboardDefinition {
+  calculationFields?: AppFormField[];
   id: string;
   agentName: string;
   generatedAt: string;
@@ -63,6 +64,8 @@ export interface FormStudioAccess {
 }
 
 export interface AppFormDefinition {
+  // Only staged in the editor. Never part of the capture or the shared layout.
+  aiReview?: import("./form-design-client").DesignReview;
   revision?: string;
   templateId?: string;
   processName?: string;
@@ -370,10 +373,8 @@ export function buildFormDashboard(
     );
   }).length;
 
-  const metricField = form.fields.find(
-    (field) => field.id === form.dashboard.metricField,
-  );
-  const metricValues = form.records
+  const metricField = calculationField(form,form.dashboard.metricField);
+  const metricValues = calculationRecords(form,form.records,form.dashboard.metricField)
     .map((record) => record.values[form.dashboard.metricField ?? ""])
     .filter((value): value is number => typeof value === "number");
 
@@ -392,7 +393,7 @@ export function buildFormDashboard(
     ? calculateInsight(form, form.records, trendDefinition)
     : null;
   const categoryBreakdown = countValues(
-    form.records.map((record) =>
+    calculationRecords(form,form.records,form.dashboard.categoryField).map((record) =>
       String(record.values[form.dashboard.categoryField] ?? "Sin dato"),
     ),
   );
@@ -472,6 +473,7 @@ export function generateDashboardDefinition(
 
   return {
     ...form.dashboard,
+    calculationFields:undefined,
     agentName: "Agente vibecoding de formularios",
     generatedAt,
     version: form.dashboard.version + 1,
@@ -590,12 +592,25 @@ export function normalizeAppForms(forms: AppFormDefinition[]) {
   });
 }
 
+export function calculationField(form:AppFormDefinition,id?:string){
+  return form.dashboard.calculationFields?.find(field=>field.id===id) ??
+    form.fields.find(field=>field.id===id) ?? form.records.flatMap(r=>r.fields??[]).find(field=>field.id===id);
+}
+
+function calculationRecords(form:AppFormDefinition,records:AppFormRecord[],id?:string){
+  if(!id || id==="$status") return records;
+  const dependency=calculationField(form,id);
+  return records.filter(r=>!r.fields || r.fields.some(f=>f.id===id &&
+    (!dependency || (dependency.type===f.type && (dependency.unit??"")===(f.unit??"")))));
+}
+
 function calculateInsight(
   form: AppFormDefinition,
   records: AppFormRecord[],
   definition: AppFormInsightDefinition,
 ): AppFormInsightSnapshot {
-  const field = form.fields.find((item) => item.id === definition.fieldId);
+  const field = calculationField(form,definition.fieldId);
+  records=calculationRecords(form,records,definition.fieldId);
   const values = records.map((record) => getRecordValue(record, definition.fieldId));
   const numericValues = values.filter((value): value is number => typeof value === "number");
   let numericValue: number | null = null;

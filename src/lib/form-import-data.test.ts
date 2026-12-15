@@ -28,7 +28,8 @@ describe("form import interpretation", () => {
     ]);
     expect(draft.fields.find((field) => field.label === "Fecha")?.type).toBe("date");
     expect(draft.fields.find((field) => field.label === "Cantidad rechazada")?.type).toBe("number");
-    expect(draft.fields.find((field) => field.label === "Resultado")?.type).toBe("select");
+    expect(draft.fields.find((field) => field.label === "Resultado")?.type).toBe("text");
+    expect(draft.warnings.join(" ")).toContain("opciones");
   });
 
   it("normalizes an agent response and rejects empty visual structures", () => {

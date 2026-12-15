@@ -4,6 +4,7 @@ export async function uploadSignedFile(
   file: File,
   grant: { bucket: string; path: string; token: string },
   onProgress: (bytes: number) => void,
+  signal?: AbortSignal,
 ) {
   const base = process.env.NEXT_PUBLIC_SUPABASE_URL!;
   const key = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY!;
@@ -65,8 +66,18 @@ export async function uploadSignedFile(
       item.uploadUrl && new URL(item.uploadUrl).origin === endpoint.origin,
   );
   if (resumable) upload.resumeFromPreviousUpload(resumable);
-  upload.start();
-  return finished;
+  signal?.throwIfAborted();
+  function cancel() {
+    void upload.abort();
+    reject(new DOMException("Transferencia cancelada", "AbortError"));
+  }
+  signal?.addEventListener("abort",cancel,{once:true});
+  try {
+    upload.start();
+    return await finished;
+  } finally {
+    signal?.removeEventListener("abort",cancel);
+  }
 }
 
 const pendingForms = new WeakMap<

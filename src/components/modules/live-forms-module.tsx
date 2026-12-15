@@ -7,9 +7,10 @@ import { isAdministrator } from "@/lib/session-data";
 import type { AppFormDefinition, FormStudioAccess } from "@/lib/form-data";
 import { FormsError, pendingLegacyForms, readForms, saveStudioForm, type StructureOperation, type StudioList } from "@/lib/forms-studio";
 
-type Edit = Pick<AppFormDefinition, "id" | "name" | "registrationNumber" | "processId" | "status" | "fields" | "dashboard" | "version" | "revision">;
+type Edit = Pick<AppFormDefinition, "id" | "name" | "registrationNumber" | "processId" | "status" | "fields" | "dashboard" | "version" | "revision" | "aiReview">;
 type Pending = Record<string, Edit>;
 export interface StudioControls {
+  forget: (id:string) => void;
   processes: string[];
   processNames: Record<string,string>;
   busy: boolean;
@@ -21,8 +22,8 @@ export interface StudioControls {
   storageKey: string;
 }
 
-function editOf({ id,name,registrationNumber,processId,status,fields,dashboard,version,revision }: AppFormDefinition): Edit {
-  return { id,name,registrationNumber,processId,status,fields,dashboard,version,revision };
+function editOf({ id,name,registrationNumber,processId,status,fields,dashboard,version,revision,aiReview }: AppFormDefinition): Edit {
+  return { id,name,registrationNumber,processId,status,fields,dashboard,version,revision,aiReview };
 }
 
 export function LiveFormsModule({ session }: { session: ActiveSession }) {
@@ -105,6 +106,10 @@ export function LiveFormsModule({ session }: { session: ActiveSession }) {
       const operationId = last?.payload === payload ? last.id : crypto.randomUUID();
       operations.current.set(key, {payload,id:operationId});
       try { sessionStorage.setItem(key,JSON.stringify({payload,id:operationId})); } catch { /* Kept in memory. */ }
+      if (op==="structure" && form.aiReview) {
+        const {checkDesignSave}=await import("@/lib/form-design-client");
+        await checkDesignSave(form);
+      }
       const saved = await saveStudioForm(op,form,operationId,Boolean(last));
       replace(form.id,op==="retire" ? undefined : saved);
       const previous = catalog?.forms.find(item => item.id === form.id);
@@ -125,6 +130,6 @@ export function LiveFormsModule({ session }: { session: ActiveSession }) {
     setPending(current => ({ ...current, ...Object.fromEntries(changed.map(form => [form.id,editOf(form)])) }));
   }
   return <>{legacy && <p role="status">{legacy}</p>}
-    <FormsModule forms={forms} onFormsChange={change} session={session} studio={{processes:catalog.designProcesses,processNames:catalog.processNames,busy,save,refresh,conflict,reconcile,dirty:id => Boolean(pending[id]),storageKey}} />
+    <FormsModule forms={forms} onFormsChange={change} session={session} studio={{forget,processes:catalog.designProcesses,processNames:catalog.processNames,busy,save,refresh,conflict,reconcile,dirty:id => Boolean(pending[id]),storageKey}} />
   </>;
 }
