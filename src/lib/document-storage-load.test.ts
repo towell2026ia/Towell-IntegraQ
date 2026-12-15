@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({ client: vi.fn(), range: vi.fn(), select: vi.fn(), order: vi.fn(), from: vi.fn() }));
 vi.mock("@/lib/supabase/client", () => ({ createClient: mocks.client }));
-import { loadDocumentIndex, loadStoredControlledDocument, loadStoredControlledDocuments } from "./document-storage";
+import { loadDocumentIndex, loadHomeImageDocuments, loadStoredControlledDocument, loadStoredControlledDocuments } from "./document-storage";
+import { institutionalImageDocumentIds } from "./home-institutional-images";
 const relatedRows: Record<string, Record<string, unknown>[]> = {};
 const relationFilter = vi.fn();
 const row = (index: number) => ({ id: `doc-${index}`, process_id: "P-19", document_type_id: "manual", code: `MAN-${index}`, title: `Documento ${index}`, description: null, owner_id: null, owner: null, lifecycle: [], activity: [], versions: [] });
@@ -22,6 +23,30 @@ beforeEach(() => {
     }) };
   }); mocks.select.mockReturnValue(query); mocks.order.mockReturnValue(query);
 });
+it("Configuración lee sólo las identidades de Inicio, conserva revisiones y excluye bajas y archivos retirados", async () => {
+  const signal = new AbortController().signal;
+  const data = institutionalImageDocumentIds.map((id, i) => ({
+    ...row(i), id, active: i !== 3,
+    lifecycle: [{ lifecycle_status: i === 1 ? "obsolete" : "active", is_deleted: i === 2 }],
+    versions: [0, 1].map(revision => ({
+      id: "rev-" + revision, revision, status: revision ? "current" : "obsolete",
+      file: { id: "file-" + revision, object_path: String(revision), deleted_at: revision ? null : "2026-01-01" },
+    })),
+  }));
+  const abortSignal = vi.fn().mockResolvedValue({ data, count: data.length, error: null });
+  const query = { select: vi.fn(), in: vi.fn(), order: vi.fn(), range: () => ({ abortSignal }) };
+  query.select.mockReturnValue(query);
+  query.in.mockReturnValue(query);
+  query.order.mockReturnValue(query);
+  mocks.from.mockReturnValue(query);
+  const docs = await loadHomeImageDocuments(signal);
+  expect(mocks.from.mock.calls).toEqual([["controlled_documents"]]);
+  expect(query.in).toHaveBeenCalledWith("id", institutionalImageDocumentIds);
+  expect(abortSignal).toHaveBeenCalledWith(signal);
+  expect(docs.map(d => d.id)).toEqual([institutionalImageDocumentIds[0]]);
+  expect(docs[0].versions.map(v => [v.revision, v.storageObjectPath])).toEqual([[1, "1"], [0, undefined]]);
+});
+
 describe("authoritative document catalog", () => {
   it("loads all 534 authorized rows across pages without embedded relations", async () => {
     mocks.range.mockResolvedValueOnce({ data: Array.from({ length: 500 }, (_, i) => row(i)), count: 534, error: null });

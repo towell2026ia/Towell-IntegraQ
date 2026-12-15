@@ -1,12 +1,20 @@
 import { getDocumentPermissions, type ControlledDocument } from "./document-control-data";
 import { isAdministrator, type ActiveSession } from "./session-data";
 
-export { qualityPolicyDocumentId } from "./quality-policy";
+import { qualityPolicyDocumentId } from "./quality-policy";
+
+export { qualityPolicyDocumentId };
+// Home and its editor must resolve the same records. Only identities are stable,
+// never revision numbers, lifecycle state, storage paths or access decisions.
+export const institutionalImageDocumentIds = [
+  qualityPolicyDocumentId,
+  "bb1c31b6-223f-4bcd-b123-050b542c3d86", // Política Ambiental
+  "0290f0c0-10b3-49f7-b88a-1e544f654961", // Seguridad e Higiene
+  "10146215-c8a7-4680-91d6-a920b0c5ce6f", // Objetivos de Calidad
+] as const;
 export const institutionalImageTitles = ["Política de Calidad", "Política Ambiental", "Política de Seguridad e Higiene", "Objetivos de Calidad"] as const;
 const normalize = (value: string) => value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\.[^.]+$/, "").trim().toLocaleLowerCase("es");
-export function matchesInstitutionalName(value: string) {
-  return institutionalImageTitles.some(title => normalize(value) === normalize(title));
-}
+
 export function findInstitutionalImages(documents: ControlledDocument[], session: ActiveSession, institutionalRead = false) {
   return institutionalImageTitles.map(title => {
     const matches = documents.filter(document => !document.lifecycle?.isDeleted && document.lifecycle?.status !== "obsolete"

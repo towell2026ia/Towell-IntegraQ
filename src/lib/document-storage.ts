@@ -15,7 +15,7 @@ import type { ActiveSession } from "@/lib/session-data";
 import { createClient } from "@/lib/supabase/client";
 
 import { currentPolicyVersion, qualityPolicyQuery } from "./quality-policy";
-import { matchesInstitutionalName } from "./home-institutional-images";
+import { institutionalImageDocumentIds } from "./home-institutional-images";
 
 const privateBucket = "integraq-private";
 const maximumDocumentSizeBytes = 50 * 1024 * 1024;
@@ -540,42 +540,27 @@ export async function loadDocumentIndex(signal: AbortSignal, processIds: string[
   }));
 }
 
-// A historic filename may identify a card even when the title has changed.
-// Use the authenticated client for both discovery and retrieval of revisions.
+// The editor needs the revision selector and original paths for the same
+// identities as Home. RLS and the lifecycle still apply on every visit.
 export async function loadHomeImageDocuments(signal: AbortSignal): Promise<ControlledDocument[]> {
   const client = createClient();
-  async function candidates(table: "controlled_documents" | "controlled_document_versions", column: "title" | "file_name") {
-    const ids = new Set<string>();
-    for (let start = 0; ; start += 100) {
-      const { data, error } = await client.from(table)
-        .select(table === "controlled_documents" ? "id,title" : "id,document_id,file_name")
-        .or(column + ".ilike.*pol*tica*," + column + ".ilike.*objetivos*")
-        .order("id").range(start, start + 99).abortSignal(signal);
-      if (error || !data) throw new Error("No fue posible consultar las imágenes institucionales.");
-      for (const row of data as unknown as Record<string, string>[]) {
-        if (matchesInstitutionalName(row[column])) ids.add(row.document_id ?? row.id);
-      }
-      if (data.length < 100) return ids;
-    }
-  }
-  const [titles, files] = await Promise.all([
-    candidates("controlled_documents", "title"), candidates("controlled_document_versions", "file_name"),
-  ]);
-  const ids = [...new Set([...titles, ...files])];
-  const rows: StoredDocumentRow[] = [];
-  for (let start = 0; start < ids.length; start += 100) {
-    rows.push(...await readCatalogRows<StoredDocumentRow>(client, "controlled_documents", `
-      id,process_id,document_type_id,code,title,deleted_at,
-      lifecycle:document_lifecycle!document_lifecycle_document_id_fkey(lifecycle_status,is_deleted),
-      versions:controlled_document_versions!controlled_document_versions_document_id_fkey(
-        id,revision,status,file_name,updated_at,
-        file:file_objects!controlled_document_versions_file_id_fkey(id,bucket_id,object_path)
-      )
-    `, "id", { column: "id", ids: ids.slice(start, start + 100) }, { signal }));
-  }
-  const legacy = await legacyStates(client, rows.filter(row => !row.deleted_at && !firstRelation(row.lifecycle)).map(row => row.id), signal);
-  return rows.filter(row => !row.deleted_at && !legacy.get(row.id)?.is_deleted && legacy.get(row.id)?.lifecycle_status !== "obsolete")
-    .map(row => mapStoredDocument(row));
+  const rows = await readCatalogRows<StoredDocumentRow & { active: boolean }>(client, "controlled_documents", `
+    id,process_id,document_type_id,code,title,active,deleted_at,
+    lifecycle:document_lifecycle!document_lifecycle_document_id_fkey(lifecycle_status,is_deleted),
+    versions:controlled_document_versions!controlled_document_versions_document_id_fkey(
+      id,revision,status,file_name,updated_at,
+      file:file_objects!controlled_document_versions_file_id_fkey(id,bucket_id,object_path,deleted_at)
+    )
+  `, "id", { column: "id", ids: [...institutionalImageDocumentIds] }, { signal });
+  const active = rows.filter(row => row.active && !row.deleted_at);
+  const legacy = await legacyStates(client, active.filter(row => !firstRelation(row.lifecycle)).map(row => row.id), signal);
+  return active.filter(row => {
+    const lifecycle = firstRelation(row.lifecycle) ?? legacy.get(row.id);
+    return lifecycle?.lifecycle_status === "active" && !lifecycle.is_deleted;
+  }).map(row => mapStoredDocument({ ...row, versions: row.versions.map(version => {
+    const file = firstRelation(version.file);
+    return file && "deleted_at" in file && file.deleted_at ? { ...version, file: null } : version;
+  }) }));
 }
 
 export async function loadStoredControlledDocuments(scope: CatalogScope = {}): Promise<ControlledDocument[]> {

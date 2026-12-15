@@ -6,7 +6,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { canPerformModuleAction } from "@/lib/module-permissions";
 import { aggregateProcessHome, text, type HomeRecords, type HomeRow } from "@/lib/home-process-data";
 import { emptyHomeDashboardFilters } from "@/lib/home-dashboard";
-import { qualityPolicyDocumentId, findInstitutionalImages } from "@/lib/home-institutional-images";
+import { institutionalImageDocumentIds, findInstitutionalImages } from "@/lib/home-institutional-images";
 import type { ControlledDocument } from "@/lib/document-control-data";
 
 export async function GET(request: Request) {
@@ -78,12 +78,7 @@ export async function GET(request: Request) {
       const institutionalProcesses = administrator ? allProcesses : await read("processes", "id", [["organization_id", "eq", org], ["active", "eq", true]]);
       const scopedProcesses = institutionalProcesses.map(p => text(p, "id"));
       // Stable document identities. Their current revision, lifecycle and process scope are resolved on every read.
-      const documentIds = [
-        qualityPolicyDocumentId,
-        "bb1c31b6-223f-4bcd-b123-050b542c3d86", // Política Ambiental
-        "0290f0c0-10b3-49f7-b88a-1e544f654961", // Seguridad e Higiene
-        "10146215-c8a7-4680-91d6-a920b0c5ce6f", // Objetivos de Calidad
-      ];
+      const documentIds = [...institutionalImageDocumentIds];
       const fileFields = "id,bucket_id,object_path,mime_type,size_bytes,deleted_at";
       const [documents, versions, lifecycle] = await Promise.all([
         read("controlled_documents", "id,organization_id,process_id,code,title,document_type_id,active,deleted_at",
