@@ -40,6 +40,15 @@ async function context(request: Request) {
   return { moduleId, session, org: session.organizationId };
 }
 
+function visibleImprovement(row: unknown) {
+  if (!row || typeof row !== "object" || !("payload" in row) ||
+      !row.payload || typeof row.payload !== "object" || !("sponsor" in row.payload))
+    return row;
+  const payload: Record<string, unknown> = { ...row.payload };
+  delete payload.sponsor;
+  return { ...row, payload };
+}
+
 export async function GET(request: Request) {
   const ctx = await context(request);
   if (!ctx) return denied();
@@ -56,7 +65,7 @@ export async function GET(request: Request) {
         { error: "No se pudieron consultar las capturas." },
         { status: 503 },
       )
-    : NextResponse.json(data, {
+    : NextResponse.json(ctx.moduleId === "continuous-improvement" ? data.map(visibleImprovement) : data, {
         headers: { "Cache-Control": "private, no-store" },
       });
 }
@@ -110,7 +119,6 @@ export async function POST(request: Request) {
       ];
       if (payload.mode === "project")
         required.push(
-          "sponsor",
           "leader",
           "customer",
           "scope",
@@ -132,7 +140,31 @@ export async function POST(request: Request) {
         return invalid();
     }
   }
-  const { data, error } = await createAdminClient()
+  const db = createAdminClient();
+  if (moduleId === "continuous-improvement" && command !== "delete") {
+    // The RPC replaces the entire JSON payload. Only the saved row may supply
+    // historical metadata. The RPC still checks the revision under its lock.
+    delete payload.sponsor;
+    if (revision > 0) {
+      const { data: previous, error: readError } = await db
+        .from("iq_module_intake")
+        .select("payload")
+        .eq("id", id)
+        .eq("organization_id", org)
+        .eq("actor_id", session.authUserId)
+        .eq("module", moduleId)
+        .is("deleted_at", null)
+        .single();
+      if (readError || !previous)
+        return NextResponse.json(
+          { error: "No se pudo verificar la captura anterior. Intenta de nuevo." },
+          { status: 409 },
+        );
+      if (Object.hasOwn(previous.payload, "sponsor"))
+        payload.sponsor = previous.payload.sponsor;
+    }
+  }
+  const { data, error } = await db
     .rpc("iq_save_intake", {
       p_org: org,
       p_actor: session.authUserId,
@@ -148,5 +180,5 @@ export async function POST(request: Request) {
       { error: "No se pudo guardar. Revisa si la captura ya cambió." },
       { status: 409 },
     );
-  return NextResponse.json(data);
+  return NextResponse.json(moduleId === "continuous-improvement" ? visibleImprovement(data) : data);
 }

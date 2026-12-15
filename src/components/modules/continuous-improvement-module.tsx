@@ -136,9 +136,9 @@ export function ContinuousImprovementModule({ projects, onProjectsChange, sessio
   );
 }
 
-type Initiative={mode:IntakeMode;type:ImprovementProjectType;category:ImprovementProjectCategory;title:string;processId:string;sponsor:string;leader:string;problem:string;objective:string;scope:string;customer:string;metric:string;baseline:string;target:string;startDate:string;targetDate:string;estimatedInvestment:number;estimatedSavings:number;team:string;ideaEvidence:string};
+type Initiative={mode:IntakeMode;type:ImprovementProjectType;category:ImprovementProjectCategory;title:string;processId:string;leader:string;problem:string;objective:string;scope:string;customer:string;metric:string;baseline:string;target:string;startDate:string;targetDate:string;estimatedInvestment:number;estimatedSavings:number;team:string;ideaEvidence:string};
 function projectFromIntake(row:Intake<Initiative>,session:ActiveSession){
-    const {mode, type, category, title, processId, sponsor, leader, problem, objective, scope, customer, metric, baseline, target, startDate, targetDate, estimatedInvestment, estimatedSavings, team, ideaEvidence}=row.payload;
+    const {mode, type, category, title, processId, leader, problem, objective, scope, customer, metric, baseline, target, startDate, targetDate, estimatedInvestment, estimatedSavings, team, ideaEvidence}=row.payload;
     const isIdea = mode === "idea";
     const project = createImprovementProject({
       title,
@@ -147,7 +147,6 @@ function projectFromIntake(row:Intake<Initiative>,session:ActiveSession){
       intakeSource: isIdea ? "idea" : "direct",
       processId,
       submittedBy: session.name,
-      sponsor: isIdea ? "Por asignar" : sponsor,
       leader: isIdea ? session.name : leader,
       problem,
       objective,
@@ -178,7 +177,6 @@ function ProjectRegistration({ session, initial, busy, onSave }: { session: Acti
   const [category, setCategory] = useState<ImprovementProjectCategory>(initial?.category ?? ("process"));
   const [title, setTitle] = useState(initial?.title ?? (""));
   const [processId, setProcessId] = useState(initial?.processId ?? (session.userType === "Administrador" ? "P-08" : (session.assignedProcessIds[0] ?? "")));
-  const [sponsor, setSponsor] = useState(initial?.sponsor ?? (""));
   const [leader, setLeader] = useState(initial?.leader ?? (session.name));
   const [problem, setProblem] = useState(initial?.problem ?? (""));
   const [objective, setObjective] = useState(initial?.objective ?? (""));
@@ -194,7 +192,7 @@ function ProjectRegistration({ session, initial, busy, onSave }: { session: Acti
   const [team, setTeam] = useState(initial?.team ?? (""));
   const [ideaEvidence, setIdeaEvidence] = useState(initial?.ideaEvidence ?? (""));
 
-  const fields={mode, type, category, title, processId, sponsor, leader, problem, objective, scope, customer, metric, baseline, target, startDate, targetDate, estimatedInvestment, estimatedSavings, team, ideaEvidence};
+  const fields={mode, type, category, title, processId, leader, problem, objective, scope, customer, metric, baseline, target, startDate, targetDate, estimatedInvestment, estimatedSavings, team, ideaEvidence};
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     onSave(fields,true);
@@ -232,7 +230,7 @@ function ProjectRegistration({ session, initial, busy, onSave }: { session: Acti
           <label className="span-2">{mode === "idea" ? "Título de la idea" : "Nombre del proyecto"}<input required value={title} onChange={(event) => setTitle(event.target.value)} placeholder="Resultado concreto que se busca" /></label>
           <label>Proceso o área<select required value={processId} onChange={(event) => setProcessId(event.target.value)}>{availableProcesses.length === 0 ? <option value="">Sin proceso asignado</option> : null}{availableProcesses.map((process) => <option key={process.id} value={process.id}>{process.id} · {process.name}</option>)}</select></label>
           <label>Origen<select value={category} onChange={(event) => setCategory(event.target.value as ImprovementProjectCategory)}>{(Object.keys(improvementProjectCategoryLabels) as ImprovementProjectCategory[]).map((item) => <option key={item} value={item}>{improvementProjectCategoryLabels[item]}</option>)}</select></label>
-          {mode === "project" ? <><label>Patrocinador<input required value={sponsor} onChange={(event) => setSponsor(event.target.value)} placeholder="Puesto que respalda el proyecto" /></label><label>Líder<input required value={leader} onChange={(event) => setLeader(event.target.value)} /></label><label className="span-2">Cliente interno o externo<input required value={customer} onChange={(event) => setCustomer(event.target.value)} placeholder="Área, proceso o cliente impactado" /></label></> : null}
+          {mode === "project" ? <><label>Líder<input required value={leader} onChange={(event) => setLeader(event.target.value)} /></label><label>Cliente interno o externo<input required value={customer} onChange={(event) => setCustomer(event.target.value)} placeholder="Área, proceso o cliente impactado" /></label></> : null}
           <label className="span-2">{mode === "idea" ? "Oportunidad o problema observado" : "Definición del problema"}<textarea required value={problem} onChange={(event) => setProblem(event.target.value)} placeholder="Qué ocurre, dónde y cuál es su impacto" /></label>
           <label className="span-2">{mode === "idea" ? "Mejora sugerida y resultado esperado" : "Objetivo SMART"}<textarea required value={objective} onChange={(event) => setObjective(event.target.value)} placeholder="Qué cambio propone y qué resultado espera" /></label>
           {mode === "project" ? <><label className="span-2">Alcance<textarea required value={scope} onChange={(event) => setScope(event.target.value)} placeholder="Procesos, productos, líneas o ubicaciones incluidas y excluidas" /></label><label className="span-2">Equipo multidisciplinario<input value={team} onChange={(event) => setTeam(event.target.value)} placeholder="Nombres o puestos separados por comas" /></label></> : isAdministrator(session) ? <label className="span-2 continuous-file-field"><span>Evidencia inicial</span><span className="continuous-file-control"><Upload size={15} />{ideaEvidence || "Adjuntar fotografía o archivo"}</span><input type="file" onChange={(event) => setIdeaEvidence(event.target.files?.[0]?.name ?? "")} /></label> : <div className="span-2 audit-pending-banner"><FileCheck2 size={19} /><div><strong>Evidencia en modo consulta</strong><span>Solo el administrador puede adjuntar archivos.</span></div></div>}
@@ -402,7 +400,7 @@ function ProjectCharter({ project }: { project: ImprovementProject }) {
     <section><small>Definición del problema</small><p>{project.problem}</p></section><section><small>Objetivo SMART</small><p>{project.objective}</p></section><section><small>Alcance</small><p>{project.scope}</p></section>
     <div className="continuous-charter-grid"><div><small>Cliente</small><strong>{project.customer}</strong></div><div><small>Métrica</small><strong>{project.metric}</strong></div><div><small>Línea base</small><strong>{project.baseline}</strong></div><div><small>Meta</small><strong>{project.target}</strong></div></div>
   </div><aside className="continuous-charter-side">
-    <section><small>Gobernanza</small><div><span>Patrocinador</span><strong>{project.sponsor}</strong></div><div><span>Líder</span><strong>{project.leader}</strong></div><div><span>Responsable MC</span><strong>{project.improvementOwner}</strong></div></section>
+    <section><small>Gobernanza</small><div><span>Líder</span><strong>{project.leader}</strong></div><div><span>Responsable MC</span><strong>{project.improvementOwner}</strong></div></section>
     <section><small>Equipo</small>{project.team.length ? project.team.map((member) => <span key={member}>{member}</span>) : <span>Por integrar</span>}</section>
     <section className="continuous-economics"><small>Economía del proyecto</small><div><span>Inversión estimada</span><strong>{currency.format(project.estimatedInvestment)}</strong></div><div><span>Ahorro estimado</span><strong>{currency.format(project.estimatedSavings)}</strong></div><div><span>Beneficio real</span><strong>{currency.format(project.realizedBenefit)}</strong></div></section>
   </aside></div>;

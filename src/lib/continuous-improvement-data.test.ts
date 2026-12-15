@@ -34,7 +34,6 @@ describe("continuous improvement portfolio", () => {
       category: "sgc",
       processId: "P-17",
       submittedBy: "Usuario",
-      sponsor: "Dirección",
       leader: "Líder",
       problem: "Problema",
       objective: "Objetivo",
@@ -49,9 +48,27 @@ describe("continuous improvement portfolio", () => {
       estimatedSavings: 100,
       team: [],
     }, 4);
+    expect(project).not.toHaveProperty("sponsor");
+    expect(project.leader).toBe("Líder");
     expect(project.code).toBe("MC-2026-004");
     expect(project.status).toBe("Abierto");
     expect(project.phases[0].status).toBe("active");
+  });
+
+  it("preserves historical metadata, ownership and project records on read", () => {
+    const originals = buildInitialImprovementProjects();
+    const saved = structuredClone(originals);
+    const normalized = normalizeImprovementProjects(saved);
+    expect(originals[0].sponsor).toBe("Dirección de Operaciones");
+    for (const [i, p] of originals.entries()) {
+      expect(normalized[i]).toMatchObject({
+        id: p.id, code: p.code, sponsor: p.sponsor, leader: p.leader,
+        improvementOwner: p.improvementOwner, startDate: p.startDate,
+        targetDate: p.targetDate, phases: p.phases, actions: p.actions,
+        team: p.team, evidence: p.evidence, rapidImprovement: p.rapidImprovement,
+      });
+    }
+    expect(saved).toEqual(originals);
   });
 
   it("migrates saved projects from the former status and scorecard model", () => {

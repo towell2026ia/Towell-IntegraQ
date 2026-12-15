@@ -74,8 +74,9 @@ export interface ImprovementProject {
   status: ImprovementProjectStatus;
   processId: string;
   submittedBy: string;
-  sponsor: string;
   leader: string;
+  /** Only present on historical projects. Excluded from new project input. */
+  sponsor?: string;
   improvementOwner: string;
   problem: string;
   objective: string;
@@ -106,7 +107,6 @@ export interface CreateImprovementProjectInput {
   intakeSource?: "idea" | "direct";
   processId: string;
   submittedBy: string;
-  sponsor: string;
   leader: string;
   problem: string;
   objective: string;
@@ -371,7 +371,6 @@ export function buildInitialImprovementProjects(): ImprovementProject[] {
       category: "kpi",
       processId: "P-17",
       submittedBy: "Francisco Javier Hernández Retana",
-      sponsor: "Dirección de Operaciones",
       leader: "Miguel Portillo",
       problem: "Los reprocesos en Tintorería provocan entregas fuera de tiempo y producto fuera de especificación para Costura y Acabado.",
       objective: "Disminuir el porcentaje de reprocesos en tres meses y entregar con los parámetros requeridos por el cliente interno.",
@@ -388,6 +387,8 @@ export function buildInitialImprovementProjects(): ImprovementProject[] {
     },
     1,
   );
+  // Preserve the exact legacy samples for withoutUnchangedSamples.
+  dmaic.sponsor = "Dirección de Operaciones";
   dmaic.id = "MC-DMAIC-TINT-001";
   dmaic.code = "MC-2026-001";
   dmaic.status = "En proceso";
@@ -409,7 +410,6 @@ export function buildInitialImprovementProjects(): ImprovementProject[] {
       category: "process",
       processId: "P-13",
       submittedBy: "Jefe de Tejido",
-      sponsor: "Dirección de Operaciones",
       leader: "Jefe de Tejido",
       problem: "Los cambios de estilo generan esperas y ajustes repetidos antes de estabilizar el telar.",
       objective: "Reducir 30% el tiempo promedio de cambio y estabilización.",
@@ -426,6 +426,7 @@ export function buildInitialImprovementProjects(): ImprovementProject[] {
     },
     2,
   );
+  kaizen.sponsor = "Dirección de Operaciones";
   kaizen.id = "MC-KAIZEN-TEJ-002";
   kaizen.code = "MC-2026-002";
   kaizen.status = "Kick off";
@@ -440,7 +441,6 @@ export function buildInitialImprovementProjects(): ImprovementProject[] {
       category: "process",
       processId: "P-34",
       submittedBy: "Logística y Distribución",
-      sponsor: "Gerencia de Logística y Distribución",
       leader: "Logística y Distribución",
       problem: "La identificación manual ocasiona confusión entre tarimas liberadas y pendientes.",
       objective: "Eliminar movimientos erróneos mediante identificación visual estandarizada.",
@@ -457,6 +457,7 @@ export function buildInitialImprovementProjects(): ImprovementProject[] {
     },
     3,
   );
+  completedKaizen.sponsor = "Gerencia de Logística y Distribución";
   completedKaizen.id = "MC-KAIZEN-PT-003";
   completedKaizen.code = "MC-2026-003";
   completedKaizen.status = "Terminado";
