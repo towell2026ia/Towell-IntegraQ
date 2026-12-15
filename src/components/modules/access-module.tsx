@@ -555,6 +555,7 @@ function UserAccountModal({ account, companies, onCompaniesChange, positions, on
       <section className="quality-modal user-account-modal" role="dialog" aria-modal="true" aria-labelledby="user-account-title" onMouseDown={(event) => event.stopPropagation()}>
         <header><div><span>Usuario · Puesto · Permisos</span><h3 id="user-account-title">{account ? "Editar usuario" : "Nuevo usuario"}</h3></div><button className="icon-button" type="button" title="Cerrar" aria-label="Cerrar" onClick={onClose}><X size={17} /></button></header>
         <form onSubmit={submit}>
+          <div className="user-account-scroll">
           <div className="user-account-form-grid">
             <label className="wide">Nombre completo<input required value={fullName} onChange={(event) => setFullName(event.target.value)} /></label>
             <label className="wide">Correo de acceso<input required type="email" value={email} onChange={(event) => setEmail(event.target.value)} /></label>
@@ -646,6 +647,7 @@ function UserAccountModal({ account, companies, onCompaniesChange, positions, on
           ) : null}
 
           {saveError ? <div className="form-error" role="alert">{saveError}</div> : null}
+          </div>
           <footer><button className="button button-secondary" disabled={saving} type="button" onClick={onClose}>Cancelar</button><button className="button button-primary" disabled={saving} type="submit">{saving ? <RefreshCw className="spin" size={16} /> : <UserPlus size={16} />} {saving ? "Guardando..." : account ? "Guardar cambios" : "Crear usuario"}</button></footer>
         </form>
       </section>

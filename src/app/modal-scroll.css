@@ -14,3 +14,167 @@ body:has(:is([role="dialog"], dialog[open]):not([hidden])) {
 :is([role="dialog"], dialog[open]) :is(header, footer) {
   flex-shrink: 0;
 }
+
+/* Only split dialogs delegate scrolling. Single-content dialogs keep the default above. */
+[role="dialog"]:not([hidden]):is(.metrology-manager-modal, .metrology-qr-modal, .user-account-modal,
+    .document-history-modal:where(:has(> .document-history-sections))) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+  max-block-size: min(94dvh, calc(100dvh - 48px - env(safe-area-inset-top) - env(safe-area-inset-bottom)));
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.metrology-adjust-editor,
+.user-account-modal > form {
+  display: grid;
+  grid-template: minmax(0, 1fr) auto / minmax(0, 1fr);
+  min-block-size: 0;
+  min-inline-size: 0;
+  margin: 0;
+}
+
+.metrology-manager-list,
+.metrology-adjust-form,
+.metrology-manager-empty,
+.metrology-qr-detail,
+.user-account-scroll,
+.user-permission-editor :is(.process-permission-list, .module-permission-groups),
+.document-history-sections :is(.document-history-list, .document-activity-list) {
+  min-block-size: 0;
+  min-inline-size: 0;
+  overflow: auto;
+  overscroll-behavior-block: contain;
+  scrollbar-width: auto;
+}
+
+:is(.metrology-adjust-editor, .user-account-modal > form) > footer .button,
+.metrology-qr-detail .button {
+  min-inline-size: 0;
+  white-space: normal;
+}
+
+/* The header and search use their actual height, even with enlarged text. */
+.metrology-manager-backdrop {
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  padding-block: max(14px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-bottom));
+}
+[role="dialog"].metrology-manager-modal:not([hidden]) {
+  block-size: 100%;
+  max-block-size: 100%;
+}
+.metrology-manager-layout,
+.metrology-manager-layout > aside,
+.metrology-manager-layout .panel-search input,
+.user-account-scroll :is(input, select) {
+  min-width: 0;
+}
+.metrology-manager-layout {
+  min-height: 0;
+}
+.metrology-adjust-grid > label,
+.metrology-adjust-form :is(input, select, textarea) {
+  min-width: 0;
+}
+.metrology-adjust-grid > label:not(.metrology-standard-toggle) {
+  grid-template-columns: minmax(0, 1fr);
+}
+.metrology-adjust-form > header {
+  flex-wrap: wrap;
+}
+.metrology-adjust-editor {
+  grid-template-rows: minmax(0, 1fr) auto auto;
+}
+.metrology-adjust-notices {
+  max-block-size: 24dvh;
+  overflow: auto;
+  padding-inline: 16px;
+}
+.metrology-schedule-adjust textarea {
+  max-width: 100%;
+}
+
+@media (max-width: 1024px) {
+  .metrology-schedule-adjust > div {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .user-account-scroll .specific-permission-groups label {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 760px) and (height > 500px), (width < 560px) {
+  .metrology-manager-layout {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) minmax(0, 2fr);
+  }
+  .metrology-manager-layout > aside {
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+}
+@media (max-width: 760px) {
+  .metrology-manager-backdrop {
+    padding-block: env(safe-area-inset-top) env(safe-area-inset-bottom);
+  }
+  .metrology-schedule-adjust > div {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .metrology-adjust-editor > footer,
+  .user-account-modal form > footer {
+    padding: 8px;
+  }
+}
+@media (max-height: 500px) {
+  .metrology-manager-modal > header,
+  .metrology-manager-layout > aside,
+  .metrology-adjust-editor > footer {
+    padding: 6px 8px;
+  }
+}
+
+/* Keep the entire QR in view. Only the adjacent details can grow. */
+[role="dialog"].metrology-qr-modal:not([hidden]) {
+  grid-template-rows: auto minmax(0, 1fr) auto;
+}
+.metrology-qr-body {
+  min-height: 0;
+  grid-template-rows: minmax(0, 1fr);
+}
+.metrology-qr-detail {
+  max-height: 100%;
+  grid-template-columns: minmax(0, 1fr);
+}
+@media (max-width: 760px) {
+  .metrology-qr-body {
+    grid-template: minmax(0, 1fr) minmax(0, 1fr) / minmax(0, 1fr);
+  }
+}
+
+@media (min-width: 560px) and (max-width: 760px) and (max-height: 500px) {
+  .metrology-qr-body {
+    grid-template: minmax(0, 1fr) / 36% minmax(0, 1fr);
+  }
+}
+
+/* Size short histories to their content and let both lists shrink independently. */
+.document-history-sections {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: auto;
+}
+.document-history-sections > section:has(> h4) {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  min-height: min(4rem, 30dvh);
+}
+@media (max-width: 560px) {
+  .document-history-sections .document-activity-list article {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .document-history-sections .document-activity-list article small {
+    grid-column: auto;
+  }
+}
