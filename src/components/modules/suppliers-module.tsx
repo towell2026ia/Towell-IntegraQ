@@ -5,6 +5,8 @@ import { canPerformRncp } from "@/lib/rncp/permissions";
 
 import {
   AlertTriangle,
+  Building2,
+  ChartNoAxesCombined,
   CalendarClock,
   CalendarDays,
   CheckCircle2,
@@ -29,6 +31,7 @@ import { RncpInitialPhotos } from "./rncp-initial-photos";
 import { RncpGeneratedPreview } from "./rncp-generated-preview";
 import { buildRncpPdf, photoForPdf, loadRncpLogo } from "@/lib/rncp/generated-pdf";
 import styles from "./rncp-matrix.module.css";
+import directory from "./supplier-directory.module.css";
 import { deriveLifecycle, isOfficialRncp } from "@/lib/rncp/analytics";
 import { EffectivenessValue } from "./rncp-effectiveness-value";
 import { MatrixListCache } from "@/hooks/use-rncp-matrix";
@@ -204,34 +207,61 @@ function SupplierWorkspace({ session, initialYear }: { session: ActiveSession; i
       {!demo && view !== "dashboard" && (companyDirectory.loading || companyDirectory.error) ?
         <div className="access-empty">{companyDirectory.error ? <><h3>No fue posible consultar proveedores</h3><button type="button" className="button button-secondary" onClick={() => void companyDirectory.refresh()}>Reintentar</button></> : <span role="status" aria-label="Cargando proveedores">…</span>}</div> : null}
       {view === "directory" && (demo || companyDirectory.hasLoaded) ? (
-        <section className="party-directory-layout">
-          <div className="party-list-panel">
-            <label className="panel-search party-search">
-              <Search size={16} />
-              <input aria-label="Buscar proveedor" placeholder="Proveedor, código o categoría" value={query} onChange={(event) => setQuery(event.target.value)} />
-            </label>
-            <div className="configuration-count">{filteredSuppliers.length} proveedores</div>
-            <div className="party-list supplier-party-list">
+        <section className={`party-directory-layout ${directory.layout}`}>
+          <div className={`party-list-panel ${directory.directory}`}>
+            <div className={directory.searchBar}>
+              <div className={directory.count}><Building2 size={17} aria-hidden="true" />Proveedores <span>{filteredSuppliers.length}</span></div>
+              <label className={`panel-search ${directory.search}`}>
+                <Search size={16} aria-hidden="true" />
+                <input aria-label="Buscar proveedor" placeholder="Proveedor, código o categoría" value={query} onChange={(event) => setQuery(event.target.value)} />
+              </label>
+            </div>
+            <div className={`party-list supplier-party-list ${directory.list}`}>
               {filteredSuppliers.map((supplier) => (
-                <button className={supplier.id === selected?.id ? "selected" : ""} key={supplier.id} type="button" onClick={() => setSelectedId(supplier.id)}>
+                <button className={supplier.id === selected?.id ? "selected" : ""} aria-pressed={supplier.id === selected?.id} key={supplier.id} type="button" onClick={() => setSelectedId(supplier.id)}>
                   <span><strong>{supplier.name}</strong><small>{supplier.code} · {supplier.category}</small></span>
                   <span className={supplier.rncpOpen > 0 || supplier.rncpLate > 0 ? "quality-state warning" : "quality-state success"}>{effectivenessUnavailable ? "—" : supplier.rncpTotal} RNCP</span>
                 </button>
               ))}
             </div>
           </div>
-          {selected ? <div className="party-detail-panel">
-            <header><span className="detail-eyebrow"><ShieldCheck size={14} /> {selected.code}</span><h3>{selected.name}</h3><p>{selected.category} · {effectivenessUnavailable ? "En proceso: —" : "En proceso: " + (demo ? selected.rncpOpen : selectedInProcess)}</p><div className={styles.profileActions}>{!demo && canPerformRncp(session,"rncp.consultar_expedientes") && canPerformRncp(session,"rncp.consultar_dashboards") ? <button className="button button-secondary" type="button" onClick={() => { setMatrixSupplierId(selected.id); setView("dashboard"); }}><FileText size={14} /> Consultar expediente RNCP</button> : null}{canEditSupplier && companyDirectory.companies.find(c => c.id === selected.id)?.ownershipVerified !== false ? <details className={styles.moreActions}><summary>Más acciones</summary><div><button className="button button-secondary" type="button" onClick={() => {
-              const company = companyDirectory.companies.find(item => item.id === selected.id && item.kind === "supplier");
-              if (company) { setEditingSupplier(company); setCreateSupplierOpen(true); }
-            }}><Pencil size={14} /> Editar proveedor</button>{isAdministrator(session) && canPerformModuleAction(session,"suppliers","manage") && <button className={"button button-secondary " + styles.danger} type="button" onClick={() => void deactivateSupplier()}>Desactivar proveedor</button>}</div></details> : null}</div></header>
+          {selected ? <div className={`party-detail-panel ${directory.detail}`}>
+            <header className={directory.header}>
+              <div className={directory.identity}>
+                <div className={directory.title}>
+                  <h3>{selected.name}</h3>
+                  <span className="detail-eyebrow"><ShieldCheck size={14} aria-hidden="true" /> {selected.code}</span>
+                </div>
+                <p>{selected.category} · {effectivenessUnavailable ? "En proceso: —" : "En proceso: " + (demo ? selected.rncpOpen : selectedInProcess)}</p>
+              </div>
+              <div className={`${styles.profileActions} ${directory.actions}`}>
+                {!demo && canPerformRncp(session,"rncp.consultar_expedientes") && canPerformRncp(session,"rncp.consultar_dashboards") ? (
+                  <button className="button button-secondary" type="button" onClick={() => { setMatrixSupplierId(selected.id); setView("dashboard"); }}>
+                    <FileText size={16} aria-hidden="true" /> Consultar expediente RNCP
+                  </button>
+                ) : null}
+                {canEditSupplier && companyDirectory.companies.find(c => c.id === selected.id)?.ownershipVerified !== false ? (
+                  <details className={styles.moreActions}>
+                    <summary>Más acciones</summary>
+                    <div>
+                      <button className="button button-secondary" type="button" onClick={() => {
+                        const company = companyDirectory.companies.find(item => item.id === selected.id && item.kind === "supplier");
+                        if (company) { setEditingSupplier(company); setCreateSupplierOpen(true); }
+                      }}><Pencil size={14} /> Editar proveedor</button>
+                      {isAdministrator(session) && canPerformModuleAction(session,"suppliers","manage") && (
+                        <button className={"button button-secondary " + styles.danger} type="button" onClick={() => void deactivateSupplier()}>Desactivar proveedor</button>
+                      )}
+                    </div>
+                  </details>
+                ) : null}
+              </div>
+            </header>
             {!demo && canPerformRncp(session,"rncp.consultar_expedientes") && !canPerformRncp(session,"rncp.consultar_dashboards") && !rncpDirectory.error && !rncpDirectory.loading && <SupplierRncpDossier key={selected.id} session={session} reports={bySupplier.get(selected.id) ?? []} onChanged={rncpDirectory.refresh}/>}
-            {(demo || canPerformRncp(session,"rncp.consultar_dashboards")) && <div className={"party-detail-facts supplier-facts " + styles.supplierFacts}>
-              <div><small>RNCP</small><strong>{effectivenessUnavailable ? "—" : selected.rncpTotal}</strong></div>
-              <div><small>Cerrados</small><strong>{effectivenessUnavailable ? "—" : selected.rncpClosed}</strong></div>
-              <div><small>Tardíos</small><strong>{effectivenessUnavailable ? "—" : selected.rncpLate}</strong></div>
-
-              <div><small>Efectividad RNCP</small><strong>{effectivenessUnavailable ? (rncpDirectory.loading ? <span role="status" aria-label="Cargando efectividad">…</span> : "No disponible") : <EffectivenessValue percent={selected.effectiveness} />}</strong></div>
+            {(demo || canPerformRncp(session,"rncp.consultar_dashboards")) && <div className={"party-detail-facts supplier-facts " + styles.supplierFacts + " " + directory.facts}>
+              <div><small><FileText size={15} aria-hidden="true" />RNCP</small><strong>{effectivenessUnavailable ? "—" : selected.rncpTotal}</strong></div>
+              <div><small><CheckCircle2 size={15} aria-hidden="true" />Cerrados</small><strong>{effectivenessUnavailable ? "—" : selected.rncpClosed}</strong></div>
+              <div><small><CalendarClock size={15} aria-hidden="true" />Tardíos</small><strong>{effectivenessUnavailable ? "—" : selected.rncpLate}</strong></div>
+              <div><small><ChartNoAxesCombined size={15} aria-hidden="true" />Efectividad RNCP</small><strong>{effectivenessUnavailable ? (rncpDirectory.loading ? <span role="status" aria-label="Cargando efectividad">…</span> : "No disponible") : <EffectivenessValue percent={selected.effectiveness} />}</strong></div>
             </div>}
             {!demo ? <SupplierAuditProfile supplierId={selected.id} directory={auditDirectory} onOpen={setAuditFocus} /> : <section className="party-detail-section">
               <div className="section-title-row"><h4>Clasificación de auditoría</h4><span className={selected.auditRequired ? "quality-state warning" : "quality-state success"}>{selected.auditRequired ? "Auditable" : "Alto desempeño"}</span></div>

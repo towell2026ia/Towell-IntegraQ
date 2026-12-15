@@ -1,7 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { SupplierAuditCalendar, SupplierAuditDialog } from "./supplier-audit-calendar";
+import { SupplierAuditCalendar, SupplierAuditDialog, SupplierAuditProfile } from "./supplier-audit-calendar";
 import type { SupplierAuditDirectory } from "@/hooks/use-supplier-audits";
 import type { AuditWorkspace } from "@/lib/supplier-audits/model";
 
@@ -12,6 +12,42 @@ function directory(canManage: boolean, administrator = false): SupplierAuditDire
   } satisfies AuditWorkspace, loading: false, error: "", refresh: vi.fn() };
 }
 afterEach(() => vi.useRealTimers());
+
+describe("supplier dossier contacts", () => {
+  const renderProfile = (source: SupplierAuditDirectory) => renderToStaticMarkup(createElement(SupplierAuditProfile, {
+    supplierId: "supplier-real-id", directory: source, onOpen: vi.fn(),
+  }));
+
+  it("shows recorded roles and details without giving the reader editing controls", () => {
+    const source = directory(false);
+    source.data!.suppliers[0].metadata.supplierQualityContacts = {
+      notificationName: "Quality", email: "quality@example.test", emailVerified: true, phone: "12345",
+      alternateName: "Purchasing", alternateEmail: "purchasing@example.test", alternatePhone: "67890",
+    };
+    const html = renderProfile(source);
+    for (const text of ["Contacto principal", "Quality", "quality@example.test", "Correo confirmado", "12345",
+      "Contacto alterno", "Purchasing", "purchasing@example.test", "67890"]) expect(html).toContain(text);
+    expect(html).not.toContain("Editar contactos");
+  });
+
+  it("does not infer a role from order or RNCP notifications", () => {
+    const source = directory(true);
+    source.data!.suppliers[0].metadata.supplierQualityContacts = { contacts: [
+      { id: "existing", name: "Inspections", email: "first@example.test", notifyRncp: true },
+    ] };
+    const html = renderProfile(source);
+    expect(html).not.toMatch(/Contacto principal|Contacto alterno/);
+    expect(html).toContain("Seleccionado para RNCP");
+    expect(html).toContain("Editar contactos");
+  });
+
+  it("preserves the empty state and does not supply a default contact", () => {
+    const html = renderProfile(directory(false));
+    expect(html).toContain("Sin correos de contacto registrados.");
+    expect(html).not.toMatch(/<article|Contacto principal|Contacto alterno/);
+  });
+});
+
 describe("supplier audit calendar navigation", () => {
   it("offers each November day for scheduling without a settings panel", () => {
     vi.useFakeTimers(); vi.setSystemTime(new Date("2026-11-06T18:00:00Z"));

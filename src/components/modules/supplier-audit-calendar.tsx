@@ -1,7 +1,7 @@
 "use client";
 import { displayNotice } from "@/lib/operation-message";
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { ChevronLeft, ChevronRight, Download, Eye, FileSpreadsheet, Plus, Upload, X } from "lucide-react";
+import { CheckCircle2, ChevronLeft, ChevronRight, Download, Eye, FileSpreadsheet, Mail, Pencil, Phone, Plus, Users, Upload, X } from "lucide-react";
 import type { SupplierAuditDirectory } from "@/hooks/use-supplier-audits";
 import { auditCommand, auditFileUrl, auditRequest } from "@/lib/supplier-audits/client";
 import { auditDayMatch, auditStates, emptyContacts, monthDays, monthSummary, questionnaires, type AuditWorkspace, type AuditSupplier, type Questionnaire, type SupplierAudit, type SupplierAuditFile, type SupplierContacts } from "@/lib/supplier-audits/model";
@@ -12,6 +12,7 @@ import { SupplierAuditWithdrawal } from "./supplier-audit-withdrawal";
 import { SupplierContactsForm } from "./supplier-contacts-form";
 import { visibleSupplierContacts } from "@/lib/supplier-audits/contacts";
 import styles from "./supplier-audit-calendar.module.css";
+import profile from "./supplier-directory.module.css";
 
 const months = ["Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre"];
 export interface AuditFocus { id?: string; year: number; month: number; plannedDate?: string; }
@@ -172,25 +173,55 @@ export function SupplierAuditProfile({ supplierId, directory, onOpen }: { suppli
   const summary = monthSummary(audits);
   const entries = visibleSupplierContacts({ ...contacts, email: contacts.email || supplier?.contact_email || "" });
   const latest = data.files.filter(f => f.resource_type === "supplier_audit_report" && audits.some(e => e.id === f.resource_id && !isAuditWithdrawn(e))).sort((a, b) => b.created_at.localeCompare(a.created_at))[0];
-  return <section className="party-detail-section"><div className={styles.toolbar}><h4>Expediente del proveedor</h4>{data.contactsPending ? <span>Edición de contactos pendiente de activación.</span> : null}{supplier && !data.contactsPending && (data.canManage || data.administrator) ? <button type="button" className="button button-secondary" onClick={() => setEditing(true)}>Editar contactos</button> : null}</div>
-    <div className={styles.contactCards} aria-label="Contactos registrados">
-      {entries.map(entry => <article key={entry.id}>
-        <strong>{entry.name && entry.name !== entry.email ? entry.name : "Nombre no registrado"}</strong>
-        <span>{[entry.position, entry.purpose].filter(Boolean).join(" · ")}</span>
-        <dl><dt>Correo</dt><dd>{entry.email || "No registrado"}</dd><dt>Teléfono</dt><dd>{entry.phone || "No registrado"}</dd></dl>
-        {(entry.email === contacts.email || entry.id === "legacy-primary") && <small>{entry.email === contacts.email && contacts.emailVerified ? "Correo confirmado" : "Correo sin confirmar"}</small>}
-        {entry.notifyRncp && <small>Seleccionado para RNCP</small>}{entry.retired && <small>Retirado</small>}
-      </article>)}
+  return <section className={`party-detail-section ${profile.profile}`}>
+    <div className={`${styles.toolbar} ${profile.toolbar}`}>
+      <h4><Users size={18} aria-hidden="true" />Expediente del proveedor</h4>
+      {data.contactsPending ? <span>Edición de contactos pendiente de activación.</span> : null}
+      {supplier && !data.contactsPending && (data.canManage || data.administrator) ? (
+        <button type="button" className="button button-secondary" onClick={() => setEditing(true)}>
+          <Pencil size={15} aria-hidden="true" />Editar contactos
+        </button>
+      ) : null}
     </div>
-    <dl className={styles.contactDetails}>
+    <div className={`${styles.contactCards} ${profile.contacts}`} aria-label="Contactos registrados">
+      {entries.map(entry => {
+        const primary = entry.id === "legacy-primary" || Boolean(entry.email && entry.email === contacts.email);
+        const alternate = entry.id === "legacy-alternate" || Boolean(entry.email && entry.email === contacts.alternateEmail);
+        const role = primary ? "Contacto principal" : alternate ? "Contacto alterno" : "";
+        const description = [entry.position, entry.purpose === role ? "" : entry.purpose].filter(Boolean).join(" · ");
+        return <article key={entry.id} className={profile.contact}>
+          <div className={profile.contactTitle}>
+            <strong>{entry.name && entry.name !== entry.email ? entry.name : "Nombre no registrado"}</strong>
+            {role && <span className={primary ? profile.primary : profile.alternate}>{role}</span>}
+          </div>
+          {description && <span className={profile.purpose}>{description}</span>}
+          <dl>
+            <dt aria-label="Correo"><Mail size={15} aria-hidden="true" /></dt>
+            <dd>{entry.email || "No registrado"}</dd>
+            <dt aria-label="Teléfono"><Phone size={15} aria-hidden="true" /></dt>
+            <dd>{entry.phone || "No registrado"}</dd>
+          </dl>
+          <div className={profile.flags}>
+            {(entry.email === contacts.email || entry.id === "legacy-primary") && (
+              entry.email === contacts.email && contacts.emailVerified
+                ? <small className={profile.confirmed}><CheckCircle2 size={13} aria-hidden="true" />Correo confirmado</small>
+                : <small>Correo sin confirmar</small>
+            )}
+            {entry.notifyRncp && <small>Seleccionado para RNCP</small>}
+            {entry.retired && <small>Retirado</small>}
+          </div>
+        </article>;
+      })}
+    </div>
+    <dl className={`${styles.contactDetails} ${profile.details}`}>
       {contacts.qualityName && <div><dt>Contacto de Calidad</dt><dd>{contacts.qualityName}</dd></div>}
       {contacts.notificationName && contacts.notificationName !== contacts.qualityName && <div><dt>Receptor de notificaciones</dt><dd>{contacts.notificationName}</dd></div>}
       {contacts.alternateName && !entries.some(entry => entry.name === contacts.alternateName) && <div><dt>Contacto alterno</dt><dd>{contacts.alternateName}</dd></div>}
       {[contacts.phone, contacts.alternatePhone].filter((phone, i, phones) => phone && phones.indexOf(phone) === i && !entries.some(entry => entry.phone === phone)).map(phone => <div key={phone}><dt>Teléfono registrado</dt><dd>{phone}</dd></div>)}
     </dl>
-    {!entries.length && <p>Sin correos de contacto registrados.</p>}
-    <div className={styles.metrics}><div><strong>{summary.scheduled}</strong><small>Auditorías programadas</small></div><div><strong>{summary.performed}</strong><small>Auditorías realizadas</small></div></div>
-    <section className={styles.section}><h4>Histórico de auditorías y calificaciones</h4>{latest ? <p>Último informe cargado: <button className="evidence-link" type="button" onClick={() => { const e = audits.find(a => a.id === latest.resource_id)!; onOpen({ id: e.id, year: e.calendar_year, month: e.calendar_month }); }}>{latest.original_name}</button></p> : <p className={styles.note}>Informe pendiente de carga.</p>}{audits.map(event => { const result = data.results.find(r => r.audit_event_id === event.id); return <button className={styles.record} type="button" key={event.id} onClick={() => onOpen({ id: event.id, year: event.calendar_year, month: event.calendar_month })}><strong>{dateDescription(event)} · {auditStateLabel(event) ?? auditStates[event.state]}</strong><small>R: {dateLabel(event.actual_date)} · {result ? `${result.score}% · ${dateLabel(result.assessment_date)}` : "Sin calificaciones capturadas"}</small></button>; })}{!audits.length ? <p className={styles.note}>Sin auditorías asociadas a este proveedor.</p> : null}</section>
+    {!entries.length && <p className={profile.empty}>Sin correos de contacto registrados.</p>}
+    <div className={profile.audits}><div><strong>{summary.scheduled}</strong><small>Auditorías programadas</small></div><div><strong>{summary.performed}</strong><small>Auditorías realizadas</small></div></div>
+    <section className={`${styles.section} ${profile.history}`}><h4>Histórico de auditorías y calificaciones</h4>{latest ? <p>Último informe cargado: <button className="evidence-link" type="button" onClick={() => { const e = audits.find(a => a.id === latest.resource_id)!; onOpen({ id: e.id, year: e.calendar_year, month: e.calendar_month }); }}>{latest.original_name}</button></p> : <p className={styles.note}>Informe pendiente de carga.</p>}{audits.map(event => { const result = data.results.find(r => r.audit_event_id === event.id); return <button className={styles.record} type="button" key={event.id} onClick={() => onOpen({ id: event.id, year: event.calendar_year, month: event.calendar_month })}><strong>{dateDescription(event)} · {auditStateLabel(event) ?? auditStates[event.state]}</strong><small>R: {dateLabel(event.actual_date)} · {result ? `${result.score}% · ${dateLabel(result.assessment_date)}` : "Sin calificaciones capturadas"}</small></button>; })}{!audits.length ? <p className={styles.note}>Sin auditorías asociadas a este proveedor.</p> : null}</section>
     {editing && supplier ? data.contactsV2Enabled ? <SupplierContactsForm key={supplier.id} canPublish={data.administrator && data.canManage} supplier={supplier} contacts={contacts} onClose={() => setEditing(false)} onChanged={directory.refresh} /> : <LegacySupplierContactsForm supplier={supplier} contacts={contacts} onClose={() => setEditing(false)} onChanged={directory.refresh} /> : null}
   </section>;
 }
