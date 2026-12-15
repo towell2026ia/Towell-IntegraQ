@@ -4,6 +4,9 @@ import { isAdministrator, type ActiveSession } from "./session-data";
 export { qualityPolicyDocumentId } from "./quality-policy";
 export const institutionalImageTitles = ["Política de Calidad", "Política Ambiental", "Política de Seguridad e Higiene", "Objetivos de Calidad"] as const;
 const normalize = (value: string) => value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\.[^.]+$/, "").trim().toLocaleLowerCase("es");
+export function matchesInstitutionalName(value: string) {
+  return institutionalImageTitles.some(title => normalize(value) === normalize(title));
+}
 export function findInstitutionalImages(documents: ControlledDocument[], session: ActiveSession, institutionalRead = false) {
   return institutionalImageTitles.map(title => {
     const matches = documents.filter(document => !document.lifecycle?.isDeleted && document.lifecycle?.status !== "obsolete"

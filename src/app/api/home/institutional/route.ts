@@ -21,9 +21,13 @@ export async function GET(request?: Request) {
   const administrator = isAdministrator(session);
   const rows = ((itemsResult.data ?? []) as ItemRow[]).filter((row) => administrator || (row.active && (session.userType === "Usuario interno" ? row.visible_to_internal : row.visible_to_external)));
   const includeCatalog = administrator && (!request || new URL(request.url).searchParams.get("itemsOnly") !== "1");
-  const resolved = await resolveDocuments(admin, rows, includeCatalog);
-  const items = rows.map((row) => mapItem(row, resolved.documents, resolved.versions, resolved.availableFileIds, resolved.lifecycle)).filter((item) => administrator || item.available);
-  return NextResponse.json({ items, documents: includeCatalog ? resolved.catalog : undefined });
+  try {
+    const resolved = await resolveDocuments(admin, rows, includeCatalog, request?.signal);
+    const items = rows.map((row) => mapItem(row, resolved.documents, resolved.versions, resolved.availableFileIds, resolved.lifecycle)).filter((item) => administrator || item.available);
+    return NextResponse.json({ items, documents: includeCatalog ? resolved.catalog : undefined }, { headers: { "Cache-Control": "private, no-store" } });
+  } catch {
+    return NextResponse.json({ error: "No fue posible consultar las referencias institucionales." }, { status: 503 });
+  }
 }
 
 export async function PATCH(request: Request) {
@@ -50,23 +54,47 @@ export async function PATCH(request: Request) {
   return NextResponse.json({ item: mapItem(result.data as ItemRow, resolved.documents, resolved.versions, resolved.availableFileIds, resolved.lifecycle) });
 }
 
-async function resolveDocuments(admin: ReturnType<typeof createAdminClient>, items: ItemRow[], includeCatalog: boolean) {
+async function resolveDocuments(admin: ReturnType<typeof createAdminClient>, items: ItemRow[], includeCatalog: boolean, signal?: AbortSignal) {
   const configuredIds = [...new Set(items.flatMap((item) => item.document_id ? [item.document_id] : []))];
-  let documentsQuery = admin.from("controlled_documents").select("id,code,title,process_id,active,deleted_at").eq("active", true).is("deleted_at", null).order("code");
-  if (!includeCatalog) documentsQuery = documentsQuery.in("id", configuredIds.length ? configuredIds : ["00000000-0000-0000-0000-000000000000"]);
-  const documentsResult = await documentsQuery;
-  const documents = (documentsResult.data ?? []) as DocumentRow[];
-  const documentIds = documents.map((document) => document.id);
-  const [versionsResult, lifecycleResult] = await Promise.all([
-    documentIds.length ? admin.from("controlled_document_versions").select("id,document_id,revision,file_id,file_name,status").in("document_id", documentIds).eq("status", "current") : Promise.resolve({ data: [], error: null }),
-    documentIds.length ? admin.from("document_lifecycle").select("document_id,lifecycle_status,is_deleted").in("document_id", documentIds) : Promise.resolve({ data: [], error: null }),
-  ]);
-  const versions = (versionsResult.data ?? []) as VersionRow[];
-  const lifecycle = new Map(((lifecycleResult.data ?? []) as LifecycleRow[]).map((row) => [row.document_id, row]));
-  const fileIds = versions.flatMap((version) => version.file_id ? [version.file_id] : []);
-  const filesResult = fileIds.length ? await admin.from("file_objects").select("id").in("id", fileIds).is("deleted_at", null) : { data: [], error: null };
-  if (documentsResult.error || versionsResult.error || lifecycleResult.error || filesResult.error) throw new Error("INSTITUTIONAL_DOCUMENT_RESOLUTION_FAILED");
-  const availableFileIds = new Set((filesResult.data ?? []).map((file) => file.id as string));
+  const documents: DocumentRow[] = [];
+  if (includeCatalog || configuredIds.length) {
+    for (let start = 0; ; start += 500) {
+      let query = admin.from("controlled_documents").select("id,code,title,process_id,active,deleted_at").eq("active", true).is("deleted_at", null);
+      if (!includeCatalog) query = query.in("id", configuredIds);
+      const page = query.order("code").order("id").range(start, start + 499);
+      const { data, error } = await (signal ? page.abortSignal(signal) : page);
+      if (error || !data) throw new Error("INSTITUTIONAL_DOCUMENT_RESOLUTION_FAILED");
+      documents.push(...data);
+      if (data.length < 500) break;
+    }
+  }
+
+  // Bound both URL length and concurrent RLS work. Fetch only the current
+  // metadata and verify the original within the same version query.
+  const versions: VersionRow[] = [];
+  const lifecycle = new Map<string, LifecycleRow>();
+  const availableFileIds = new Set<string>();
+  async function resolveBatch(batch: DocumentRow[]) {
+    const ids = batch.map(document => document.id);
+    const current = admin.from("controlled_document_versions")
+      .select("id,document_id,revision,file_id,file_name,status,file:file_objects!controlled_document_versions_file_id_fkey(id,deleted_at)")
+      .in("document_id", ids).eq("status", "current");
+    const states = admin.from("document_lifecycle").select("document_id,lifecycle_status,is_deleted").in("document_id", ids);
+    const [revisions, lifecycles] = await Promise.all([
+      signal ? current.abortSignal(signal) : current, signal ? states.abortSignal(signal) : states,
+    ]);
+    if (revisions.error || !revisions.data || lifecycles.error || !lifecycles.data) throw new Error("INSTITUTIONAL_DOCUMENT_RESOLUTION_FAILED");
+    for (const row of lifecycles.data) lifecycle.set(row.document_id, row);
+    for (const row of revisions.data) {
+      versions.push(row);
+      const file = Array.isArray(row.file) ? row.file[0] : row.file;
+      if (file && !file.deleted_at && file.id === row.file_id) availableFileIds.add(file.id);
+    }
+  }
+  for (let i = 0; i < documents.length; i += 200) {
+    const group = [documents.slice(i, i + 100), documents.slice(i + 100, i + 200)].filter(batch => batch.length);
+    await Promise.all(group.map(resolveBatch));
+  }
   const versionMap = new Map(versions.map((version) => [version.document_id, version]));
   const catalog: InstitutionalDocumentOption[] = documents.filter((document) => lifecycleAvailable(lifecycle.get(document.id))).map((document) => { const version = versionMap.get(document.id); return { id: document.id, code: document.code, title: document.title, processId: document.process_id, currentRevision: version?.file_id && availableFileIds.has(version.file_id) ? version.revision : undefined, currentFileName: version?.file_id && availableFileIds.has(version.file_id) ? version.file_name : undefined }; });
   return { documents: new Map(documents.map((document) => [document.id, document])), versions: versionMap, lifecycle, availableFileIds, catalog };

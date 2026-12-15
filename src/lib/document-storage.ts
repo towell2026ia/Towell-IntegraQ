@@ -15,6 +15,7 @@ import type { ActiveSession } from "@/lib/session-data";
 import { createClient } from "@/lib/supabase/client";
 
 import { currentPolicyVersion, qualityPolicyQuery } from "./quality-policy";
+import { matchesInstitutionalName } from "./home-institutional-images";
 
 const privateBucket = "integraq-private";
 const maximumDocumentSizeBytes = 50 * 1024 * 1024;
@@ -537,6 +538,44 @@ export async function loadDocumentIndex(signal: AbortSignal, processIds: string[
     code: row.code, title: row.title, description: row.description ?? "",
     obsolete: row.obsolete, deleted: row.deleted,
   }));
+}
+
+// A historic filename may identify a card even when the title has changed.
+// Use the authenticated client for both discovery and retrieval of revisions.
+export async function loadHomeImageDocuments(signal: AbortSignal): Promise<ControlledDocument[]> {
+  const client = createClient();
+  async function candidates(table: "controlled_documents" | "controlled_document_versions", column: "title" | "file_name") {
+    const ids = new Set<string>();
+    for (let start = 0; ; start += 100) {
+      const { data, error } = await client.from(table)
+        .select(table === "controlled_documents" ? "id,title" : "id,document_id,file_name")
+        .or(column + ".ilike.*pol*tica*," + column + ".ilike.*objetivos*")
+        .order("id").range(start, start + 99).abortSignal(signal);
+      if (error || !data) throw new Error("No fue posible consultar las imágenes institucionales.");
+      for (const row of data as unknown as Record<string, string>[]) {
+        if (matchesInstitutionalName(row[column])) ids.add(row.document_id ?? row.id);
+      }
+      if (data.length < 100) return ids;
+    }
+  }
+  const [titles, files] = await Promise.all([
+    candidates("controlled_documents", "title"), candidates("controlled_document_versions", "file_name"),
+  ]);
+  const ids = [...new Set([...titles, ...files])];
+  const rows: StoredDocumentRow[] = [];
+  for (let start = 0; start < ids.length; start += 100) {
+    rows.push(...await readCatalogRows<StoredDocumentRow>(client, "controlled_documents", `
+      id,process_id,document_type_id,code,title,deleted_at,
+      lifecycle:document_lifecycle!document_lifecycle_document_id_fkey(lifecycle_status,is_deleted),
+      versions:controlled_document_versions!controlled_document_versions_document_id_fkey(
+        id,revision,status,file_name,updated_at,
+        file:file_objects!controlled_document_versions_file_id_fkey(id,bucket_id,object_path)
+      )
+    `, "id", { column: "id", ids: ids.slice(start, start + 100) }, { signal }));
+  }
+  const legacy = await legacyStates(client, rows.filter(row => !row.deleted_at && !firstRelation(row.lifecycle)).map(row => row.id), signal);
+  return rows.filter(row => !row.deleted_at && !legacy.get(row.id)?.is_deleted && legacy.get(row.id)?.lifecycle_status !== "obsolete")
+    .map(row => mapStoredDocument(row));
 }
 
 export async function loadStoredControlledDocuments(scope: CatalogScope = {}): Promise<ControlledDocument[]> {

@@ -12,7 +12,8 @@ import {
   Users,
 } from "lucide-react";
 import { useEffect, useState } from "react";
-import { HomeAppearanceSettings } from "./home-appearance-settings";
+import { HomeAppearanceSettings, type AppearanceState } from "./home-appearance-settings";
+import { loadHomeImageDocuments } from "@/lib/document-storage";
 import { HomeImageSettings } from "./home-image-settings";
 import styles from "./home-settings.module.css";
 import type { ControlledDocument } from "@/lib/document-control-data";
@@ -57,7 +58,8 @@ const scopeOptions: Array<{
 ];
 
 type HomeSettingsProps = {
-  documents: ControlledDocument[];
+  documents?: ControlledDocument[];
+  appearanceState: AppearanceState;
   session: ActiveSession;
   onChangeDocument: (document: ControlledDocument) => void;
   onManageDocument: (id: string) => void;
@@ -74,36 +76,25 @@ export function HomeSettingsModule(props: HomeSettingsProps) {
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
 
+  const [attempt, setAttempt] = useState(0);
+  const [loadError, setLoadError] = useState(false);
   useEffect(() => {
-    let cancelled = false;
-    void fetch("/api/home/config", { cache: "no-store" })
-      .then(async (response) => {
-        const payload = (await response.json()) as HomeConfigurationPayload;
-        if (!response.ok || !payload.configurations) {
-          throw new Error(payload.error ?? "No fue posible cargar la configuración.");
-        }
-        return payload;
-      })
-      .then((payload) => {
-        if (cancelled) return;
-        setConfigurations(payload.configurations ?? []);
+    const controller = new AbortController();
+    const { signal } = controller;
+    void fetch("/api/home/config", { cache: "no-store", signal })
+      .then(async response => {
+        const payload = await response.json() as HomeConfigurationPayload;
+        if (!response.ok || !Array.isArray(payload.configurations) || payload.persisted === false) throw new Error();
+        if (signal.aborted) return;
+        setConfigurations(payload.configurations);
         setProcesses(payload.processes ?? []);
         setUsers(payload.users ?? []);
-        setSelectedId(payload.configurations?.[0]?.id ?? "");
-        if (payload.persisted === false) {
-          setError("No fue posible recuperar la configuración de Inicio.");
-        }
+        setSelectedId(payload.configurations[0]?.id ?? "");
       })
-      .catch((caught: unknown) => {
-        if (!cancelled) {
-          setError(caught instanceof Error ? caught.message : "No fue posible cargar la configuración.");
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => { cancelled = true; };
-  }, []);
+      .catch(() => { if (!signal.aborted) setLoadError(true); })
+      .finally(() => { if (!signal.aborted) setLoading(false); });
+    return () => controller.abort();
+  }, [attempt]);
 
   const selected = configurations.find((item) => item.id === selectedId);
 
@@ -177,7 +168,11 @@ export function HomeSettingsModule(props: HomeSettingsProps) {
       {error ? <div className="form-error" role="alert">{error}</div> : null}
       {notice ? <div className="form-success" role="status"><Check size={16} /> {notice}</div> : null}
 
-      {loading ? (
+      {loadError ? (
+        <div className="form-error" role="alert">No fue posible cargar la configuración. <button type="button" onClick={() => {
+          setLoadError(false); setLoading(true); setAttempt(value => value + 1);
+        }}>Reintentar</button></div>
+      ) : loading ? (
         <section className="home-settings-loading"><LoaderCircle className="spin" size={24} /> Cargando configuración...</section>
       ) : (
         <section className="home-settings-workspace">
@@ -238,7 +233,7 @@ export function HomeSettingsModule(props: HomeSettingsProps) {
         </section>
       )}
       {canManage && <>
-        <HomeAppearanceSettings />
+        <HomeAppearanceSettings state={props.appearanceState} />
         <InstitutionalSettings {...props} />
       </>}
     </>
@@ -251,21 +246,34 @@ function InstitutionalSettings({ documents: imageDocuments, session, onChangeDoc
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
+  const [attempt, setAttempt] = useState(0);
+  const [imageAttempt, setImageAttempt] = useState(0);
+  const [images, setImages] = useState<ControlledDocument[]>();
+  const [imageError, setImageError] = useState(false);
   useEffect(() => {
-    let cancelled = false;
-    void loadInstitutionalInformation()
+    const controller = new AbortController();
+    const { signal } = controller;
+    void loadInstitutionalInformation(false, signal)
       .then(result => {
-        if (!cancelled) {
+        if (!Array.isArray(result.items) || !Array.isArray(result.documents)) throw new Error();
+        if (!signal.aborted) {
           setItems(result.items);
-          setDocuments(result.documents ?? []);
+          setDocuments(result.documents);
         }
       })
-      .catch((cause: unknown) => {
-        if (!cancelled) setError(cause instanceof Error ? cause.message : "No fue posible consultar la información institucional.");
-      })
-      .finally(() => { if (!cancelled) setLoading(false); });
-    return () => { cancelled = true; };
-  }, []);
+      .catch(() => { if (!signal.aborted) setError("No fue posible consultar las referencias institucionales."); })
+      .finally(() => { if (!signal.aborted) setLoading(false); });
+    return () => controller.abort();
+  }, [attempt]);
+
+  useEffect(() => {
+    if (imageDocuments) return;
+    const controller = new AbortController();
+    void loadHomeImageDocuments(controller.signal)
+      .then(result => { if (!controller.signal.aborted) setImages(result); })
+      .catch(() => { if (!controller.signal.aborted) setImageError(true); });
+    return () => controller.abort();
+  }, [imageAttempt, imageDocuments]);
 
   const policy = items.find(item => item.position === "POLICY_QUALITY");
   const otherItems = items.filter(item => item.position !== "POLICY_QUALITY");
@@ -278,10 +286,19 @@ function InstitutionalSettings({ documents: imageDocuments, session, onChangeDoc
         <p>Las sustituciones y recuperaciones crean una revisión para validar. Los enlaces apuntan a la versión vigente y no se copian archivos en Inicio.</p>
       </div>
     </header>
-    {error ? <div className="form-error" role="alert">{error}</div> : null}
-    {loading && <div className="home-settings-loading"><LoaderCircle className="spin" size={22} /> Cargando referencias…</div>}
+    {error && <div className="form-error" role="alert">{error} <button type="button" onClick={() => {
+      setError(""); setLoading(true); setAttempt(value => value + 1);
+    }}>Reintentar</button></div>}
+    {imageError && <div className="form-error" role="alert">No fue posible cargar las imágenes. <button type="button" onClick={() => {
+      setImageError(false); setImageAttempt(value => value + 1);
+    }}>Reintentar</button></div>}
+    {loading && <div className="home-settings-loading" role="status"><LoaderCircle className="spin" size={22} /> Cargando referencias…</div>}
     <div className={styles.list}>
-      <HomeImageSettings documents={imageDocuments} session={session} onChange={onChangeDocument} onManage={onManageDocument}
+      <HomeImageSettings documents={imageDocuments ?? images ?? []} loading={!imageDocuments && !images} failed={imageError}
+        session={session} onChange={updated => {
+          setImages(current => current?.map(doc => doc.id === updated.id ? updated : doc));
+          onChangeDocument(updated);
+        }} onManage={onManageDocument}
         policyReference={policy && <InstitutionalReference initial={policy} documents={documents} />} />
       {otherItems.length > 0 && <div className={styles.otherItems}>
         {otherItems.map(item => <article className={styles.entry} key={item.position} aria-label={item.title}>

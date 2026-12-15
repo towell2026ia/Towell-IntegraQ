@@ -111,6 +111,10 @@ export function HomeModule({ onNavigate, sources, loading = false, baseDashboard
   const [institutionalItems, setInstitutionalItems] = useState<InstitutionalItem[]>([]);
   const [selectedInstitutionalText, setSelectedInstitutionalText] = useState<InstitutionalItem | null>(null);
   const [institutionalError, setInstitutionalError] = useState("");
+  const [referenceLoad, setReferenceLoad] = useState<"loading" | "ready" | "error">("loading");
+  const [referenceAttempt, setReferenceAttempt] = useState(0);
+  const [imageFailure, setImageFailure] = useState(false);
+  const [imageAttempt, setImageAttempt] = useState(0);
   const [sectionConfigurations, setSectionConfigurations] = useState<
     HomeSectionConfiguration[] | undefined
   >(sources.sectionConfigurations);
@@ -130,14 +134,15 @@ export function HomeModule({ onNavigate, sources, loading = false, baseDashboard
   }, [sources.session.workspaceMode]);
 
   useEffect(() => {
-    let cancelled = false;
-    const refresh = async () => {
-      try { const result = await loadInstitutionalInformation(true); if (!cancelled) { setInstitutionalItems(result.items.filter((item) => item.active && item.available)); setInstitutionalError(""); } }
-      catch (cause) { if (!cancelled) setInstitutionalError(cause instanceof Error ? cause.message : "No fue posible consultar la información institucional."); }
-    };
-    void refresh();
-    return () => { cancelled = true; };
-  }, []);
+    const controller = new AbortController();
+    const { signal } = controller;
+    void loadInstitutionalInformation(true, signal).then(result => {
+      if (signal.aborted) return;
+      setInstitutionalItems(result.items.filter(item => item.active && item.available));
+      setReferenceLoad("ready");
+    }).catch(() => { if (!signal.aborted) setReferenceLoad("error"); });
+    return () => controller.abort();
+  }, [referenceAttempt]);
 
   useEffect(() => {
     if (!selectedInstitutionalText) return;
@@ -172,8 +177,30 @@ export function HomeModule({ onNavigate, sources, loading = false, baseDashboard
     ([key, value]) => key === "from" || key === "to" ? Boolean(value) : value !== "all",
   ).length;
 
-  const incomplete = Boolean(dashboard.pendingSources?.length);
-  const incompleteText = incomplete ? "Actualizando…" : dashboard.unavailableSources?.length ? "Consulta incompleta." : undefined;
+  const dashboardError = productionHome ? (useBase ? baseFailed : serverHome.failed)
+    : visibleSections.has("quality-policy") && sources.documentLoadError;
+  const loadingScope = productionHome && ["Administrador", "Usuario interno"].includes(sources.session.userType) && !dashboard.pendingSources && !dashboardError;
+  const queryStatus = (...sources: string[]) => {
+    if (loadingScope || dashboard.pendingSources?.some(source => sources.includes(source))) return "Actualizando…";
+    if ((dashboardError && !dashboard.pendingSources) || dashboard.unavailableSources?.some(source => sources.includes(source))) return "Consulta incompleta.";
+  };
+  const incompleteText = queryStatus("documents", "indicators", "approvals", "audits", "calibrations", "corrective-actions");
+  const activityStatus = queryStatus("activity", "documents", "corrective-actions", "indicators");
+  const eventsStatus = queryStatus("audits");
+  const loadErrors = [
+    dashboardError && (dashboard.unavailableSources?.length === 1 && dashboard.unavailableSources[0] === "activity"
+      ? "No se pudo actualizar la actividad reciente." : "Una sección no pudo actualizarse."),
+    referenceLoad === "error" && "No fue posible consultar la información institucional.",
+    imageFailure && "No fue posible consultar las imágenes.",
+  ].filter(Boolean).join(" ");
+  function retryFailed() {
+    if (referenceLoad === "error") { setReferenceLoad("loading"); setReferenceAttempt(value => value + 1); }
+    if (imageFailure) { setImageFailure(false); setImageAttempt(value => value + 1); }
+    if (!dashboardError) return;
+    if (!productionHome) onNavigate("documents");
+    else if (useBase) baseRetry?.();
+    else serverHome.retry();
+  }
   function changeDate(field: "from" | "to", value: string) {
     setFilters(current => current[field] === value ? current : { ...current, [field]: value });
   }
@@ -240,7 +267,7 @@ export function HomeModule({ onNavigate, sources, loading = false, baseDashboard
                     <ChevronRight size={16} />
                   </button>
                 );
-              }) : <p>No hay resultados dentro de tu alcance.</p>}
+              }) : <p>{queryStatus("documents", "indicators", "corrective-actions") ?? "No hay resultados dentro de tu alcance."}</p>}
             </div>
           ) : null}
         </div>
@@ -273,9 +300,10 @@ export function HomeModule({ onNavigate, sources, loading = false, baseDashboard
         </section>
       ) : null}
 
-      {(productionHome ? (useBase ? baseFailed : serverHome.failed) : visibleSections.has("quality-policy") && sources.documentLoadError) ? <p role="alert">Una sección no pudo actualizarse. <button type="button" onClick={productionHome ? (useBase ? baseRetry : serverHome.retry) : () => onNavigate("documents")}>Reintentar</button></p> : null}
-      {!productionHome && visibleSections.has("quality-policy") && sources.documentsLoading ? <p role="status">Cargando imágenes del catálogo documental…</p> : null}
-      {(productionHome ? canPerformModuleAction(sources.session, "home", "view") && ["Administrador", "Usuario interno"].includes(sources.session.userType) : visibleSections.has("quality-policy") && !sources.documentLoadError && !sources.documentsLoading) ? <HomeInstitutionalImages sectionVisible={productionHome && dashboard.pendingSources ? visibleSections.has("quality-policy") : undefined} key={sources.session.authUserId ?? sources.session.userId} documents={sources.documents} institutionalRead={productionHome} session={sources.session} /> : null}
+      {loadErrors ? <p role="alert">{loadErrors} <button type="button" onClick={retryFailed}>Reintentar</button></p> : null}
+      {loadingScope || referenceLoad === "loading" || (!productionHome && visibleSections.has("quality-policy") && sources.documentsLoading)
+        ? <p role="status">{loadingScope ? "Cargando Inicio…" : "Cargando información institucional…"}</p> : null}
+      {(productionHome ? canPerformModuleAction(sources.session, "home", "view") && ["Administrador", "Usuario interno"].includes(sources.session.userType) : visibleSections.has("quality-policy") && !sources.documentLoadError && !sources.documentsLoading) ? <HomeInstitutionalImages sectionVisible={productionHome && dashboard.pendingSources ? visibleSections.has("quality-policy") : undefined} key={imageAttempt} onFailure={setImageFailure} documents={sources.documents} institutionalRead={productionHome} session={sources.session} /> : null}
 
       {institutionalItems.length && (visibleSections.has("quality-policy") || sources.session.userType === "Cliente" || sources.session.userType === "Proveedor") ? (
         <section className="home-dashboard-section home-institutional-section" aria-label="Información institucional">
@@ -339,7 +367,7 @@ export function HomeModule({ onNavigate, sources, loading = false, baseDashboard
       </section> : null}
 
       {visibleSections.has("upcoming-events") ? <section className="home-dashboard-section home-upcoming-section">
-        <SectionHeader eyebrow="Calendario" title="Próximos eventos" icon={CalendarClock} count={dashboard.upcomingEvents.length} />
+        <SectionHeader eyebrow="Calendario" title="Próximos eventos" icon={CalendarClock} count={eventsStatus ? undefined : dashboard.upcomingEvents.length} />
         <div className="home-upcoming-list">
           {dashboard.upcomingEvents.length ? dashboard.upcomingEvents.slice(0, 6).map((event) => (
             <button key={event.id} type="button" onClick={() => onNavigate(event.module, event.targetId)}>
@@ -347,7 +375,7 @@ export function HomeModule({ onNavigate, sources, loading = false, baseDashboard
               <span><strong>{event.title}</strong><small>{event.detail}</small></span>
               <ChevronRight size={16} />
             </button>
-          )) : <EmptyState icon={CalendarDays} text="No hay eventos próximos." />}
+          )) : <EmptyState icon={CalendarDays} text={eventsStatus ?? "No hay eventos próximos."} />}
         </div>
       </section> : null}
 
@@ -403,7 +431,7 @@ export function HomeModule({ onNavigate, sources, loading = false, baseDashboard
       </section> : null}
 
       {visibleSections.has("recent-activity") ? <section className="home-dashboard-section home-activity-section">
-        <SectionHeader eyebrow="Trazabilidad" title="Actividad reciente" icon={Clock3} count={dashboard.recentActivity.length} />
+        <SectionHeader eyebrow="Trazabilidad" title="Actividad reciente" icon={Clock3} count={activityStatus ? undefined : dashboard.recentActivity.length} />
         <div className="home-activity-list">
           {dashboard.recentActivity.length ? dashboard.recentActivity.slice(0, 7).map((activity) => {
             const Icon = moduleIcons[activity.module] ?? Clock3;
@@ -414,7 +442,7 @@ export function HomeModule({ onNavigate, sources, loading = false, baseDashboard
                 <time dateTime={activity.occurredAt}>{dateTimeFormatter.format(new Date(activity.occurredAt))}</time>
               </button>
             );
-          }) : <EmptyState icon={Clock3} text="No hay actividad dentro del alcance seleccionado." />}
+          }) : <EmptyState icon={Clock3} text={activityStatus ?? "No hay actividad dentro del alcance seleccionado."} />}
         </div>
       </section> : null}
 

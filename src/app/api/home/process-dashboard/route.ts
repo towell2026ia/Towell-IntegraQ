@@ -27,7 +27,8 @@ export async function GET(request: Request) {
       client.from("processes").select("id,name,organization_id,process_owner_user_id").eq("organization_id", session.organizationId ?? "").eq("active", true).order("id"),
     ]);
     recordTime(imagesOnly ? "image-scope" : "dashboard-scope", configStarted);
-    if (profile.error || !profile.data?.organization_id || profile.data.organization_id !== session.organizationId || profile.data.status !== "active" || !["administrator","internal"].includes(profile.data.user_type) || profile.data.workspace_mode === "demo") return NextResponse.json({ error: "La cuenta no tiene un ámbito productivo válido." }, { status: 403 });
+    if (profile.error) throw new Error("HOME_PROFILE_UNAVAILABLE");
+    if (!profile.data?.organization_id || profile.data.organization_id !== session.organizationId || profile.data.status !== "active" || !["administrator","internal"].includes(profile.data.user_type) || profile.data.workspace_mode === "demo") return NextResponse.json({ error: "La cuenta no tiene un ámbito productivo válido." }, { status: 403 });
     if (sectionRead.error || processRead.error) throw new Error("HOME_SCOPE_UNAVAILABLE");
     const admin = imagesOnly && profile.data.user_type !== "administrator" ? createAdminClient() : client;
     type Filter = [string, "eq" | "in" | "is", unknown];
@@ -52,7 +53,15 @@ export async function GET(request: Request) {
     async function children(table: string, columns: string, column: string, ids: string[], order = "id", authenticated = false, periodRange?: { from: string; to: string }) {
       const rows: HomeRow[] = [];
       const batchSize = column === "period.indicator_id" ? 50 : 100;
-      for (let i = 0; i < ids.length; i += batchSize) rows.push(...await read(table, columns, [[column, "in", ids.slice(i, i + batchSize)]], order, authenticated, periodRange));
+      // Two bounded batches keep the document card independent of slow activity reads.
+      const width = table === "controlled_document_versions" ? 2 : 1;
+      for (let i = 0; i < ids.length; i += width * batchSize) {
+        const pages = [];
+        for (let start = i; start < ids.length && start < i + width * batchSize; start += batchSize) {
+          pages.push(read(table, columns, [[column, "in", ids.slice(start, start + batchSize)]], order, authenticated, periodRange));
+        }
+        for (const page of await Promise.all(pages)) rows.push(...page);
+      }
       return rows;
     }
     const org = profile.data.organization_id;
@@ -160,7 +169,7 @@ export async function GET(request: Request) {
         return { actions, actionPlans };
       } },
       { module: "documents", run: async () => {
-        const documents = canPerformModuleAction(session, "documents", "view") ? (await children("controlled_documents", "id,process_id,organization_id,code,title,document_type_id,active,deleted_at", "process_id", processIds, "id", true)).filter(d => d.organization_id === org || d.organization_id === null) : [];
+        const documents = canPerformModuleAction(session, "documents", "view") ? (await children("controlled_documents", "id,process_id,organization_id,code,title,document_type_id,active,deleted_at", "process_id", processIds, "id", true)).filter(d => d.active === true && !d.deleted_at && (d.organization_id === org || d.organization_id === null)) : [];
         const documentIds = [...new Set(documents.map(d => text(d, "id")))];
         const [lifecycle, versions, documentActivity] = await Promise.all([
           children("document_lifecycle", "document_id,is_deleted,lifecycle_status", "document_id", documentIds, "document_id"),

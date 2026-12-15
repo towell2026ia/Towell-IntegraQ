@@ -38,19 +38,21 @@ export async function GET() {
   }
 
   const admin = await createClient();
-  const [sectionsResult, processesResult, usersResult] = await Promise.all([
+  const isAdmin = session.userType === "Administrador";
+  const [sectionsResult, processesResult, usersResult, processCatalogResult, profilesResult] = await Promise.all([
     admin.from("home_sections").select("id,label,description,scope,visible_to_administrators,active").order("display_order"),
     admin.from("home_section_processes").select("home_section_id,process_id"),
     admin.from("home_section_users").select("home_section_id,user_id"),
+    isAdmin ? admin.from("processes").select("id,name,level,parent_id,active").eq("active", true).order("id") : null,
+    isAdmin ? admin.from("profiles").select("id,external_id,full_name,status,user_type").eq("status", "active").in("user_type", ["administrator", "internal"]).order("full_name") : null,
   ]);
 
-  if (sectionsResult.error || processesResult.error || usersResult.error) {
+  if (sectionsResult.error || processesResult.error || usersResult.error || processCatalogResult?.error || profilesResult?.error) {
     return NextResponse.json({
       error: "No fue posible recuperar la configuración de Inicio.",
     }, { status: 503 });
   }
 
-  const isAdmin = session.userType === "Administrador";
   const currentIds = new Set([session.authUserId, session.userId].filter(Boolean));
   const configurations = ((sectionsResult.data ?? []) as HomeSectionRow[])
     .filter((row) => homeSectionDefinitions.some((section) => section.id === row.id))
@@ -77,16 +79,11 @@ export async function GET() {
     return NextResponse.json({ configurations, persisted: true });
   }
 
-  const [processCatalogResult, profilesResult] = await Promise.all([
-    admin.from("processes").select("id,name,level,parent_id,active").eq("active", true).order("id"),
-    admin.from("profiles").select("id,external_id,full_name,status,user_type").eq("status", "active").in("user_type", ["administrator", "internal"]).order("full_name"),
-  ]);
-
   return NextResponse.json({
     configurations,
     persisted: true,
-    processes: processCatalogResult.data ?? [],
-    users: profilesResult.data ?? [],
+    processes: processCatalogResult?.data ?? [],
+    users: profilesResult?.data ?? [],
   });
 }
 

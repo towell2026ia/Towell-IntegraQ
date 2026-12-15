@@ -16,6 +16,7 @@ const documents: ControlledDocument[] = institutionalImageTitles.map((name, inde
 
 function renderSettings(session: ActiveSession) {
   return renderToStaticMarkup(<HomeSettingsModule documents={documents} session={session}
+    appearanceState={{ appearance: { textSize: 100, revision: 0 }, loading: false, error: "", refresh: vi.fn() }}
     onChangeDocument={vi.fn()} onManageDocument={vi.fn()} />);
 }
 
@@ -34,6 +35,28 @@ describe("Administración institucional de Inicio", () => {
       expect(html).toContain("Rev. 0 · " + title);
       expect(html).toContain("Rev. 1 · " + title);
     }
+  });
+
+  it("no da por ausentes las cuatro imágenes mientras espera o si falla la consulta", () => {
+    function render(loading: boolean, failed: boolean) {
+      return renderToStaticMarkup(<HomeImageSettings loading={loading} failed={failed} documents={[]}
+        session={activeSession} onChange={vi.fn()} onManage={vi.fn()} policyReference={<span>Enlace de consulta</span>} />);
+    }
+    expect(render(true, false).match(/Cargando imagen y revisiones/g)).toHaveLength(4);
+    for (const html of [render(true, false), render(false, true)]) {
+      expect(html).not.toContain("No se encontró");
+      expect(html).toContain("Enlace de consulta");
+    }
+    expect(render(false, false)).toContain("No se encontró");
+  });
+
+  it("sin vigente ofrece el histórico únicamente por selección expresa", () => {
+    const doc = { ...documents[0], versions: documents[0].versions.slice(1) };
+    const html = renderToStaticMarkup(<HomeImageSettings documents={[doc]} session={activeSession}
+      onChange={vi.fn()} onManage={vi.fn()} />);
+    expect(html).toContain("Sin revisión vigente");
+    expect(html).toContain("Rev. 0 · ");
+    expect(html).not.toContain("Revisión 0 · Obsoleta");
   });
 
   it("mantiene el enlace en la misma ficha y no duplica operaciones sobre un mismo documento", () => {

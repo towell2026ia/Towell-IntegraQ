@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type { ActiveSession } from "./session-data";
 import { emptyHomeDashboardFilters, type HomeDashboardData, type HomeDashboardFilters } from "./home-dashboard";
 import { emptyOperationalHome } from "./home-process-data";
@@ -8,13 +8,12 @@ import { sessionAccessKey } from "./workspace-continuity";
 export function useHomeProcessData(session: ActiveSession, filters: HomeDashboardFilters = emptyHomeDashboardFilters, enabled = true) {
   const query = new URLSearchParams({ ...filters }).toString();
   const accessKey = sessionAccessKey(session);
-  const key = accessKey + query;
-  const [state, setState] = useState<{ key: string; dashboard: HomeDashboardData } | null>(null);
-  const [failure, setFailure] = useState<string | null>(null);
-  const cached = useRef(new Map<string, { at: number; dashboard: HomeDashboardData }>());
-  useEffect(() => { cached.current.clear(); }, [accessKey]);
   const [attempt, setAttempt] = useState(0);
-  const retry = useCallback(() => { cached.current.clear(); setAttempt(value => value + 1); }, []);
+  // The same filters after a visit to Settings still require a new authorization snapshot.
+  const request = useMemo(() => ({ accessKey, query, enabled, attempt }), [accessKey, query, enabled, attempt]);
+  const [state, setState] = useState<{ request: typeof request; dashboard: HomeDashboardData } | null>(null);
+  const [failure, setFailure] = useState<typeof request | null>(null);
+  const retry = useCallback(() => setAttempt(value => value + 1), []);
   useEffect(() => {
     window.addEventListener("integraq:indicators-changed", retry);
     return () => window.removeEventListener("integraq:indicators-changed", retry);
@@ -22,19 +21,15 @@ export function useHomeProcessData(session: ActiveSession, filters: HomeDashboar
   useEffect(() => {
     if (!enabled || session.workspaceMode === "demo" || !["Administrador", "Usuario interno"].includes(session.userType)) return;
     const controller = new AbortController();
-    const saved = cached.current.get(key);
-    const warm = saved && Date.now() - saved.at < 15_000;
-    setState(warm ? { key, dashboard: saved.dashboard } : null);
-    setFailure(null);
     const refresh = async () => {
+      let dashboard: HomeDashboardData | undefined;
       try {
         const response = await fetch(`/api/home/process-dashboard?${query}`, { cache: "no-store", signal: controller.signal, headers: { Accept: "application/x-ndjson" } });
         if (!response.ok) throw new Error("HOME_LOAD_FAILED");
         if (!response.body) throw new Error("HOME_STREAM_MISSING");
         const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
         let buffer = "";
-        let dashboard: HomeDashboardData | undefined;
-        let keepWarm = Boolean(warm);
+
         for (;;) {
           const chunk = await reader.read();
           if (chunk.done) break;
@@ -43,23 +38,31 @@ export function useHomeProcessData(session: ActiveSession, filters: HomeDashboar
           buffer = lines.pop() ?? "";
           for (const line of lines) {
             dashboard = { ...dashboard, ...JSON.parse(line) } as HomeDashboardData;
-            if (keepWarm && saved && (JSON.stringify(saved.dashboard.visibleSections) !== JSON.stringify(dashboard.visibleSections) || JSON.stringify(saved.dashboard.processScope.ids) !== JSON.stringify(dashboard.processScope.ids) || dashboard.unavailableSources?.length)) keepWarm = false;
-            if (!controller.signal.aborted && (!keepWarm || !dashboard.pendingSources?.length)) setState({ key, dashboard });
+            if (!controller.signal.aborted) setState({ request, dashboard });
           }
         }
         if (buffer || !dashboard || dashboard.pendingSources?.length) throw new Error("HOME_STREAM_INCOMPLETE");
-        if (!controller.signal.aborted && !dashboard.unavailableSources?.length) {
-          if (cached.current.size >= 8) cached.current.delete(cached.current.keys().next().value!);
-          cached.current.set(key, { at: Date.now(), dashboard });
+      } catch {
+        if (controller.signal.aborted) return;
+        // An interrupted stream does not invalidate sections already confirmed in this response.
+        if (dashboard?.pendingSources) {
+          const pending = new Set(dashboard.pendingSources);
+          setState({ request, dashboard: {
+            ...dashboard, pendingSources: [],
+            kpis: dashboard.kpis.map(row => pending.has(row.module) && row.value === "…" ? { ...row, value: "No disponible" } : row),
+            moduleStatus: dashboard.moduleStatus.map(row => row.module && pending.has(row.module) && row.value === "…" ? { ...row, value: "No disponible" } : row),
+            unavailableSources: [...new Set([...(dashboard.unavailableSources ?? []), ...pending])],
+          } });
         }
-      } catch { if (!controller.signal.aborted) { cached.current.delete(key); setState(null); setFailure(key); } }
+        setFailure(request);
+      }
     };
     void refresh();
     return () => controller.abort();
-  }, [attempt, enabled, key, query, session.workspaceMode, session.userType]);
+  }, [enabled, request, query, session.workspaceMode, session.userType]);
   const empty = useMemo(() => emptyOperationalHome(session), [session]);
-  const dashboard = enabled && state?.key === key ? state.dashboard : { ...empty, visibleSections: [] };
-  return { dashboard, retry, failed: failure === key || Boolean(dashboard.unavailableSources?.length) };
+  const dashboard = enabled && state?.request === request ? state.dashboard : { ...empty, visibleSections: [] };
+  return { dashboard, retry, failed: failure === request || Boolean(dashboard.unavailableSources?.length) };
 
 }
 

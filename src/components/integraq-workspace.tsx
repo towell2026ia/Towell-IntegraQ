@@ -208,7 +208,6 @@ export function IntegraQWorkspace({
   const editedForm = useRef<Element | null>(null);
   const serializedSession = JSON.stringify(incomingSession);
   const session = useMemo(() => JSON.parse(serializedSession) as ActiveSession, [serializedSession]);
-  useEffect(() => () => clearHomeImages(session), [session]);
   const sessionKey=sessionAccessKey(session);
   const externalScope=isExternalUser(session);
   const demoMode = isDemoSession(session);
@@ -222,7 +221,10 @@ export function IntegraQWorkspace({
       workspaceMounted: Math.round(performance.now()),
     }));
   }, []);
-  const { appearance, error: appearanceError, refresh: refreshAppearance } = useHomeAppearance();
+  const appearanceState = useHomeAppearance(true, sessionKey);
+  const { appearance, error: appearanceError, refresh: refreshAppearance } = appearanceState;
+  const [resolvedNavigation, setResolvedNavigation] = useState<string>();
+  const homeReady = resolvedNavigation === sessionKey;
   const [claimSeed, setClaimSeed] = useState<CustomerClaim | null>(null);
   const [claimSeedId,setClaimSeedId]=useContinuityState("navigation:claim-seed","");
   const [claimDraftId,setClaimDraftId]=useContinuityState("navigation:claim-draft","");
@@ -347,6 +349,7 @@ export function IntegraQWorkspace({
       const savedVisit = readContinuity<ReviewVisit>(continuityIdentity(session),sessionAccessKey(session),"navigation:review");
       if (savedVisit && savedVisit.destination !== authorizedModule) setReviewVisit(null);
       setActiveModule(authorizedModule);
+      setResolvedNavigation(sessionKey);
       if (hash !== authorizedModule) {
         window.history.replaceState(null, "", `#${authorizedModule}`);
       }
@@ -356,7 +359,7 @@ export function IntegraQWorkspace({
     const onHashChange=()=>{if(!confirmLeaving()){const saved=readContinuity<string>(continuityIdentity(session),sessionAccessKey(session),"navigation:module");window.history.replaceState(null,"",`#${saved??getDefaultModuleForSession(session)}`);return;}syncModuleFromHash();};
     window.addEventListener("hashchange", onHashChange);
     return () => window.removeEventListener("hashchange", onHashChange);
-  }, [session,setActiveModule,setReviewVisit]);
+  }, [session,sessionKey,setActiveModule,setReviewVisit]);
 
   useEffect(() => {
     const hydrationTask = window.setTimeout(() => {
@@ -444,7 +447,9 @@ export function IntegraQWorkspace({
     window.localStorage.setItem("integraq.controlledDocuments.v1", JSON.stringify(loadedDocuments));
   }, [loadedDocuments, storageReady, demoMode]);
 
-  const needsGlobalDocuments = activeModule === "home-settings";
+  // The full catalog is only consumed by reviewSourcesChanged, never by the six Home cards.
+  const needsGlobalDocuments = activeModule === "management-review" && actionLoadedSession === sessionKey
+    && Boolean(indicatorRuntime.access) && !indicatorRuntime.error && canAccessModule(session, "documents");
   useEffect(() => {
     if (!storageReady || demoMode || !needsGlobalDocuments || externalScope) return;
     const controller = new AbortController();
@@ -603,7 +608,7 @@ export function IntegraQWorkspace({
     () => demoMode ? buildHomeDashboard(homeSources) : null,
     [demoMode, homeSources],
   );
-  const productionHome = useHomeProcessData(session, undefined, activeModule === "home" || notificationsOpen);
+  const productionHome = useHomeProcessData(session, undefined, (homeReady && activeModule === "home") || notificationsOpen);
   const homeDashboard = localHomeDashboard ?? productionHome.dashboard;
 
   const changeModule = async (module: WorkspaceModuleId, targetId?: string, origin?: ReviewSection | "menu", year?: number, beforeOpen?: () => void) => {
@@ -769,17 +774,17 @@ export function IntegraQWorkspace({
           {reviewBusy && <progress aria-label="Abriendo apartado" />}
           {reviewNotice && <p role="alert">{reviewNotice}</p>}
           {canReturnFromReview(session, Boolean(visit), activeModule) && <ReviewReturnButton onReturn={() => changeModule("management-review")} />}
-          {activeModule === "home" ? <HomeModule baseRetry={productionHome.retry} baseFailed={productionHome.failed} baseDashboard={productionHome.dashboard} loading={demoMode && !storageReady} onNavigate={changeModule} sources={homeSources} /> : null}
+          {homeReady && activeModule === "home" ? <HomeModule key={sessionKey} baseRetry={productionHome.retry} baseFailed={productionHome.failed} baseDashboard={productionHome.dashboard} loading={demoMode && !storageReady} onNavigate={changeModule} sources={homeSources} /> : null}
           {activeModule === "processes" ? <ProcessesModule /> : null}
           {activeModule === "organization" ? <OrganizationModule key={sessionKey} session={session} demoMode={demoMode} /> : null}
           {activeModule === "access" ? <AccessModule session={session} /> : null}
-          {activeModule === "home-settings" ? <HomeSettingsModule onChangeDocument={(updated) => {
+          {homeReady && activeModule === "home-settings" ? <HomeSettingsModule key={sessionKey} appearanceState={appearanceState} onChangeDocument={(updated) => {
             clearHomeImages(session);
             catalogCache.index.clear();
             catalogCache.lists.clear();
             catalogCache.current.clear();
             setControlledDocuments(current => current.map(document => document.id === updated.id ? updated : document));
-          }} documents={controlledDocuments} session={session} onManageDocument={(id) => changeModule("documents", id)} /> : null}
+          }} documents={demoMode ? controlledDocuments : undefined} session={session} onManageDocument={(id) => changeModule("documents", id)} /> : null}
           {activeModule === "data-traceability" ? <ActivityLogModule /> : null}
           {activeModule === "documents" ? <DocumentsModule reviewDocument={visit?.sectionId === "policy" || visit?.sectionId === "manual" ? visit.sectionId : undefined} cache={catalogCache} liveCatalog={!demoMode} controlledDocuments={controlledDocuments} focusId={navigationTarget?.module === "documents" ? navigationTarget.id : undefined} forms={demoMode ? forms : documentForms?.key === sessionKey ? documentForms.rows : []} key={sessionKey + (navigationTarget?.module === "documents" ? navigationTarget.id : "index")} onControlledDocumentsChange={setControlledDocuments} session={session} /> : null}
           {activeModule === "forms" ? (demoMode ? <FormsModule forms={forms} onFormsChange={changeForms} session={session} /> : <LiveFormsModule key={sessionKey} session={session} />) : null}

@@ -12,9 +12,11 @@ type ImageSettingsProps = {
   onChange: (document: ControlledDocument) => void;
   onManage: (id: string) => void;
   policyReference?: ReactNode;
+  loading?: boolean;
+  failed?: boolean;
 };
 
-export function HomeImageSettings({ documents, session, onChange, onManage, policyReference }: ImageSettingsProps) {
+export function HomeImageSettings({ documents, session, onChange, onManage, policyReference, loading, failed }: ImageSettingsProps) {
   if (!isAdministrator(session)) return null;
   const slots = findInstitutionalImages(documents, session);
   // A document can match one title by name and another by an earlier filename.
@@ -29,7 +31,7 @@ export function HomeImageSettings({ documents, session, onChange, onManage, poli
   return Array.from(entries.values(), ({ slot, titles }) => (
     <article key={slot.title} className={styles.entry} aria-label={titles.join(" · ")}>
       <h4>{titles.join(" · ")}{slot.document && <small>{slot.document.code}</small>}</h4>
-      {slot.document ? (
+      {failed ? null : loading ? <p role="status">Cargando imagen y revisiones…</p> : slot.document ? (
         <ImageVersions key={slot.document.id} document={slot.document} session={session} onChange={onChange} onManage={onManage} />
       ) : (
         <p>{slot.ambiguous ? "Hay varias referencias candidatas. Requiere revisión documental." : "No se encontró un documento autorizado asociado a este espacio."}</p>
@@ -39,7 +41,7 @@ export function HomeImageSettings({ documents, session, onChange, onManage, poli
   ));
 }
 function ImageVersions({ document, session, onChange, onManage }: { document: ControlledDocument; session: ActiveSession; onChange: (document: ControlledDocument) => void; onManage: (id: string) => void }) {
-  const [selectedId, setSelectedId] = useState(document.versions.find(version => version.status === "current")?.id ?? document.versions[0]?.id ?? "");
+  const [selectedId, setSelectedId] = useState(document.versions.find(version => version.status === "current")?.id ?? "");
   const [file, setFile] = useState<File | undefined>();
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
@@ -60,6 +62,7 @@ function ImageVersions({ document, session, onChange, onManage }: { document: Co
     <div className={styles.preview}>
       <label>Versiones de la imagen
         <select value={selectedId} onChange={event => setSelectedId(event.target.value)}>
+          {!selectedId && <option value="">Sin revisión vigente</option>}
           {document.versions.map(version => <option key={version.id} value={version.id}>Rev. {version.revision} · {version.fileName}</option>)}
         </select>
       </label>

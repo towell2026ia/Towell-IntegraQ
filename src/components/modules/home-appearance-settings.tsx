@@ -1,9 +1,10 @@
 "use client";
 import { useState, type CSSProperties } from "react";
 import { homeTextSizes, type HomeTextSize } from "@/lib/home-appearance";
-import { useHomeAppearance } from "@/lib/use-home-appearance";
-export function HomeAppearanceSettings() {
-  const { appearance, loading, error, refresh } = useHomeAppearance();
+import type { useHomeAppearance } from "@/lib/use-home-appearance";
+export type AppearanceState = ReturnType<typeof useHomeAppearance>;
+export function HomeAppearanceSettings({ state }: { state: AppearanceState }) {
+  const { appearance, loading, error, refresh } = state;
   const [draft, setDraft] = useState<HomeTextSize | null>(null);
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState("");
@@ -15,7 +16,7 @@ export function HomeAppearanceSettings() {
       const response = await fetch("/api/home/appearance", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ textSize, revision: appearance.revision }) });
       const payload = await response.json();
       if (!response.ok) throw new Error(payload.error || "No fue posible guardar la apariencia.");
-      setDraft(null); refresh(); window.dispatchEvent(new Event("integraq:appearance-changed")); setNotice("Tamaño de texto guardado para toda la plataforma.");
+      setDraft(null); window.dispatchEvent(new Event("integraq:appearance-changed")); setNotice("Tamaño de texto guardado para toda la plataforma.");
     } catch (cause) { setSaveError(cause instanceof Error ? cause.message : "No fue posible guardar."); }
     finally { setSaving(false); }
   }

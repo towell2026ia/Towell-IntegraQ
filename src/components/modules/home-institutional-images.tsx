@@ -9,35 +9,50 @@ import styles from "./home-institutional-images.module.css";
 import { sessionAccessKey } from "@/lib/workspace-continuity";
 import { getHomeImageUrl } from "@/lib/use-home-process-data";
 
-type ImageBundle = { key: string; documents: ControlledDocument[]; urls: Record<string, string>; error?: boolean; denied?: boolean; fresh?: boolean };
-const bundles = new WeakMap<ActiveSession, { bundle: ImageBundle; until: number }>();
+type ImageBundle = { key: string; documents: ControlledDocument[]; urls: Record<string, string>; error?: boolean; denied?: boolean };
+
+// Keep document-control invalidation scoped to the mounted session. Neither
+// documents nor signed URLs survive navigation back to Home.
+const invalidations = new WeakMap<ActiveSession, () => void>();
 export function clearHomeImages(session: ActiveSession) {
-  bundles.delete(session);
+  invalidations.get(session)?.();
 }
 
-export function HomeInstitutionalImages({ documents, session, institutionalRead = false, sectionVisible }: {
+export function HomeInstitutionalImages({ documents, session, institutionalRead = false, sectionVisible, onFailure }: {
   documents: ControlledDocument[]; session: ActiveSession; institutionalRead?: boolean; sectionVisible?: boolean;
+  onFailure?: (failed: boolean) => void;
 }) {
   const key = sessionAccessKey(session);
   const [bundle, setBundle] = useState<ImageBundle | null>(null);
+  const [revision, setRevision] = useState(0);
   useEffect(() => {
     if (!institutionalRead) return;
     const controller = new AbortController();
+    invalidations.set(session, () => {
+      controller.abort();
+      setBundle(null);
+      setRevision(value => value + 1);
+    });
     void (async () => {
-      const cached = bundles.get(session);
-      if (cached?.bundle.key === key && cached.until > Date.now()) return { ...cached.bundle, fresh: false };
       const response = await fetch("/api/home/process-dashboard?view=images", { cache: "no-store", signal: controller.signal });
       if (response.status === 403) return { key, documents: [], urls: {}, denied: true };
-      if (!response.ok) throw new Error("Imágenes institucionales no disponibles.");
+      if (!response.ok) throw new Error();
       const payload = await response.json();
-      const result = { key, documents: payload.imageDocuments, urls: payload.imageUrls, fresh: true };
-      if (!controller.signal.aborted) bundles.set(session, { bundle: result, until: Date.now() + 60_000 });
-      return result;
-    })().then(result => { if (!controller.signal.aborted) setBundle(result); }).catch(() => { if (!controller.signal.aborted) setBundle({ key, documents: [], urls: {}, error: true }); });
-    return () => controller.abort();
-  }, [key, institutionalRead, session]);
+      if (!Array.isArray(payload.imageDocuments) || !payload.imageUrls) throw new Error();
+      return { key, documents: payload.imageDocuments, urls: payload.imageUrls };
+    })().then(result => {
+      if (controller.signal.aborted) return;
+      setBundle(result);
+      onFailure?.(false);
+    }).catch(() => {
+      if (controller.signal.aborted) return;
+      setBundle({ key, documents: [], urls: {}, error: true });
+      onFailure?.(true);
+    });
+    return () => { controller.abort(); invalidations.delete(session); };
+  }, [key, institutionalRead, onFailure, revision, session]);
   const current = bundle?.key === key ? bundle : null;
-  if (institutionalRead && (sectionVisible === false || current?.denied || (sectionVisible === undefined && !current?.fresh))) return null;
+  if (institutionalRead && (sectionVisible === false || current?.denied || (sectionVisible === undefined && !current))) return null;
   return <section aria-label="Imágenes institucionales" className={styles.grid}>
     {findInstitutionalImages(institutionalRead ? current?.documents ?? [] : documents, session, institutionalRead).map((slot, position) => <article key={slot.title} className={styles.card}>
       <h3>{slot.title}</h3>
@@ -55,7 +70,7 @@ export function InstitutionalImage({ version, title, institutionalRead = false, 
     void (institutionalRead ? getHomeImageUrl(version.id) : getControlledDocumentDownloadUrl(version)).then(value => {
       if (!value) throw new Error("No se encontró una referencia al archivo original.");
       if (!cancelled) { setUrl(value); setError(""); }
-    }).catch((cause: unknown) => { if (!cancelled) setError(cause instanceof Error ? cause.message : "No fue posible consultar la imagen."); });
+    }).catch(() => { if (!cancelled) setError("No fue posible consultar la imagen."); });
     return () => { cancelled = true; };
   }, [version, retry, institutionalRead, initialUrl]);
   async function openFullSize() {
