@@ -28,7 +28,12 @@
   line-height: 1.25;
 }
 .count span, .title > span, .primary { background: var(--primary-soft); color: var(--primary-strong); }
-.searchBar .search { background: var(--surface-soft); font-size: .95em; }
+.searchBar .search {
+  container-type: inline-size;
+  background: var(--surface-soft);
+  font-size: .95em;
+}
+.search input::placeholder { font-size: min(1em, 6.2cqi); }
 .search svg, .header svg, .toolbar svg, .facts svg { flex: none; }
 .search:focus-within { outline: 2px solid var(--primary); outline-offset: 1px; }
 
