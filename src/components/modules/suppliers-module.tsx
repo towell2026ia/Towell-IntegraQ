@@ -1,7 +1,6 @@
 "use client";
 
 import { SupplierRncpDossier } from "./supplier-rncp-dossier";
-import { SupplierOwnership } from "./supplier-ownership";
 import { canPerformRncp } from "@/lib/rncp/permissions";
 
 import {
@@ -227,7 +226,6 @@ function SupplierWorkspace({ session, initialYear }: { session: ActiveSession; i
               if (company) { setEditingSupplier(company); setCreateSupplierOpen(true); }
             }}><Pencil size={14} /> Editar proveedor</button>{isAdministrator(session) && canPerformModuleAction(session,"suppliers","manage") && <button className={"button button-secondary " + styles.danger} type="button" onClick={() => void deactivateSupplier()}>Desactivar proveedor</button>}</div></details> : null}</div></header>
             {!demo && canPerformRncp(session,"rncp.consultar_expedientes") && !canPerformRncp(session,"rncp.consultar_dashboards") && !rncpDirectory.error && !rncpDirectory.loading && <SupplierRncpDossier key={selected.id} session={session} reports={bySupplier.get(selected.id) ?? []} onChanged={rncpDirectory.refresh}/>}
-            {companyDirectory.companies.find(c => c.id === selected.id)?.ownershipVerified === false && <SupplierOwnership key={selected.id} supplier={selected.id} canVerify={isAdministrator(session) && session.specificPermissions?.["proveedores.regularizar_titularidad"] !== false} refresh={companyDirectory.refresh} />}
             {(demo || canPerformRncp(session,"rncp.consultar_dashboards")) && <div className={"party-detail-facts supplier-facts " + styles.supplierFacts}>
               <div><small>RNCP</small><strong>{effectivenessUnavailable ? "—" : selected.rncpTotal}</strong></div>
               <div><small>Cerrados</small><strong>{effectivenessUnavailable ? "—" : selected.rncpClosed}</strong></div>
