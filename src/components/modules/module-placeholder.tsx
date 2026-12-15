@@ -1,4 +1,4 @@
-import { CheckCircle2, CircleDashed, Database, Network } from "lucide-react";
+import { CheckCircle2, CircleDashed, Network } from "lucide-react";
 
 import type { WorkspaceModuleMeta } from "@/lib/navigation";
 
@@ -36,7 +36,6 @@ export function ModulePlaceholder({ module }: ModulePlaceholderProps) {
           <div className="readiness-complete"><CheckCircle2 size={18} /><span><strong>Navegación</strong><small>Ruta disponible</small></span></div>
           <div><CircleDashed size={18} /><span><strong>Alcance</strong><small>Por confirmar</small></span></div>
           <div><CircleDashed size={18} /><span><strong>Datos</strong><small>Modelo pendiente</small></span></div>
-          <div><Database size={18} /><span><strong>Persistencia</strong><small>Sin Supabase</small></span></div>
         </div>
       </section>
     </>

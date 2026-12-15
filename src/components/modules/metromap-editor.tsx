@@ -189,7 +189,7 @@ export function MetroMapEditor({
             <small>
               {savedAt
                 ? `Guardado local ${new Date(savedAt).toLocaleString("es-MX")}`
-                : "Edición local sin Supabase"}
+                : "Edición local"}
             </small>
           </div>
         </div>

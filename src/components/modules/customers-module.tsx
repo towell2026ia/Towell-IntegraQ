@@ -1,4 +1,5 @@
 "use client";
+import { displayNotice } from "@/lib/operation-message";
 
 import {
   CheckCircle2,
@@ -149,7 +150,7 @@ export function CustomersModule({ fromReview = false, demoMode, session, onCreat
 
       {companyDirectory.error && companyDirectory.hasLoaded ? <p role="alert">No se pudo actualizar el catálogo. Se conserva la vista cargada. <button type="button" onClick={()=>void companyDirectory.refresh()}>Reintentar</button></p> : null}
       {notice ? <p role="status">{notice}</p> : null}
-      {operationError ? <p role="alert">{operationError}</p> : null}
+      {operationError ? <p role="alert">{displayNotice(operationError, "No fue posible confirmar los cambios del cliente.")}</p> : null}
 
       <section className="metric-grid" aria-label="Resumen de clientes">
         <QualityMetric icon={<Users size={18} />} label="Clientes registrados" value={customers.length} tone="neutral" />
@@ -203,7 +204,7 @@ export function CustomersModule({ fromReview = false, demoMode, session, onCreat
                 <div><ClipboardCheck size={17} /><span><strong>Acciones desde Root2Cause</strong><small>Se muestran reclamos, acciones correctivas y planes vinculados.</small></span></div>
               </div>
             </section>}
-          </div> : <div className="party-detail-panel"><p>{demoMode ? "No hay clientes en el catálogo." : "No hay clientes activos registrados en Supabase."}</p></div>}
+          </div> : <div className="party-detail-panel"><p>{demoMode ? "No hay clientes en el catálogo." : "No hay clientes activos registrados."}</p></div>}
         </section>
       ) : null}
 

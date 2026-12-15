@@ -21,7 +21,7 @@ modules.scheduler=cjs("scheduler","scheduler.production.js",dom);
 for (const [name,ext] of Object.entries({
   "components/modules/a3-analysis-workbench":"tsx","components/workspace-continuity":"tsx",
   "lib/workspace-continuity":"ts","lib/root2cause/draft-cache":"ts","lib/root2cause/action-plan":"ts",
-  "lib/root2cause/cause-links":"ts","lib/root2cause/assistant":"ts","lib/root-cause-draft-storage":"ts",
+  "lib/root2cause/cause-links":"ts","lib/root2cause/assistant":"ts","lib/root-cause-draft-storage":"ts","lib/operation-message":"ts",
   "lib/root-cause-customers":"ts","components/modules/corrective-actions-module":"tsx",
   "lib/corrective-action-access":"ts","lib/corrective-action-list":"ts","lib/domain":"ts",
 })) modules["@/"+name]=ts.transpileModule(readFileSync("src/"+name+"."+ext,"utf8"),{
@@ -112,7 +112,7 @@ try{
   for(let i=7;i>0;i--) await page.getByRole("button",{name:"Anterior"}).click();
   assert.equal(await page.getByLabel("Título",{exact:true}).inputValue(),"Expediente de prueba local");
   await page.getByRole("button",{name:"Ayuda IA",exact:true}).click();
-  await page.getByText(/HTTP 504/).waitFor();
+  await page.getByText(/Se agotó el tiempo de espera/).waitFor();
   assert.equal(aiCalls,1);
   failSave=true;
   await page.getByRole("button",{name:"Guardar borrador"}).click();
@@ -132,11 +132,11 @@ try{
   await page.getByText("Cambios pendientes de guardar",{exact:true}).waitFor();
   assert.equal(await page.getByLabel("Título",{exact:true}).inputValue(),"Edición durante el guardado");
   await page.getByRole("button",{name:"Guardar borrador"}).click();
-  await page.getByText("Guardado confirmado en Supabase · revisión 2").waitFor();
+  await page.getByText("Guardado confirmado · revisión 2").waitFor();
   await page.getByText("Evidencia habilitada",{exact:false}).first().waitFor();
   const second=await openSession();
   await second.getByRole("button",{name:/Edición durante el guardado.*revisión 2/}).click();
-  await second.getByText("Guardado confirmado en Supabase · revisión 2").waitFor();
+  await second.getByText("Guardado confirmado · revisión 2").waitFor();
   assert.equal(await second.getByLabel("Título",{exact:true}).inputValue(),document.payload.draft.title);
   assert.equal(await second.getByPlaceholder("Qué ocurrió, dónde, cuándo y con qué evidencia").inputValue(),document.payload.draft.problem);
   let endWait;
@@ -153,7 +153,7 @@ try{
   document={...document,source:"customer",payload:{...document.payload,draft:{...document.payload.draft,
     origin:"customer",qualityCaseId:claim.id,relatedPartyId:claim.external_organization_id}}};
   const linked=await openSession(claim);
-  await linked.getByText("Guardado confirmado en Supabase · revisión 2").waitFor();
+  await linked.getByText("Guardado confirmado · revisión 2").waitFor();
   assert.equal(await linked.getByLabel("Título",{exact:true}).inputValue(),document.payload.draft.title);
   const base={organizationId:"fixture-org",dueDate:"2099-01-01",owner:"Responsable",area:"Calidad",progress:25,title:"Expediente autorizado"};
   const cases=[

@@ -1,4 +1,5 @@
 "use client";
+import { operationMessage } from "@/lib/operation-message";
 
 import { CalendarCheck, CheckCircle2, Eraser, FileCheck2, Paperclip, PenLine, Save, Trash2, Upload, X } from "lucide-react";
 import { type FormEvent, type PointerEvent as ReactPointerEvent, useRef, useState } from "react";
@@ -43,7 +44,7 @@ function VerificationReportForm({ asset, assets, onClose, onSave, session }: Pro
       const values = template === "F-CA-51" ? scaleValues(form) : lengthValues(form);
       await onSave({ ...common, values });
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "No fue posible guardar el informe.");
+      setError(!readiness.ready ? readiness.reason : operationMessage(cause, "No se pudo confirmar el guardado del informe."));
     } finally {
       setSubmitting(false);
     }
@@ -60,7 +61,7 @@ function VerificationReportForm({ asset, assets, onClose, onSave, session }: Pro
       {template === "F-CA-53" ? <LengthFields /> : null}
 
       <section className="metrology-signature-section"><div><p className="module-kicker">Cierre del informe</p><h4>Resultado y firma</h4></div><div className="metrology-signature-controls"><label><span>Resultado</span><select value={result} onChange={(event) => setResult(event.target.value as MetrologyResult)}><option value="accepted">Conforme</option><option value="conditional">Con ajuste / condicionado</option><option value="rejected">No conforme / fuera de servicio</option></select></label><label><span>Firma con usuario</span><input disabled value={`${session.name} · ${session.position}`} /></label></div><SignaturePad onChange={setSignature} /></section>
-      {error ? <p className="form-error metrology-form-error">{error}</p> : null}
+      {error ? <p className="form-error metrology-form-error" role="alert">{error}</p> : null}
       <footer className="metrology-form-footer"><span><CheckCircle2 size={15} /> Se guardará con fecha, usuario y trazabilidad del equipo.</span><div><button className="button button-ghost" onClick={onClose} type="button">Cancelar</button><button className="button button-primary" disabled={submitting} type="submit"><Save size={16} /> {submitting ? "Guardando…" : "Firmar y guardar"}</button></div></footer>
     </form>
   </section></div>;
@@ -84,7 +85,7 @@ function ExternalCalibrationCloseout({ asset, onClose, onSave, session }: Omit<P
       const values: CalibrationValues = { reportDeliveryDate: deliveryDate, certificates, confirmedOk: true };
       await onSave({ ...buildReportIdentity(asset, session, "CALIBRATION", deliveryDate, nextDueDate), result: "accepted", values });
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "No fue posible cerrar la calibración.");
+      setError(operationMessage(cause, "No se pudo confirmar el cierre de la calibración."));
     } finally { setSubmitting(false); }
   }
 
@@ -95,7 +96,7 @@ function ExternalCalibrationCloseout({ asset, onClose, onSave, session }: Omit<P
       <section className="metrology-controlled-section"><header><h4>Certificados adjuntos</h4><small>PDF o imágenes · uno o varios archivos</small></header><div className="metrology-certificate-upload">{documentAdministrator ? <label className={`button button-secondary file-button ${submitting ? "disabled" : ""}`}><Upload size={16} /> Adjuntar certificados<input accept=".pdf,.png,.jpg,.jpeg,.webp" disabled={submitting} multiple type="file" onChange={(event) => { const selected = Array.from(event.target.files ?? []); setFiles((current) => [...current, ...selected].filter((file, index, all) => all.findIndex((candidate) => candidate.name === file.name && candidate.size === file.size) === index)); event.currentTarget.value = ""; }} /></label> : <p><Paperclip size={16} /> Solo el administrador puede adjuntar certificados.</p>}{files.length ? <div className="metrology-certificate-list">{files.map((file, index) => <div key={`${file.name}-${file.size}`}><FileCheck2 size={16} /><span><strong>{file.name}</strong><small>{formatBytes(file.size)}</small></span><button className="icon-button" type="button" onClick={() => setFiles((current) => current.filter((_, fileIndex) => fileIndex !== index))} aria-label={`Quitar ${file.name}`}><Trash2 size={15} /></button></div>)}</div> : documentAdministrator ? <p><Paperclip size={16} /> Sin certificados adjuntos</p> : null}</div></section>
       <label className={`metrology-ok-confirmation ${confirmedOk ? "checked" : ""}`}><input checked={confirmedOk} onChange={(event) => setConfirmedOk(event.target.checked)} type="checkbox" /><CheckCircle2 size={21} /><span><strong>Equipo OK</strong><small>Confirmo que revisé el o los certificados. Al guardar, el equipo quedará vigente y se reprogramará con el plazo definido por el administrador.</small></span></label>
       <p className="metrology-system-trace">El cierre quedará registrado automáticamente a nombre de {session.name}.</p>
-      {error ? <p className="form-error metrology-form-error">{error}</p> : null}
+      {error ? <p className="form-error metrology-form-error" role="alert">{error}</p> : null}
       <footer className="metrology-form-footer"><span><CheckCircle2 size={15} /> Sólo se guardan fecha de entrega, certificados y confirmación OK.</span><div><button className="button button-ghost" onClick={onClose} type="button">Cancelar</button><button className="button button-primary" disabled={!documentAdministrator || submitting || !files.length || !confirmedOk} type="submit"><Save size={16} /> {submitting ? "Guardando certificados…" : "Confirmar OK y reprogramar"}</button></div></footer>
     </form>
   </section></div>;

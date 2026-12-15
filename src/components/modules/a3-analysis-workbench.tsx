@@ -1,4 +1,5 @@
 "use client";
+import { displayNotice } from "@/lib/operation-message";
 import ui from "./a3-editor.module.css";
 
 import {
@@ -330,7 +331,7 @@ function DraftEditor({focusIssue,onCancel,onComplete,session,initialClaim,onCust
 
   const resumeSavedDraft = async (id: string) => {
     if (operation.current) return;
-    if (id === draft.evidenceId && !draftSaved && !window.confirm("¿Reemplazar los cambios de este editor por la revisión guardada en Supabase?")) return;
+    if (id === draft.evidenceId && !draftSaved && !window.confirm("¿Reemplazar los cambios de este editor por la revisión guardada en el servidor?")) return;
     operation.current = true;
     setSaving(true); setSaveError(""); setSyncError(false);
     setOpening(true);
@@ -402,7 +403,7 @@ function DraftEditor({focusIssue,onCancel,onComplete,session,initialClaim,onCust
     operation.current = true;
     setSaving(true); setSaveError(""); setSyncError(false);
     try { await persistDraft(); }
-    catch (error) { setSyncError(true); setSaveError(error instanceof Error ? error.message : "Supabase no confirmó el guardado."); }
+    catch (error) { setSyncError(true); setSaveError(error instanceof Error ? error.message : "No se confirmó el guardado."); }
     finally { operation.current = false; setSaving(false); }
   };
 
@@ -447,7 +448,7 @@ function DraftEditor({focusIssue,onCancel,onComplete,session,initialClaim,onCust
       } else if (saved.confirmedHash === remoteHash || remote.revision === saved.revision) {
         setDraftRevision(remote.revision);
       } else {
-        setSyncError(true); setSaveError("Supabase tiene una revisión distinta. Revisa los cambios locales antes de abrir la revisión del servidor.");
+        setSyncError(true); setSaveError("Hay una revisión distinta en el servidor. Revisa los cambios locales antes de abrir la revisión del servidor.");
       }
     } catch (error) {
       if (saved.revision || !(error instanceof RootCauseHttpError && error.status === 404)) {
@@ -642,7 +643,7 @@ function DraftEditor({focusIssue,onCancel,onComplete,session,initialClaim,onCust
 
       {session.userType==="Administrador" && draftToDelete && <div className="corrective-delete-backdrop"><section role="dialog" aria-modal="true" aria-label="Confirmar eliminación del borrador">
         <h3>Eliminar borrador</h3><p>{draftToDelete.title || "Análisis sin título"}</p><p>{draftToDelete.id}</p>
-        {saveError && <p role="alert">{saveError}</p>}
+        {saveError && <p role="alert">{displayNotice(saveError, "No se pudo confirmar la operación del borrador.")}</p>}
         <div><button type="button" className="button button-secondary" autoFocus disabled={isSaving} onClick={()=>setDraftToDelete(undefined)}>Cancelar</button>
         <button type="button" className="button button-primary" disabled={isSaving} onClick={()=>void deleteDraft(draftToDelete)}>Confirmar eliminación</button></div>
       </section></div>}
@@ -666,7 +667,7 @@ function DraftEditor({focusIssue,onCancel,onComplete,session,initialClaim,onCust
         <StageHelp.Provider value={<button className="button button-secondary" type="button" disabled={aiDisabled || opening || draft.reviewedSteps?.includes(step)} onClick={()=>void requestAiSuggestions("step")}><Sparkles size={14}/> Ayuda IA</button>}>
         <div className={ui.assistance}>
           {isAiLoading ? <span role="status"><LoaderCircle size={15} className="spin"/> Consultando IA… <button className="button button-secondary" type="button" onClick={()=>aiController.current?.abort()}>Cancelar espera</button></span> :
-           aiError ? <span role="alert"><ShieldAlert size={16}/> {aiError}</span> : aiNotice && <span role="status">{aiNotice}</span>}
+           aiError ? <span role="alert"><ShieldAlert size={16}/> {displayNotice(aiError, "No fue posible consultar la IA.")}</span> : aiNotice && <span role="status">{aiNotice}</span>}
           {reviewControls()}
           {field && field.step===step && !draft.reviewedSteps?.includes(step) && <details key={field.name}>
             <summary>Edición puntual con IA · {field.label}</summary>
@@ -692,7 +693,7 @@ function DraftEditor({focusIssue,onCancel,onComplete,session,initialClaim,onCust
 
       <footer className="a3-footer">
         <button className="button button-ghost" type="button" disabled={isSaving} onClick={()=>{if(confirmLeaving())onCancel();}}>Salir al listado</button>
-        <span role="status">{editing ? (draft === initialDraft ? "" : "Cambios pendientes de guardar") : syncError ? (cacheError ? "Error de sincronización; cambios en el editor" : "Error de sincronización; cambios conservados en este dispositivo") : draftSaved ? "Guardado confirmado en Supabase · revisión " + draftRevision : "Cambios pendientes de guardar"}</span>
+        <span role="status">{editing ? (draft === initialDraft ? "" : "Cambios pendientes de guardar") : syncError ? (cacheError ? "Error de sincronización; cambios en el editor" : "Error de sincronización; cambios conservados en este dispositivo") : draftSaved ? "Guardado confirmado · revisión " + draftRevision : "Cambios pendientes de guardar"}</span>
         <div>
           <button className="button button-secondary" type="button" disabled={isSaving} onClick={()=>void (editing ? completeAnalysis() : saveChanges())}><Save size={15}/> {isSaving ? "Guardando…" : editing ? "Guardar cambios" : "Guardar borrador"}</button>
           <button className="button button-secondary" type="button" disabled={step === 0 || finalizing || opening} onClick={() => navigateToStep(step - 1)}><ChevronLeft size={16} /> Anterior</button>
@@ -702,7 +703,7 @@ function DraftEditor({focusIssue,onCancel,onComplete,session,initialClaim,onCust
       </footer>
       {!editing && getMissingFinalRequirements(draft, responsibleIds).length ? <details className="a3-stage-hint"><summary>Faltan estos datos para finalizar ({getMissingFinalRequirements(draft, responsibleIds).length})</summary><ul>{getMissingFinalRequirements(draft, responsibleIds).map(item => <li key={item}>{item}</li>)}</ul></details> : null}
       {cacheError && <p role="alert">{cacheError}</p>}
-      {saveError ? <p role="alert">{saveError} {cacheError ? "" : "Los cambios permanecen en el editor."} {(draftId || syncError) && draft.evidenceId && <button type="button" disabled={isSaving} onClick={()=>void resumeSavedDraft(draft.evidenceId!)}>Abrir revisión de Supabase</button>}</p> : null}
+      {saveError ? <p role="alert">{displayNotice(saveError, "No se pudo confirmar la operación del borrador.")} {cacheError ? "" : "Los cambios permanecen en el editor."} {(draftId || syncError) && draft.evidenceId && <button type="button" disabled={isSaving} onClick={()=>void resumeSavedDraft(draft.evidenceId!)}>Abrir revisión guardada</button>}</p> : null}
     </section>
   );
 }

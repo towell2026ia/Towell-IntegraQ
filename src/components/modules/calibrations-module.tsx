@@ -1,4 +1,5 @@
 "use client";
+import { operationMessage } from "@/lib/operation-message";
 
 import {
   AlertTriangle,
@@ -81,7 +82,7 @@ export function CalibrationsModule({ assets, focusId, onAssetsChange, session }:
       setReports(workspace.reports);
       setServerConnected(true);
       setFormAssetId((current) => workspace.assets.some((asset) => asset.id === current) ? current : workspace.assets.find((asset) => !asset.isReferenceStandard)?.id ?? workspace.assets[0]?.id ?? "");
-    }).catch((error) => { if (active) setWorkspaceError(error instanceof Error ? error.message : "No fue posible conectar el expediente."); });
+    }).catch((error) => { if (active) setWorkspaceError(operationMessage(error, "No fue posible cargar el expediente de metrología.")); });
     return () => { active = false; };
   }, [onAssetsChange]);
 
@@ -167,7 +168,7 @@ export function CalibrationsModule({ assets, focusId, onAssetsChange, session }:
     const nextAssets = [{ ...asset, id: crypto.randomUUID(), publicToken: crypto.randomUUID().replace(/-/g, ""), evidenceCount: 0 }, ...assets];
     onAssetsChange(nextAssets);
     setCreateOpen(false);
-    void persist(nextAssets, reports).catch((error) => setWorkspaceError(error instanceof Error ? error.message : "No fue posible guardar el equipo."));
+    void persist(nextAssets, reports).catch((error) => setWorkspaceError(operationMessage(error, "No se pudo confirmar el guardado del equipo.")));
   }
 
   async function updateAsset(asset: MeasurementAsset) {
@@ -189,12 +190,12 @@ export function CalibrationsModule({ assets, focusId, onAssetsChange, session }:
       </section>
 
       <section className="metrology-agent-panel metrology-native-workflow work-panel">
-        <header><span><FileText size={20} /></span><div><small>Mini app interna</small><h3>Verificaciones y cierre de calibraciones externas</h3></div><span className={`risk-storage-status ${serverConnected ? "connected" : "local"}`}>{serverConnected ? "Conectado a Supabase" : "Sin conexión"}</span></header>
+        <header><span><FileText size={20} /></span><div><small>Mini app interna</small><h3>Verificaciones y cierre de calibraciones externas</h3></div></header>
         <div className="metrology-agent-controls">
           <label><span>Equipo</span><select value={formAsset?.id ?? ""} onChange={(event) => setFormAssetId(event.target.value)}>{activeAssets.map((asset) => <option key={asset.id} value={asset.id}>{asset.code} · {asset.name}{asset.isReferenceStandard ? " · Patrón" : ""}</option>)}</select></label>
           <div className="metrology-form-route"><span>Formato asignado</span><strong>{formAsset ? getMetrologyTemplateName(getMetrologyReportTemplate(formAsset)) : "Selecciona un equipo"}</strong><small>{formAssetReport ? `Último: ${formatDate(formAssetReport.completedAt)} · ${formAssetReport.performedBy}` : "Sin informe previo en la plataforma"}</small></div>
         </div>
-        {workspaceError ? <p className="metrology-workspace-error"><AlertTriangle size={15} />{workspaceError}</p> : null}
+        {workspaceError ? <p className="metrology-workspace-error" role="alert"><AlertTriangle size={15} />{workspaceError}</p> : null}
         <footer><span><BadgeCheck size={15} /> {formAsset?.activity === "calibration" ? "La calibración se cierra sólo con fecha, certificados y check OK." : "La verificación se llena y firma con su formato controlado."}</span><button className="button button-primary" disabled={!formAsset || !serverConnected || !canExecute} type="button" onClick={() => formAsset && setSelectedAsset(formAsset)}><ClipboardCheck size={15} /> {formAsset?.activity === "calibration" ? "Entregar certificados" : "Abrir formato"}</button></footer>
       </section>
 

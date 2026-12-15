@@ -1,4 +1,5 @@
 "use client";
+import { operationMessage } from "@/lib/operation-message";
 
 import {
   AlertTriangle,
@@ -119,7 +120,7 @@ export function RisksOpportunitiesModule({ initialTab = "summary", indicators, i
       const auditLogged = await onDeleteRisk(id, reason, kind);
       setDeletionNotice(auditLogged ? `${id} se retiró del listado; sus relaciones permanecen.` : `${id} se retiró, pero no fue posible registrar el evento secundario de auditoría.`);
     } catch (error) {
-      setDeletionNotice(error instanceof Error ? error.message : "No fue posible retirar el registro.");
+      setDeletionNotice(operationMessage(error, "No fue posible confirmar el retiro del registro."));
     } finally {
       setDeletingRiskId(null);
     }
@@ -133,7 +134,7 @@ export function RisksOpportunitiesModule({ initialTab = "summary", indicators, i
     <div className="risk-module">
       <section className="module-heading risk-module-heading">
         <div><p className="module-kicker">Planeación, contexto y control</p><h2>Riesgos y oportunidades</h2><p>Estrategia de Dirección, FODA colaborativo, SO/SOD, tratamientos y eficacia en un solo expediente.</p></div>
-        <div className="risk-heading-meta"><span className={`risk-storage-status ${serverConnected ? "connected" : "local"}`}>{serverConnected ? "Conectado a Supabase" : "Copia local"}</span><span className="risk-cycle"><CalendarClock size={16} /><small>Ciclo</small><strong>{state.cycle}</strong></span><span className={`risk-cycle-status ${state.cycleStatus}`}>{state.cycleStatus === "preparation" ? "Histórico en preparación" : state.cycleStatus === "active" ? "Vigente" : "Cerrado"}</span></div>
+        <div className="risk-heading-meta">{!serverConnected && <span className="risk-storage-status local">Copia local</span>}<span className="risk-cycle"><CalendarClock size={16} /><small>Ciclo</small><strong>{state.cycle}</strong></span><span className={`risk-cycle-status ${state.cycleStatus}`}>{state.cycleStatus === "preparation" ? "Histórico en preparación" : state.cycleStatus === "active" ? "Vigente" : "Cerrado"}</span></div>
       </section>
 
       <nav className="risk-tabs" aria-label="Vistas de riesgos y oportunidades">
@@ -141,7 +142,7 @@ export function RisksOpportunitiesModule({ initialTab = "summary", indicators, i
       </nav>
 
       {tab === "summary" ? <RiskSummary critical={critical} overdue={overdue} pendingContributions={pendingContributions} state={state} visibleRisks={visibleRisks} withoutDetection={withoutDetection} /> : null}
-      {tab === "direction" ? <DirectionView activationError={activationError} activationMessage={activationMessage} activating={activating} canEdit={isAdministrator(session)} canDelete={serverConnected && isAdministrator(session)} deletingId={deletingRiskId} deletionNotice={deletionNotice} onActivate={async () => { setActivationError(""); setActivationMessage(""); setActivating(true); try { const result = await onActivate(); setActivationMessage(`Análisis iniciado para ${result.processCount} procesos. ${result.notifiedUsers} usuarios recibieron la notificación.${result.uncoveredProcessIds.length ? ` Sin responsable directo: ${result.uncoveredProcessIds.join(", ")}.` : ""}`); } catch (error) { setActivationError(error instanceof Error ? error.message : "No fue posible iniciar el análisis."); } finally { setActivating(false); } }} onChange={onChange} onDelete={(kind, id, title, related) => void deleteItem(kind, id, title, related)} serverConnected={serverConnected} state={state} /> : null}
+      {tab === "direction" ? <DirectionView activationError={activationError} activationMessage={activationMessage} activating={activating} canEdit={isAdministrator(session)} canDelete={serverConnected && isAdministrator(session)} deletingId={deletingRiskId} deletionNotice={deletionNotice} onActivate={async () => { setActivationError(""); setActivationMessage(""); setActivating(true); try { const result = await onActivate(); setActivationMessage(`Análisis iniciado para ${result.processCount} procesos. ${result.notifiedUsers} usuarios recibieron la notificación.${result.uncoveredProcessIds.length ? ` Sin responsable directo: ${result.uncoveredProcessIds.join(", ")}.` : ""}`); } catch (error) { setActivationError(operationMessage(error, "No fue posible iniciar el análisis.")); } finally { setActivating(false); } }} onChange={onChange} onDelete={(kind, id, title, related) => void deleteItem(kind, id, title, related)} serverConnected={serverConnected} state={state} /> : null}
       {tab === "okr" ? <OkrView indicators={indicators} indicatorResults={indicatorResults} onNavigate={onNavigateToIndicators} processIds={[...allowedProcessIds]} /> : null}
       {tab === "swot" ? <SwotView canEdit={canEdit} onChange={onChange} processId={processId} setProcessId={setProcessId} session={session} state={state} /> : null}
       {tab === "matrix" ? <RiskMatrix canEdit={canEdit} canDelete={serverConnected && isAdministrator(session)} deletingRiskId={deletingRiskId} deletionNotice={deletionNotice} onAdd={() => {setEditingRisk(undefined);setRiskEditorOpen(true);}} onEdit={risk=>{setEditingRisk(risk);setRiskEditorOpen(true);}} onDelete={(risk) => void deleteItem("risk", risk.id, risk.title, state.actions.filter((action) => action.riskId === risk.id).length)} risks={records} /> : null}

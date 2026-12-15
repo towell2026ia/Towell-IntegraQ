@@ -1,0 +1,72 @@
+/* Only the document icon and title occupy the workflow header. */
+.metrology-native-workflow > header {
+  grid-template-columns: max-content minmax(0, 1fr);
+}
+
+.metrology-mobile-actions,
+.metrology-scope-tabs,
+.metrology-adjust-form > header,
+.risk-heading-meta {
+  flex-wrap: wrap;
+}
+
+.metrology-scope-tabs {
+  row-gap: 0;
+  overflow: visible;
+}
+
+.metrology-mobile-actions .button {
+  flex: 1 1 auto;
+}
+
+.metrology-mobile-actions .button,
+.metrology-scope-tabs button,
+.metrology-native-workflow .button,
+.metrology-heading-actions .button {
+  max-width: 100%;
+  white-space: normal;
+}
+
+.metrology-native-workflow h3,
+.metrology-form-route,
+.metrology-adjust-form > header,
+.metrology-register .asset-mobile-row,
+.metrology-workspace-error {
+  min-width: 0;
+  word-break: normal;
+  overflow-wrap: break-word;
+}
+
+.metric-grid .metric strong,
+.risk-metric > strong {
+  line-height: 1.2;
+}
+
+.metric-grid > .metric:has(> div:last-child) {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+
+.metric-grid > .metric > div:last-child {
+  flex: 1 1 min-content;
+}
+
+.metric-grid > .metric > div:last-child span {
+  overflow-wrap: break-word;
+}
+
+@media (max-width: 365px) {
+  .metric-grid > .metric:has(> div:last-child) {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .metric-grid > .metric > div:last-child {
+    flex: none;
+    max-width: 100%;
+  }
+}
+
+.placeholder-panel .readiness-steps {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+}

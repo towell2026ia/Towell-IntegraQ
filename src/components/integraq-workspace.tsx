@@ -1,4 +1,5 @@
 "use client";
+import { operationMessage } from "@/lib/operation-message";
 import { useContinuityState, useNavigationScroll } from "@/components/workspace-continuity";
 import { continuityIdentity, sessionAccessKey, readContinuity, writeContinuity, confirmLeaving, hasUnsavedChanges, listenForBackgroundRefresh, traceContinuity } from "@/lib/workspace-continuity";
 
@@ -480,7 +481,7 @@ export function IntegraQWorkspace({
         setRiskLoadError("");
       })
       .catch((cause: unknown) => {
-        if (active) { setRiskServerReady(false); setRiskLoadError(cause instanceof Error ? cause.message : "No se pudo consultar la matriz de riesgos."); }
+        if (active) { setRiskServerReady(false); setRiskLoadError(operationMessage(cause, "No fue posible consultar la matriz de riesgos.")); }
       });
     return () => { active = false; };
   }, [sessionKey, externalScope, storageReady, riskRetry, activeModule, demoMode]);
@@ -501,7 +502,7 @@ export function IntegraQWorkspace({
         .catch((cause: unknown) => {
           if (!active) return;
           setRiskServerReady(false);
-          setRiskLoadError(cause instanceof Error ? cause.message : "No se pudo guardar la matriz de riesgos.");
+          setRiskLoadError(operationMessage(cause, "No se pudo confirmar el guardado de la matriz de riesgos."));
         });
     }, 700);
     return () => { active = false; window.clearTimeout(timer); };

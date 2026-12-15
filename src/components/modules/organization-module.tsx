@@ -1,4 +1,5 @@
 "use client";
+import { displayNotice } from "@/lib/operation-message";
 
 import { Building2, Check, ChevronRight, FileCheck2, Network, Pencil, Plus, RefreshCw, Search, ShieldCheck, Trash2, UserRound, Users, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -86,7 +87,7 @@ export function OrganizationModule({ session, demoMode = false }: { session: Act
       await loadPositions();
       window.dispatchEvent(new Event(positionsChangedEvent));
     } catch (error) {
-      setFeedback(error instanceof Error ? error.message : "No fue posible guardar el puesto.");
+      setFeedback(displayNotice(error instanceof Error ? error.message : "", "No fue posible guardar el puesto."));
     } finally { setSaving(false); }
   }
 
@@ -102,7 +103,7 @@ export function OrganizationModule({ session, demoMode = false }: { session: Act
       await loadPositions();
       window.dispatchEvent(new Event(positionsChangedEvent));
     } catch (error) {
-      setFeedback(error instanceof Error ? error.message : "No fue posible eliminar el puesto.");
+      setFeedback(displayNotice(error instanceof Error ? error.message : "", "No fue posible eliminar el puesto."));
     } finally { setSaving(false); }
   }
 

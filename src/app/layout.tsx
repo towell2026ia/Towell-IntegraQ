@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 
 import "@/app/globals.css";
 import "@/app/modal-scroll.css";
+import "@/app/operational-text.css";
 
 export const metadata: Metadata = {
   title: "IntegraQ",
