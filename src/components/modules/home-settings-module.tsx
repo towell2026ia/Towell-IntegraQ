@@ -14,8 +14,9 @@ import {
 import { useEffect, useState } from "react";
 import { HomeAppearanceSettings } from "./home-appearance-settings";
 import { HomeImageSettings } from "./home-image-settings";
+import styles from "./home-settings.module.css";
 import type { ControlledDocument } from "@/lib/document-control-data";
-import type { ActiveSession } from "@/lib/session-data";
+import { isAdministrator, type ActiveSession } from "@/lib/session-data";
 
 import type {
   HomeSectionConfiguration,
@@ -55,7 +56,15 @@ const scopeOptions: Array<{
   { id: "specific-users", label: "Usuarios específicos", detail: "Visible solamente para las cuentas seleccionadas." },
 ];
 
-export function HomeSettingsModule({ documents, session, onManageDocument, onChangeDocument }: { onChangeDocument: (document: ControlledDocument) => void; documents: ControlledDocument[]; session: ActiveSession; onManageDocument: (id: string) => void }) {
+type HomeSettingsProps = {
+  documents: ControlledDocument[];
+  session: ActiveSession;
+  onChangeDocument: (document: ControlledDocument) => void;
+  onManageDocument: (id: string) => void;
+};
+
+export function HomeSettingsModule(props: HomeSettingsProps) {
+  const canManage = isAdministrator(props.session);
   const [configurations, setConfigurations] = useState<HomeSectionConfiguration[]>([]);
   const [processes, setProcesses] = useState<ProcessOption[]>([]);
   const [users, setUsers] = useState<UserOption[]>([]);
@@ -124,7 +133,7 @@ export function HomeSettingsModule({ documents, session, onManageDocument, onCha
   }
 
   async function saveSelected() {
-    if (!selected) return;
+    if (!canManage || !selected) return;
     if (selected.scope === "selected-processes" && !selected.processIds.length) {
       setError("Selecciona por lo menos un proceso para este bloque.");
       return;
@@ -157,12 +166,12 @@ export function HomeSettingsModule({ documents, session, onManageDocument, onCha
       <section className="module-heading">
         <div>
           <p className="module-kicker">Administración</p>
-          <h2>Configuración de Inicio</h2>
+          <h2>Visibilidad de bloques</h2>
           <p>Define qué bloques aparecen y para qué procesos o usuarios se encuentran habilitados.</p>
         </div>
-        <button className="button button-primary" type="button" disabled={!selected || saving} onClick={() => void saveSelected()}>
+        {canManage && <button className="button button-primary" type="button" disabled={!selected || saving} onClick={() => void saveSelected()}>
           {saving ? <LoaderCircle className="spin" size={17} /> : <Save size={17} />} Guardar bloque
-        </button>
+        </button>}
       </section>
 
       {error ? <div className="form-error" role="alert">{error}</div> : null}
@@ -187,16 +196,16 @@ export function HomeSettingsModule({ documents, session, onManageDocument, onCha
               <header>
                 <span><Settings2 size={20} /></span>
                 <div><small>Bloque seleccionado</small><h3>{selected.label}</h3><p>{selected.description}</p></div>
-                <label className="home-settings-switch"><input type="checkbox" checked={selected.active} onChange={(event) => updateSelected({ active: event.target.checked })} /><span>{selected.active ? "Activo" : "Oculto"}</span></label>
+                <label className="home-settings-switch"><input disabled={!canManage} type="checkbox" checked={selected.active} onChange={(event) => updateSelected({ active: event.target.checked })} /><span>{selected.active ? "Activo" : "Oculto"}</span></label>
               </header>
 
               <section>
                 <h4>Visible para</h4>
-                <label className="home-settings-admin-check"><input type="checkbox" checked={selected.visibleToAdministrators} onChange={(event) => updateSelected({ visibleToAdministrators: event.target.checked })} /> Administradores</label>
+                <label className="home-settings-admin-check"><input disabled={!canManage} type="checkbox" checked={selected.visibleToAdministrators} onChange={(event) => updateSelected({ visibleToAdministrators: event.target.checked })} /> Administradores</label>
                 <div className="home-settings-scope-grid">
                   {scopeOptions.map((scope) => (
                     <label className={selected.scope === scope.id ? "selected" : ""} key={scope.id}>
-                      <input type="radio" name="home-section-scope" checked={selected.scope === scope.id} onChange={() => updateSelected({ scope: scope.id })} />
+                      <input disabled={!canManage} type="radio" name="home-section-scope" checked={selected.scope === scope.id} onChange={() => updateSelected({ scope: scope.id })} />
                       <span><strong>{scope.label}</strong><small>{scope.detail}</small></span>
                     </label>
                   ))}
@@ -208,7 +217,7 @@ export function HomeSettingsModule({ documents, session, onManageDocument, onCha
                   <h4>Catálogo maestro de procesos <span>{selected.processIds.length} seleccionados</span></h4>
                   <div className="home-settings-option-grid">
                     {processes.map((process) => (
-                      <label key={process.id}><input type="checkbox" checked={selected.processIds.includes(process.id)} onChange={() => toggleProcess(process.id)} /><span><strong>{process.name}</strong><small>{process.id} · {process.level === "process" ? "Proceso" : "Subproceso"}</small></span></label>
+                      <label key={process.id}><input disabled={!canManage} type="checkbox" checked={selected.processIds.includes(process.id)} onChange={() => toggleProcess(process.id)} /><span><strong>{process.name}</strong><small>{process.id} · {process.level === "process" ? "Proceso" : "Subproceso"}</small></span></label>
                     ))}
                   </div>
                 </section>
@@ -219,7 +228,7 @@ export function HomeSettingsModule({ documents, session, onManageDocument, onCha
                   <h4><Users size={15} /> Usuarios autorizados <span>{selected.userIds.length} seleccionados</span></h4>
                   <div className="home-settings-option-grid">
                     {users.map((user) => (
-                      <label key={user.id}><input type="checkbox" checked={selected.userIds.includes(user.id)} onChange={() => toggleUser(user.id)} /><span><strong>{user.full_name}</strong><small>{user.external_id} · {user.user_type === "administrator" ? "Administrador" : "Usuario interno"}</small></span></label>
+                      <label key={user.id}><input disabled={!canManage} type="checkbox" checked={selected.userIds.includes(user.id)} onChange={() => toggleUser(user.id)} /><span><strong>{user.full_name}</strong><small>{user.external_id} · {user.user_type === "administrator" ? "Administrador" : "Usuario interno"}</small></span></label>
                     ))}
                   </div>
                 </section>
@@ -228,41 +237,127 @@ export function HomeSettingsModule({ documents, session, onManageDocument, onCha
           ) : null}
         </section>
       )}
-      {session.userType === "Administrador" ? <HomeAppearanceSettings /> : null}
-      <HomeImageSettings documents={documents} session={session} onChange={onChangeDocument} onManage={onManageDocument} />
-      <InstitutionalSettings />
+      {canManage && <>
+        <HomeAppearanceSettings />
+        <InstitutionalSettings {...props} />
+      </>}
     </>
   );
 }
 
-function InstitutionalSettings() {
+function InstitutionalSettings({ documents: imageDocuments, session, onChangeDocument, onManageDocument }: HomeSettingsProps) {
   const [items, setItems] = useState<InstitutionalItem[]>([]);
   const [documents, setDocuments] = useState<InstitutionalDocumentOption[]>([]);
   const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState("");
   const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
 
   useEffect(() => {
     let cancelled = false;
-    void loadInstitutionalInformation().then((result) => { if (!cancelled) { setItems(result.items); setDocuments(result.documents ?? []); } }).catch((cause) => { if (!cancelled) setError(cause instanceof Error ? cause.message : "No fue posible consultar la información institucional."); }).finally(() => { if (!cancelled) setLoading(false); });
+    void loadInstitutionalInformation()
+      .then(result => {
+        if (!cancelled) {
+          setItems(result.items);
+          setDocuments(result.documents ?? []);
+        }
+      })
+      .catch((cause: unknown) => {
+        if (!cancelled) setError(cause instanceof Error ? cause.message : "No fue posible consultar la información institucional.");
+      })
+      .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
   }, []);
 
-  function update(position: InstitutionalItem["position"], change: Partial<InstitutionalItem>) {
-    setItems((current) => current.map((item) => item.position === position ? { ...item, ...change } : item)); setError(""); setNotice("");
-  }
+  const policy = items.find(item => item.position === "POLICY_QUALITY");
+  const otherItems = items.filter(item => item.position !== "POLICY_QUALITY");
 
-  async function save(item: InstitutionalItem) {
-    setSaving(item.position); setError(""); setNotice("");
-    try { const result = await saveInstitutionalItem(item); setItems((current) => current.map((value) => value.position === result.item.position ? result.item : value)); setNotice(`${item.title} quedó actualizado.`); }
-    catch (cause) { setError(cause instanceof Error ? cause.message : "No fue posible guardar la referencia institucional."); }
-    finally { setSaving(""); }
-  }
-
-  return <section className="institutional-settings-panel">
-    <header><span><BookOpenCheck size={20} /></span><div><p className="module-kicker">Documentos controlados</p><h3>Información institucional</h3><p>Configura referencias a la versión vigente; no se copian archivos en Inicio.</p></div></header>
-    {error ? <div className="form-error" role="alert">{error}</div> : null}{notice ? <div className="form-success" role="status"><Check size={15} /> {notice}</div> : null}
-    {loading ? <div className="home-settings-loading"><LoaderCircle className="spin" size={22} /> Cargando referencias…</div> : <div className="institutional-settings-grid">{items.map((item) => <article key={item.position}><header><div><strong>{item.title}</strong><small>{item.position}</small></div><label className="home-settings-switch"><input checked={item.active} type="checkbox" onChange={(event) => update(item.position, { active: event.target.checked })} /><span>{item.active ? "Activo" : "Oculto"}</span></label></header>{item.position === "CONFIDENTIALITY" ? <label>Contenido<select value={item.contentKind} onChange={(event) => update(item.position, { contentKind: event.target.value as "document" | "text", documentId: undefined, shortText: undefined })}><option value="text">Texto configurable</option><option value="document">Documento controlado</option></select></label> : null}{item.contentKind === "document" ? <label>Documento controlado<select value={item.documentId ?? ""} onChange={(event) => update(item.position, { documentId: event.target.value || undefined })}><option value="">Seleccionar documento</option>{documents.map((document) => <option disabled={document.currentRevision === undefined} key={document.id} value={document.id}>{document.code} · {document.title}{document.currentRevision === undefined ? " · sin versión vigente" : ` · Rev. ${document.currentRevision}`}</option>)}</select></label> : <label>Leyenda corta<textarea rows={4} value={item.shortText ?? ""} onChange={(event) => update(item.position, { shortText: event.target.value })} /></label>}<div className="institutional-visibility"><label><input checked={item.visibleToInternal} type="checkbox" onChange={(event) => update(item.position, { visibleToInternal: event.target.checked })} /> Usuarios internos</label><label><input checked={item.visibleToExternal} type="checkbox" onChange={(event) => update(item.position, { visibleToExternal: event.target.checked })} /> Usuarios externos</label></div><footer><span>{item.document ? `${item.document.code} · revisión ${item.document.revision}` : item.contentKind === "text" && item.shortText ? "Texto administrado" : "Sin contenido vigente"}</span><button className="button button-secondary" disabled={saving === item.position} onClick={() => void save(item)} type="button">{saving === item.position ? <LoaderCircle className="spin" size={14} /> : <Save size={14} />} Guardar</button></footer></article>)}</div>}
+  return <section className="institutional-settings-panel" aria-label="Contenido institucional">
+    <header>
+      <span><BookOpenCheck size={20} /></span>
+      <div>
+        <h3>Contenido institucional</h3>
+        <p>Las sustituciones y recuperaciones crean una revisión para validar. Los enlaces apuntan a la versión vigente y no se copian archivos en Inicio.</p>
+      </div>
+    </header>
+    {error ? <div className="form-error" role="alert">{error}</div> : null}
+    {loading && <div className="home-settings-loading"><LoaderCircle className="spin" size={22} /> Cargando referencias…</div>}
+    <div className={styles.list}>
+      <HomeImageSettings documents={imageDocuments} session={session} onChange={onChangeDocument} onManage={onManageDocument}
+        policyReference={policy && <InstitutionalReference initial={policy} documents={documents} />} />
+      {otherItems.length > 0 && <div className={styles.otherItems}>
+        {otherItems.map(item => <article className={styles.entry} key={item.position} aria-label={item.title}>
+          <InstitutionalReference initial={item} documents={documents} />
+        </article>)}
+      </div>}
+    </div>
   </section>;
+}
+
+function InstitutionalReference({ initial, documents }: { initial: InstitutionalItem; documents: InstitutionalDocumentOption[] }) {
+  const [item, setItem] = useState(initial);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const isPolicy = item.position === "POLICY_QUALITY";
+
+  function update(change: Partial<InstitutionalItem>) {
+    setItem(current => ({ ...current, ...change }));
+    setError("");
+    setNotice("");
+  }
+
+  async function save() {
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const result = await saveInstitutionalItem(item);
+      setItem(result.item);
+      setNotice(isPolicy ? "Enlace de consulta guardado." : "Configuración guardada.");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "No fue posible guardar la referencia institucional.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <fieldset className={styles.reference} disabled={busy} aria-label={isPolicy ? "Enlace de consulta" : item.title}>
+    <header>
+      <h4>{isPolicy ? "Enlace de consulta" : item.title}</h4>
+      <label className="home-settings-switch">
+        <input checked={item.active} type="checkbox" onChange={event => update({ active: event.target.checked })} />
+        <span>{item.active ? "Activo" : "Oculto"}</span>
+      </label>
+    </header>
+    {isPolicy && <p>La visibilidad del enlace es independiente de la imagen.</p>}
+    {item.position === "CONFIDENTIALITY" && <label>Contenido
+      <select value={item.contentKind} onChange={event => update({
+        contentKind: event.target.value as "document" | "text", documentId: undefined, shortText: undefined,
+      })}>
+        <option value="text">Texto configurable</option>
+        <option value="document">Documento controlado</option>
+      </select>
+    </label>}
+    {item.contentKind === "document" ? <label>Documento controlado
+      <select value={item.documentId ?? ""} onChange={event => update({ documentId: event.target.value || undefined })}>
+        <option value="">Seleccionar documento</option>
+        {documents.map(document => <option disabled={document.currentRevision === undefined} key={document.id} value={document.id}>
+          {document.code} · {document.title}{document.currentRevision === undefined ? " · sin versión vigente" : ` · Rev. ${document.currentRevision}`}
+        </option>)}
+      </select>
+    </label> : <label>Leyenda corta
+      <textarea rows={4} value={item.shortText ?? ""} onChange={event => update({ shortText: event.target.value })} />
+    </label>}
+    <div className="institutional-visibility">
+      <label><input checked={item.visibleToInternal} type="checkbox" onChange={event => update({ visibleToInternal: event.target.checked })} /> Usuarios internos</label>
+      <label><input checked={item.visibleToExternal} type="checkbox" onChange={event => update({ visibleToExternal: event.target.checked })} /> Usuarios externos</label>
+    </div>
+    <footer>
+      <span>{item.document ? `${item.document.code} · revisión ${item.document.revision}` : item.contentKind === "text" && item.shortText ? "Texto administrado" : isPolicy ? "Sin enlace vigente" : "Sin contenido vigente"}</span>
+      <button className="button button-secondary" disabled={busy} onClick={() => void save()} type="button">
+        {busy ? <LoaderCircle className="spin" size={14} /> : <Save size={14} />} {isPolicy ? "Guardar enlace" : "Guardar"}
+      </button>
+    </footer>
+    {error && <div className="form-error" role="alert">{error}</div>}
+    {notice && <div className="form-success" role="status">{notice}</div>}
+  </fieldset>;
 }

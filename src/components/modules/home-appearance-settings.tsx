@@ -25,7 +25,7 @@ export function HomeAppearanceSettings() {
       {homeTextSizes.map(option => <option key={option.value} value={option.value}>{option.label} · {option.value}%</option>)}
     </select></label>
     <div className="home-appearance-preview" style={{ "--home-text-scale": size / 100 } as CSSProperties} aria-label="Vista previa del tamaño de texto">
-      <h3>Objetivos de Calidad</h3><p>Consulta los indicadores, documentos y resultados de tus procesos autorizados.</p>
+      <h3>Vista previa</h3><p>Consulta los indicadores, documentos y resultados de tus procesos autorizados.</p>
     </div>
     <div className="home-appearance-actions"><button type="button" disabled={loading || saving || Boolean(error)} onClick={() => void save(size)}>Guardar</button><button type="button" disabled={loading || saving || Boolean(error)} onClick={() => void save(100)}>Restablecer</button></div>
     {loading ? <p role="status">Consultando configuración…</p> : null}
