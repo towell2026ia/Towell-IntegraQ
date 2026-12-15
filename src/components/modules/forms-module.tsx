@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import { useMemo, useState } from "react";
 
+import { FormShare } from "./form-share";
 import { FormCapture } from "./form-capture";
 import type { StudioControls } from "./live-forms-module";
 import { conflictNotice, FormsError, readStudioForm, saveCapture, type StructureOperation } from "@/lib/forms-studio";
@@ -387,6 +388,10 @@ export function FormsModule({
                 </button>}
               {reviewing && comparison && <FormRevisionReview local={selectedForm} latest={comparison}
                 onApply={applyReview} onClose={() => setComparison(null)} />}
+              {studio && access?.configure && selectedForm.revision && <div className="forms-toolbar-actions">
+                <FormShare key={selectedForm.id} id={selectedForm.id} code={selectedForm.registrationNumber}
+                  active={selectedForm.status==="Activo" && !studio.dirty(selectedForm.id) && !saveBlocked} />
+              </div>}
               {studio && access?.capture && <div className="forms-toolbar-actions">
                 <button type="button" className="button button-secondary" onClick={() => setCapture("new")}>Capturar respuesta</button>
                 {selectedForm.drafts?.map(draft => <span key={draft.id}>
@@ -635,7 +640,7 @@ function FormHistory({ form }: { form: AppFormDefinition }) {
         <div className="form-data-table-wrap">
           <table className="form-data-table">
             <thead><tr><th>Registro</th><th>Captura</th><th>Estado</th>{columns.map((field,index) => <th key={index}>{field.label}</th>)}</tr></thead>
-            <tbody>{form.records.map((record) => <tr key={record.id}><td><strong>{record.number ?? record.id}</strong>{record.version && <small> · V{record.version}</small>}</td><td>{dateFormatter.format(new Date(record.createdAt))}</td><td><span className="form-record-status">{record.status}</span></td>{columns.map((field,index) => <td key={index}>{formatValue(historicalValue(record,field), field)}</td>)}</tr>)}</tbody>
+            <tbody>{form.records.map((record) => <tr key={record.id}><td><strong>{record.number ?? record.id}</strong>{record.version && <small> · V{record.version}</small>}</td><td>{dateFormatter.format(new Date(record.createdAt))}</td><td><span className="form-record-status">{record.status}</span>{record.origin && <small> · {record.origin}</small>}</td>{columns.map((field,index) => <td key={index}>{formatValue(historicalValue(record,field), field)}</td>)}</tr>)}</tbody>
           </table>
         </div>
       ) : <div className="forms-empty-state"><Database size={22} /><strong>Sin registros capturados</strong></div>}

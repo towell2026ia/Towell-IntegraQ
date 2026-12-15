@@ -2,6 +2,7 @@
 
 import { useEffect, useState, type FormEvent } from "react";
 import type { AppFormDefinition, AppFormRecord, AppFormValue } from "@/lib/form-data";
+import { CaptureFields } from "./form-capture-fields";
 import { saveCapture, type CaptureOperation } from "@/lib/forms-studio";
 
 export function FormCapture({form,draft,storageKey,onClose,onSaved}: {
@@ -42,14 +43,7 @@ export function FormCapture({form,draft,storageKey,onClose,onSaved}: {
   function submit(event: FormEvent) { event.preventDefault(); void save("submit"); }
   return <div className="form-structure-backdrop"><form className="form-create-dialog" role="dialog" aria-modal="true" aria-label="Capturar respuesta" onSubmit={submit}>
     <header className="form-structure-dialog-header"><div><small>{form.registrationNumber} · Versión {entry.version}</small><h4>Capturar respuesta</h4></div></header>
-    <fieldset disabled={busy} className="form-create-fields">{entry.fields.map(field => {
-      const value = entry.values[field.id] ?? "";
-      return <label key={field.id}><span>{field.label}{field.required ? " *" : ""}</span>
-        {field.type==="select" ? <select required={field.required} value={value} onChange={e => setValue(field.id,e.target.value)}>
-          <option value="">Seleccionar</option>{field.options?.map(option => <option key={option}>{option}</option>)}</select>
-          : field.type==="textarea" ? <textarea required={field.required} value={value} onChange={e => setValue(field.id,e.target.value)} />
-          : <input required={field.required} type={field.type} step={field.type==="number" ? "any" : undefined} value={value} onChange={e => setValue(field.id,field.type==="number" && e.target.value ? Number(e.target.value) : e.target.value)} />}</label>;
-    })}</fieldset>
+    <fieldset disabled={busy} className="form-create-fields"><CaptureFields fields={entry.fields} values={entry.values} setValue={setValue} /></fieldset>
     {error && <p role="alert">{error}</p>}
     <footer className="form-create-actions"><button type="button" className="button button-secondary" disabled={busy} onClick={onClose}>Cerrar</button>
       <button type="button" className="button button-secondary" disabled={busy} onClick={() => void save("draft")}>Guardar borrador</button>

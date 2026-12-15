@@ -9,6 +9,9 @@ const nextConfig: NextConfig = {
       { key: "X-Robots-Tag", value: "noindex, nofollow" },
     ];
     return [
+      { source: "/formularios/captura", headers: [...headers,
+        { key: "Content-Security-Policy", value: "connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; object-src 'none'; form-action 'none'; base-uri 'self'" }] },
+      { source: "/api/formularios/captura", headers },
       { source: "/portal/cliente", headers: [...headers,
         { key: "Content-Security-Policy", value: "connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; object-src 'none'; form-action 'none'; base-uri 'self'" }] },
       { source: "/api/portal/cliente/:path*", headers },

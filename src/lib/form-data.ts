@@ -17,6 +17,7 @@ export interface AppFormField {
 }
 
 export interface AppFormRecord {
+  origin?: "Captura por enlace" | null;
   id: string;
   number?: string | null;
   updatedAt?: string;
@@ -345,7 +346,11 @@ export function serializeFormRecordsToCsv(form: AppFormDefinition) {
     record.createdAt,
     record.status,
     ...(versioned ? [record.version ?? ""] : []),
-    ...fields.map((field) => historicalValue(record, field) ?? ""),
+    ...fields.map((field) => {
+      const value = historicalValue(record, field) ?? "";
+      // Visitor text must remain text when opened in a spreadsheet.
+      return record.origin === "Captura por enlace" && typeof value === "string" && /^\s*[=+@-]/.test(value) ? "'"+value : value;
+    }),
   ]);
 
   return `\uFEFF${[headers, ...rows]

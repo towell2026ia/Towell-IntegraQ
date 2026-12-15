@@ -1,0 +1,6 @@
+.share { margin:auto; padding:22px; width:min(540px,94vw); max-height:90dvh; overflow:auto; background:white; color:var(--ink); border:1px solid var(--line); border-radius:10px; box-shadow:var(--shadow); line-height:1.5; }
+.share::backdrop { background:rgb(23 37 49 / 45%); }
+.share h3 { margin:0 0 10px; overflow-wrap:anywhere; }
+.share input { display:block; width:100%; margin-top:6px; padding:10px; border:1px solid var(--line-strong); border-radius:6px; }
+.share footer { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:8px; margin-top:18px; }
+.image { display:grid; justify-items:center; margin:12px auto; width:fit-content; color:var(--primary-strong); }
