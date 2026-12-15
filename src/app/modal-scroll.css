@@ -113,10 +113,24 @@ body:has(:is([role="dialog"], dialog[open]):not([hidden])) {
 .user-account-scroll .specific-permission-groups label {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
 }
-.user-account-scroll :is(.process-permission-list, .module-permission-groups, .specific-permission-groups) {
+.user-account-scroll :is(.process-permission-list, .module-permission-groups, .specific-permission-scroll) {
   height: auto;
   max-height: 50dvh;
   overflow: auto;
+}
+
+/* Balance whole groups in reading order without stretching a short fieldset
+   to the height of its neighbour. The outer region handles vertical overflow. */
+@media (width > 780px) {
+  .specific-permission-scroll > .specific-permission-groups {
+    display: block;
+    column-count: 2;
+    column-gap: 10px;
+  }
+  .specific-permission-scroll fieldset {
+    break-inside: avoid;
+    margin-block-end: 10px;
+  }
 }
 
 @media (max-width: 1024px) {

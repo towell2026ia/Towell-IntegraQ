@@ -617,6 +617,7 @@ function UserAccountModal({ account, companies, onCompaniesChange, positions, on
                   <option value="">Seleccionar plantilla</option>
                   {supplierLevels.map(level => <option key={level}>{level}</option>)}
                 </select></label>}
+              <div className="specific-permission-scroll">
               <div className="specific-permission-groups">
                 {editableSpecificPermissionGroups.filter(group => group.id !== "titularidad_proveedores" || userType === "Administrador").map((group) => (
                   <fieldset key={group.id}>
@@ -642,6 +643,7 @@ function UserAccountModal({ account, companies, onCompaniesChange, positions, on
                     })}
                   </fieldset>
                 ))}
+              </div>
               </div>
             </section>
           ) : null}
