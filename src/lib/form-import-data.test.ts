@@ -53,3 +53,23 @@ describe("form import interpretation", () => {
     expect(normalizeFormImportDraft({ fields: [] }, "foto.jpg", "image")).toBeNull();
   });
 });
+
+describe("Lectura parcial de fotografías", () => {
+  it("conserva los campos legibles antes y después de la posición tapada sin inventar una pregunta", () => {
+    const base = { section: "", type: "text", required: false, options: [], unit: "" };
+    const draft = normalizeFormImportDraft({
+      fields: [
+        { ...base, label: "Fecha", type: "date", required: true },
+        { ...base, label: "Lote", required: true },
+        { ...base, label: "", options: [""] },
+        { ...base, label: "Resultado", type: "select", options: ["Apto", "Revisar"] },
+        { ...base, label: "Observaciones", type: "textarea" },
+      ],
+      warnings: ["Campo 3 con etiqueta tapada en línea 3"]
+    }, "PRUEBA-FOR-03.png", "image");
+    expect(draft?.fields.map(f=>f.label)).toEqual(["Fecha","Lote","Resultado","Observaciones"]);
+    expect(draft?.fields[2].options).toEqual(["Apto","Revisar"]);
+    expect(draft?.warnings.join(" ")).toContain("Campo 3");
+    expect(normalizeFormImportDraft({ fields:[{ ...base, label: "Ilegible" }] }, "foto.png", "image")).toBeNull();
+  });
+});

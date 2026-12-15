@@ -48,13 +48,28 @@ export function normalizeFormImportDraft(value:unknown, sourceName:string, sourc
   fieldCount(data.fields.length);
   const warnings:string[]=[...(data.warnings as string[] ?? [])];
   const fields:AppFormField[]=[];
-  for (const f of data.fields) {
-    if(!f || typeof f.label!=="string" || !f.label.trim() || !validType(f.type) || typeof f.required!=="boolean" ||
-       !strings(f.options) || typeof f.unit!=="string" || (f.section!=null && typeof f.section!=="string")) return null;
-    const label=[f.section?.trim(),f.label.trim()].filter(Boolean).join(" · ");
-    if(f.type!=="select" && f.options.length) return null;
-    fields.push(sourceField(label,f.type,f.required,f.options.map((o:string)=>o.trim()),f.unit.trim(),warnings));
+  for (const [index, f] of data.fields.entries()) {
+    if (!f || typeof f.label !== "string") return null;
+    const visual = sourceType === "image";
+    const raw = f.label.trim();
+    if (visual && (!raw || /^(?:\d+[.)]?\s*)?(?:\[?\??\s*(?:campo |etiqueta )?(?:ilegible|tapad[ao]|ocult[ao]|no legible|desconocid[ao])\]?|\?+|[_*█\s]+)$/i.test(raw))) {
+      warnings.push("Campo " + (index + 1) + " sin etiqueta legible. Revisa esa posición y añade el campo manualmente si corresponde.");
+      continue;
+    }
+    if (!raw || !validType(f.type) || typeof f.required !== "boolean" ||
+        !Array.isArray(f.options) || f.options.some((option: unknown) => typeof option !== "string") ||
+        typeof f.unit !== "string" || (f.section != null && typeof f.section !== "string")) return null;
+    const label = [f.section?.trim(), raw].filter(Boolean).join(" · ");
+    const options = f.options.map((option:string) => option.trim()).filter(Boolean);
+    if (!strings(options) || (!visual && (options.length !== f.options.length ||
+        (f.type !== "select" && options.length)))) return null;
+    if (options.length !== f.options.length) warnings.push("Revisa las opciones incompletas de «" + label + "».");
+    if (options.length && f.type !== "select") {
+      warnings.push("Se identificaron opciones en «" + label + "». Confirma el tipo de lista.");
+    }
+    fields.push(sourceField(label, options.length ? "select" : f.type, f.required, options, f.unit.trim(), warnings));
   }
+  if (!fields.length) return null;
   return {sourceName,sourceType,fields,warnings,
     registrationNumber:sourceType!=="description" && typeof data.registrationNumber==="string" ? data.registrationNumber.trim().toUpperCase():"",
     name:sourceType!=="description" && typeof data.name==="string" ? data.name.trim():""};
