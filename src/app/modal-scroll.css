@@ -106,21 +106,22 @@ body:has(:is([role="dialog"], dialog[open]):not([hidden])) {
   max-width: 100%;
 }
 
-/* The permission text comes before the decision selector in each row. */
-.user-account-scroll .specific-permission-groups label {
-  grid-template-columns: minmax(0, 1fr) auto;
+/* Use the account editor's width instead of the narrower generic quality dialog. */
+.quality-modal.user-account-modal {
+  width: min(1120px, 100%);
 }
-.user-account-scroll :is(.process-permission-list, .module-permission-groups) {
+.user-account-scroll .specific-permission-groups label {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+}
+.user-account-scroll :is(.process-permission-list, .module-permission-groups, .specific-permission-groups) {
   height: auto;
   max-height: 50dvh;
+  overflow: auto;
 }
 
 @media (max-width: 1024px) {
   .metrology-schedule-adjust > div {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .user-account-scroll .specific-permission-groups label {
-    grid-template-columns: minmax(0, 1fr);
   }
 }
 
