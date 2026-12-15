@@ -1,4 +1,5 @@
 "use client";
+import { canAccessModule } from "@/lib/access-policy";
 import { canPerformModuleAction } from "@/lib/module-permissions";
 
 import {
@@ -21,7 +22,6 @@ import {
   BookOpenCheck,
   ListChecks,
   Network,
-  Plus,
   RotateCcw,
   Search,
   ShieldCheck,
@@ -275,7 +275,7 @@ export function HomeModule({ onNavigate, sources, loading = false, baseDashboard
 
       {(productionHome ? (useBase ? baseFailed : serverHome.failed) : visibleSections.has("quality-policy") && sources.documentLoadError) ? <p role="alert">Una sección no pudo actualizarse. <button type="button" onClick={productionHome ? (useBase ? baseRetry : serverHome.retry) : () => onNavigate("documents")}>Reintentar</button></p> : null}
       {!productionHome && visibleSections.has("quality-policy") && sources.documentsLoading ? <p role="status">Cargando imágenes del catálogo documental…</p> : null}
-      {(productionHome ? canPerformModuleAction(sources.session, "home", "view") && ["Administrador", "Usuario interno"].includes(sources.session.userType) : visibleSections.has("quality-policy") && !sources.documentLoadError && !sources.documentsLoading) ? <HomeInstitutionalImages sectionVisible={productionHome && dashboard.pendingSources ? visibleSections.has("quality-policy") : undefined} key={sources.session.authUserId ?? sources.session.userId} documents={sources.documents} institutionalRead={productionHome} session={sources.session} onManage={(id) => onNavigate("documents", id)} /> : null}
+      {(productionHome ? canPerformModuleAction(sources.session, "home", "view") && ["Administrador", "Usuario interno"].includes(sources.session.userType) : visibleSections.has("quality-policy") && !sources.documentLoadError && !sources.documentsLoading) ? <HomeInstitutionalImages sectionVisible={productionHome && dashboard.pendingSources ? visibleSections.has("quality-policy") : undefined} key={sources.session.authUserId ?? sources.session.userId} documents={sources.documents} institutionalRead={productionHome} session={sources.session} /> : null}
 
       {institutionalItems.length && (visibleSections.has("quality-policy") || sources.session.userType === "Cliente" || sources.session.userType === "Proveedor") ? (
         <section className="home-dashboard-section home-institutional-section" aria-label="Información institucional">
@@ -419,16 +419,17 @@ export function HomeModule({ onNavigate, sources, loading = false, baseDashboard
       </section> : null}
 
       {visibleSections.has("quick-actions") ? <section className="home-quick-actions" aria-label="Acciones rápidas">
-        <div><span>Acciones rápidas</span><small>{sources.session.userType === "Administrador" ? "Administración" : "Mi alcance"}</small></div>
+        <div><span>Acciones rápidas</span><small>Mi alcance</small></div>
         {sources.session.userType === "Administrador" ? (
-          <>
-            <button type="button" onClick={() => onNavigate("documents")}><FilePenLine size={16} /> Nuevo documento</button>
-            <button type="button" onClick={() => onNavigate("corrective-actions")}><ClipboardCheck size={16} /> Nueva acción</button>
-            <button type="button" onClick={() => onNavigate("indicators")}><Gauge size={16} /> Administrar indicador</button>
-            <button type="button" onClick={() => onNavigate("audits")}><ShieldCheck size={16} /> Programar auditoría</button>
-          </>
+          (["documents", "corrective-actions", "indicators", "audits"] as const).map(module => {
+            if (!canAccessModule(sources.session, module)) return null;
+            const Icon = moduleIcons[module] ?? ArrowRight;
+            return <button key={module} type="button" onClick={() => onNavigate(module)}>
+              <Icon size={16} /> {workspaceModuleMeta[module].label}
+            </button>;
+          })
         ) : (
-          <button type="button" onClick={() => onNavigate(dashboard.pendingTasks[0]?.module ?? "documents")}><Plus size={16} /> Abrir siguiente pendiente</button>
+          <button type="button" onClick={() => onNavigate(dashboard.pendingTasks[0]?.module ?? "documents")}><ArrowRight size={16} /> Abrir siguiente pendiente</button>
         )}
       </section> : null}
 

@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import type { ControlledDocument, ControlledDocumentVersion } from "@/lib/document-control-data";
 import { getControlledDocumentDownloadUrl } from "@/lib/document-storage";
 import { findInstitutionalImages } from "@/lib/home-institutional-images";
-import { isAdministrator, type ActiveSession } from "@/lib/session-data";
+import type { ActiveSession } from "@/lib/session-data";
 import styles from "./home-institutional-images.module.css";
 import { sessionAccessKey } from "@/lib/workspace-continuity";
 import { getHomeImageUrl } from "@/lib/use-home-process-data";
@@ -15,8 +15,8 @@ export function clearHomeImages(session: ActiveSession) {
   bundles.delete(session);
 }
 
-export function HomeInstitutionalImages({ documents, session, onManage, institutionalRead = false, sectionVisible }: {
-  documents: ControlledDocument[]; session: ActiveSession; onManage: (id: string) => void; institutionalRead?: boolean; sectionVisible?: boolean;
+export function HomeInstitutionalImages({ documents, session, institutionalRead = false, sectionVisible }: {
+  documents: ControlledDocument[]; session: ActiveSession; institutionalRead?: boolean; sectionVisible?: boolean;
 }) {
   const key = sessionAccessKey(session);
   const [bundle, setBundle] = useState<ImageBundle | null>(null);
@@ -41,8 +41,7 @@ export function HomeInstitutionalImages({ documents, session, onManage, institut
   return <section aria-label="Imágenes institucionales" className={styles.grid}>
     {findInstitutionalImages(institutionalRead ? current?.documents ?? [] : documents, session, institutionalRead).map((slot, position) => <article key={slot.title} className={styles.card}>
       <h3>{slot.title}</h3>
-      {slot.version ? <InstitutionalImage key={key + slot.version.id} priority={position < 2} initialUrl={current?.urls[slot.version.id]} version={slot.version} title={slot.title} institutionalRead={institutionalRead} /> : <p aria-label={institutionalRead && !current ? "Cargando imagen" : undefined} role={current?.error ? "alert" : undefined}>{institutionalRead && !current ? "…" : current?.error ? "No fue posible consultar la imagen institucional." : slot.ambiguous ? "Hay más de un documento candidato. Requiere revisión administrativa." : "Sin imagen vigente disponible en tu alcance autorizado."}</p>}
-      {isAdministrator(session) && slot.document ? <button type="button" onClick={() => onManage(slot.document!.id)}>Actualizar / consultar versiones</button> : null}
+      {slot.version?.status === "current" ? <InstitutionalImage key={key + slot.version.id} priority={position < 2} initialUrl={current?.urls[slot.version.id]} version={slot.version} title={slot.title} institutionalRead={institutionalRead} /> : <p aria-label={institutionalRead && !current ? "Cargando imagen" : undefined} role={current?.error ? "alert" : undefined}>{institutionalRead && !current ? "…" : current?.error ? "No fue posible consultar la imagen institucional." : slot.ambiguous ? "Hay más de un documento candidato. Requiere revisión administrativa." : "Sin imagen vigente disponible en tu alcance autorizado."}</p>}
     </article>)}
   </section>;
 }
