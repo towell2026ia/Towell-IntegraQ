@@ -776,6 +776,7 @@ function SupplierAssessmentResults({ canUpdate, companies }: { canUpdate: boolea
   const [creating, setCreating] = useState(false);
   const [supplierId, setSupplierId] = useState("");
   const [file, setFile] = useState<File | undefined>();
+  const sourceInput = useRef<HTMLInputElement>(null);
   const [preview, setPreview] = useState<SupplierAssessment | null>(null);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
@@ -783,13 +784,23 @@ function SupplierAssessmentResults({ canUpdate, companies }: { canUpdate: boolea
   const supplier = companies.find((company) => company.id === supplierId);
   const suppliers = companies.filter((company) => company.kind === "supplier" && company.active);
 
+  function clearSourceFile() {
+    if (sourceInput.current) sourceInput.current.value = "";
+    setFile(undefined);
+  }
+
+  function closeCapture() {
+    clearSourceFile();
+    setCreating(false);
+  }
+
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); setSaving(true); setError(""); setNotice("");
     const element = event.currentTarget;
     const form = new FormData(element);
     try {
       await createSupplierAssessment({ supplierId, siteId: String(form.get("siteId") ?? "") || undefined, assessmentType: String(form.get("assessmentType")) as SupplierAssessmentType, assessmentDate: String(form.get("assessmentDate")), evaluatorName: String(form.get("evaluatorName") ?? "") || undefined, score: String(form.get("score") ?? "") || undefined, classification: String(form.get("classification") ?? "") || undefined, observations: String(form.get("observations") ?? "") || undefined, portalVisible: form.get("portalVisible") === "on", file });
-      await directory.refresh(); element.reset(); setSupplierId(""); setFile(undefined); setCreating(false); setNotice("Resultado registrado y añadido al histórico del proveedor.");
+      await directory.refresh(); element.reset(); setSupplierId(""); closeCapture(); setNotice("Resultado registrado y añadido al histórico del proveedor.");
     } catch (cause) { setError(cause instanceof Error ? cause.message : "No fue posible registrar el resultado."); }
     finally { setSaving(false); }
   }
@@ -801,7 +812,7 @@ function SupplierAssessmentResults({ canUpdate, companies }: { canUpdate: boolea
   }
 
   return <section className="audit-results-panel supplier-assessments-panel">
-    <header><div><p className="module-kicker">Información estructurada</p><h3>Evaluaciones y auditorías</h3><p>El resultado capturado es la fuente maestra; el archivo Excel, CSV o PDF se conserva como documento fuente.</p></div>{canUpdate ? <button className="button button-primary" onClick={() => setCreating((current) => !current)} type="button"><Plus size={15} /> Cargar evaluación</button> : <span className="module-documents-access readonly">Solo lectura</span>}</header>
+    <header><div><p className="module-kicker">Información estructurada</p><h3>Evaluaciones y auditorías</h3><p>El resultado capturado es la fuente maestra; el archivo Excel, CSV o PDF se conserva como documento fuente.</p></div>{canUpdate ? <button className="button button-primary" onClick={creating ? closeCapture : () => setCreating(true)} type="button"><Plus size={15} /> Cargar evaluación</button> : <span className="module-documents-access readonly">Solo lectura</span>}</header>
     {creating ? <form className="supplier-assessment-form" onSubmit={(event) => void save(event)}>
       <div className="rncp-form-grid">
         <label><span>Proveedor *</span><select required value={supplierId} onChange={(event) => setSupplierId(event.target.value)}><option value="">Seleccionar proveedor</option>{suppliers.map((company) => <option key={company.id} value={company.id}>{company.code} · {company.name}</option>)}</select></label>
@@ -811,17 +822,20 @@ function SupplierAssessmentResults({ canUpdate, companies }: { canUpdate: boolea
         <label><span>Evaluador</span><input name="evaluatorName" /></label>
         <label><span>Resultado / puntuación</span><input max="100" min="0" name="score" step="0.01" type="number" /></label>
         <label><span>Clasificación</span><input name="classification" placeholder="Aprobado, condicionado…" /></label>
-        <label><span>Archivo fuente</span><input accept=".xlsx,.xls,.csv,.pdf,application/pdf" type="file" onChange={(event) => {
-          const selected = event.target.files?.[0];
-          // Signed transfers use the browser MIME type. Keep the same File for retries.
-          setFile(selected && /\.pdf$/i.test(selected.name) && (!selected.type || selected.type === "application/octet-stream")
-            ? new File([selected], selected.name, { type: "application/pdf", lastModified: selected.lastModified })
-            : selected);
-        }} /></label>
+        <div className="assessment-file-actions" style={{ alignItems: "flex-end" }}>
+          <label style={{ flex: "1 1 200px" }}><span>Archivo fuente</span><input ref={sourceInput} disabled={saving} accept=".xlsx,.xls,.csv,.pdf,application/pdf" type="file" onChange={(event) => {
+            const selected = event.target.files?.[0];
+            // Signed transfers use the browser MIME type. Keep the same File for retries.
+            setFile(selected && /\.pdf$/i.test(selected.name) && (!selected.type || selected.type === "application/octet-stream")
+              ? new File([selected], selected.name, { type: "application/pdf", lastModified: selected.lastModified })
+              : selected);
+          }} /></label>
+          {file ? <button className="button button-secondary" type="button" disabled={saving} onClick={clearSourceFile}>Quitar</button> : null}
+        </div>
         <label className="wide"><span>Observaciones</span><textarea name="observations" rows={4} /></label>
         <label className="checkbox-field"><input name="portalVisible" type="checkbox" /> Visible para el proveedor según su empresa y sucursal</label>
       </div>
-      <div className="configuration-actions"><button className="button button-secondary" onClick={() => setCreating(false)} type="button">Cancelar</button><button className="button button-primary" disabled={saving} type="submit">{saving ? "Guardando…" : "Guardar resultado"}</button></div>
+      <div className="configuration-actions"><button className="button button-secondary" onClick={closeCapture} type="button">Cancelar</button><button className="button button-primary" disabled={saving} type="submit">{saving ? "Guardando…" : "Guardar resultado"}</button></div>
     </form> : null}
     {notice ? <div className="form-success"><CheckCircle2 size={16} /> {notice}</div> : null}
     {error || directory.error ? <div className="form-error" role="alert">{error || directory.error}</div> : null}

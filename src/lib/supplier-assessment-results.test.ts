@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { createSupplierAssessment } from "./supplier-assessment-data";
 import { matchesSourceType, sourceMime, validateSourceFile } from "./supplier-assessment-source";
 
 const migration = readFileSync(join(process.cwd(), "supabase/migrations/202610080006_supplier_assessment_results.sql"), "utf8").toLocaleLowerCase();
@@ -60,6 +61,37 @@ describe("supplier assessment results contract", () => {
 });
 
 describe("Archivo fuente de evaluaciones", () => {
+  it("limita Quitar a la selección temporal y la limpia también al cerrar o cancelar", () => {
+    const capture = moduleSource.split("function SupplierAssessmentResults(")[1].split("</form>")[0];
+    const clear = capture.split("function clearSourceFile() {")[1].split("}")[0];
+    expect(clear).toContain('sourceInput.current.value = ""');
+    expect(clear).toContain("setFile(undefined)");
+    expect(clear).not.toContain(".reset(");
+    expect(capture).toContain("ref={sourceInput}");
+    expect(capture).toMatch(/\{file \? <button [^>]*type="button"[^>]*onClick=\{clearSourceFile\}>Quitar<\/button>/);
+    expect(capture).toMatch(/function closeCapture\(\) \{\s*clearSourceFile\(\)/);
+    expect(capture).toContain("creating ? closeCapture :");
+    expect(capture).toContain('onClick={closeCapture} type="button">Cancelar');
+  });
+
+  it("envía los datos de la evaluación sin adjunto cuando se quita el archivo", async () => {
+    const fields = {
+      supplierId: "proveedor", siteId: "sucursal", assessmentType: "quality_evaluation",
+      assessmentDate: "2026-12-16", evaluatorName: "QA", score: "89.25",
+      classification: "Prueba", observations: "Mantener la captura", portalVisible: true,
+    } as const;
+    const request = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ assessment: { id: "qa" } }, { status: 201 }));
+    try {
+      await createSupplierAssessment({ ...fields, file: undefined });
+      expect(request).toHaveBeenCalledTimes(1);
+      const body = request.mock.calls[0][1]?.body;
+      expect(body).toBeInstanceOf(FormData);
+      expect(Object.fromEntries(body as FormData)).toEqual({ ...fields, portalVisible: "true" });
+    } finally {
+      request.mockRestore();
+    }
+  });
+
   const pdf = "%PDF-1.7\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n";
   it.each([
     ["Informe.PDF", "application/pdf"], ["Informe.pdf", ""], ["Informe.pdf", "application/octet-stream"],
