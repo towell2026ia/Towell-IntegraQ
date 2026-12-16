@@ -24,7 +24,7 @@ import {
 import type { LucideIcon } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 
-import { AuthorizedDocumentPreview, DocumentHistoryModal, statusLabels, DocumentTypeWorkspace } from "@/components/modules/document-type-workspace";
+import { AuthorizedDocumentPreview, DocumentHistoryModal, DocumentTypeWorkspace } from "@/components/modules/document-type-workspace";
 import { clearHomeImages } from "./home-institutional-images";
 import { FormIntelligenceDashboard } from "@/components/modules/form-intelligence-dashboard";
 import { GeneralInformationModule } from "@/components/modules/general-information-module";
@@ -57,7 +57,7 @@ import {
 } from "@/lib/form-data";
 import type { ActiveSession } from "@/lib/session-data";
 import { isAdministrator } from "@/lib/session-data";
-import { documentVersionLabel } from "@/lib/document-replacement";
+import { documentRevisionView, revisionUnavailable } from "@/lib/document-replacement";
 import { loadCurrentQualityPolicy, reviewManualId, loadDocumentIndex, loadMasterCurrentIds, loadStoredControlledDocuments, loadStoredControlledDocument, restoreStoredDocument, type DocumentIndexEntry } from "@/lib/document-storage";
 import {
   loadProcessOrganizationSources,
@@ -172,8 +172,9 @@ function FocusedCatalog(props: DocumentsModuleProps & { focusId: string }) {
     const selected = current.length === 1 ? current[0] : manual && !current.length
       ? allowed.filter(v => v.status === "pending").sort((a,b) => b.revision - a.revision)[0] : undefined;
     const history = doc.versions.filter(v => allowed.some(a => a.id === v.id) || v.status === "obsolete");
-    return <section className="work-panel"><h2>{doc.name}</h2><p>{doc.code} · {selected ? documentVersionLabel(selected) + " · " + statusLabels[selected.status] : manual && doc.versions.some(v => v.status === "pending") && !current.length ? "En validación · Sin revisión vigente" : "Sin revisión vigente disponible"}</p>
-      {selected?.status === "current" && <p>Vigente en la fecha de consulta.</p>}
+    const view = documentRevisionView(doc, selected?.id);
+    return <section className="work-panel"><h2>{doc.name}</h2><p>{doc.code} · {selected || current.length > 1 ? view?.title ?? revisionUnavailable : manual && doc.versions.some(v => v.status === "pending") && !current.length ? "En validación · Sin revisión vigente" : "Sin revisión vigente disponible"}</p>
+      {view?.version.status === "current" && <p>Vigente en la fecha de consulta.</p>}
       {selected?.fileObjectId && <button className="button button-secondary" type="button" onClick={() => { if (!manual) setAttempt(value => value + 1); setViewerOpen(true); }}>Ver documento</button>}
       {manual && permissions.history && <button className="button button-secondary" type="button" onClick={() => setHistoryOpen(true)}>Historial</button>}
       {selected?.fileObjectId && viewerOpen && <AuthorizedDocumentPreview document={{ ...doc, versions: [selected] }} session={props.session} activeOnly onClose={() => setViewerOpen(false)} />}
@@ -562,10 +563,18 @@ function MasterDocumentList({
     return document.lifecycle?.status !== "obsolete" && document.versions.some((version) => version.status === "current");
   }
 
+  function listedVersion(document: ControlledDocument) {
+    if (statusFilter === "current" || statusFilter === "all") {
+      const current = document.versions.find(row => row.status === "current");
+      if (current) return current;
+    }
+    return getWorkingVersion(document);
+  }
+
   const filteredDocuments = scopedDocuments.filter((document) => {
     const primaryProcessId = getPrimaryDocumentProcessId(document.processId);
     const process = processCatalog.find((item) => item.id === primaryProcessId);
-    const working = getWorkingVersion(document);
+    const working = listedVersion(document);
     const normalized = query.trim().toLocaleLowerCase("es");
     return (!selectedProcessId || getDocumentProcessIds(selectedProcessId).includes(document.processId))
       && (!processFilter || getDocumentProcessIds(processFilter).includes(document.processId))
@@ -608,7 +617,7 @@ function MasterDocumentList({
         <select aria-label="Responsable" value={ownerFilter} onChange={(event) => setOwnerFilter(event.target.value)}><option value="">Responsable</option>{owners.map((owner) => <option key={owner}>{owner}</option>)}</select>
       </div>
       <div className="document-control-table-wrap master-list-table-wrap"><table className="document-control-table master-list-table"><thead><tr><th>Código</th><th>Documento</th><th>Tipo</th><th>Versión</th><th>Fecha</th><th>Estado</th><th>Responsable</th><th>Historial</th></tr></thead><tbody>
-        {filteredDocuments.map((document) => { const version = getWorkingVersion(document); const type = documentTypeCatalog.find((item) => item.id === document.documentTypeId); const status = document.lifecycle?.isDeleted ? "Eliminado" : document.lifecycle?.status === "obsolete" ? "Obsoleto" : version?.status === "current" ? "Vigente" : "En revisión"; return <tr key={document.id}><td><span className="document-code-chip">{document.code}</span></td><td><strong>{document.name}</strong></td><td>{type?.name ?? document.documentTypeId}</td><td>{documentVersionLabel(version)}</td><td>{version ? formatDate(version.modifiedAt) : "—"}</td><td><span className={`document-status document-status-${document.lifecycle?.isDeleted ? "rejected" : version?.status ?? "draft"}`}>{status}</span></td><td>{document.owner}</td><td>{getDocumentPermissions(session, document.processId).history ? <button className="document-icon-action" type="button" onClick={() => setHistoryId(document.id)} title="Historial" aria-label={`Historial de ${document.name}`}><History size={15} /></button> : "—"}</td></tr>; })}
+        {filteredDocuments.map((document) => { const version = listedVersion(document); const view = documentRevisionView(document, version?.id); const type = documentTypeCatalog.find((item) => item.id === document.documentTypeId); const status = document.lifecycle?.isDeleted ? "Eliminado" : document.lifecycle?.status === "obsolete" ? "Obsoleto" : view?.status ?? revisionUnavailable; return <tr key={document.id}><td><span className="document-code-chip">{document.code}</span></td><td><strong>{document.name}</strong></td><td>{type?.name ?? document.documentTypeId}</td><td>{view?.number ?? "—"}</td><td>{version ? formatDate(version.modifiedAt) : "—"}</td><td><span className={`document-status document-status-${document.lifecycle?.isDeleted ? "rejected" : view?.version.status ?? ""}`}>{status}</span></td><td>{document.owner}</td><td>{getDocumentPermissions(session, document.processId).history ? <button className="document-icon-action" type="button" onClick={() => setHistoryId(document.id)} title="Historial" aria-label={`Historial de ${document.name}`}><History size={15} /></button> : "—"}</td></tr>; })}
         {!pending && !filteredDocuments.length ? <tr className="document-empty-row"><td colSpan={8}><FileText size={22} /><strong>Sin documentos para estos filtros</strong><span>Ajusta el estado, proceso o búsqueda.</span></td></tr> : null}
       </tbody></table></div>
       {history ? <DocumentHistoryModal document={history} canRestore={getDocumentPermissions(session, history.processId).restore} onClose={() => setHistoryId(null)} onRestore={async () => { await restoreStoredDocument(history.id); onChangeDocument(await loadStoredControlledDocument(history.id)); setHistoryId(null); }} /> : null}

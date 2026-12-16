@@ -85,7 +85,7 @@ export async function GET(request: Request) {
       const [documents, versions, lifecycle] = await Promise.all([
         read("controlled_documents", "id,organization_id,process_id,code,title,document_type_id,active,deleted_at",
           [["id", "in", documentIds], ["process_id", "in", scopedProcesses], ["active", "eq", true], ["deleted_at", "is", null]]),
-        read("controlled_document_versions", "id,document_id,revision,status,file_id,file_name,updated_at,file:file_objects!controlled_document_versions_file_id_fkey(" + fileFields + ")",
+        read("controlled_document_versions", "id,document_id,revision,legacy_revision,version_number,revision_sequence,status,file_id,file_name,updated_at,file:file_objects!controlled_document_versions_file_id_fkey(" + fileFields + ")",
           [["document_id", "in", documentIds], ["status", "eq", "current"]]),
         children("document_lifecycle", "document_id,is_deleted,lifecycle_status", "document_id", documentIds, "document_id"),
       ]);
@@ -105,7 +105,11 @@ export async function GET(request: Request) {
         const imageExtension = /\.(png|jpe?g|webp|gif)$/i.test(fileName) && /\.(png|jpe?g|webp|gif)$/i.test(objectPath);
         if (!file || !(text(file, "mime_type").startsWith("image/") || (text(file, "mime_type") === "application/octet-stream" && imageExtension))) continue;
         filesByVersion.set(text(v, "id"), file);
-        imageDocuments.push({ id: text(d, "id"), processId: text(d, "process_id"), code: text(d, "code"), name: text(d, "title"), documentTypeId: text(d, "document_type_id"), owner: "", versions: [{ id: text(v, "id"), revision: Number(v.revision), status: "current", fileName: text(v, "file_name"), sizeBytes: typeof file.size_bytes === "number" ? file.size_bytes : undefined, uploadedBy: "", validator: "", modifiedAt: text(v, "updated_at"), changeReason: "" }] });
+        imageDocuments.push({ id: text(d, "id"), processId: text(d, "process_id"), code: text(d, "code"), name: text(d, "title"), documentTypeId: text(d, "document_type_id"), owner: "", versions: [{ id: text(v, "id"), revision: typeof v.revision === "number" ? v.revision : NaN,
+          legacyRevision: typeof v.legacy_revision === "number" ? v.legacy_revision : undefined,
+          versionNumber: typeof v.version_number === "number" ? v.version_number : undefined,
+          revisionSequence: typeof v.revision_sequence === "number" ? v.revision_sequence : undefined,
+          status: "current", fileName: text(v, "file_name"), sizeBytes: typeof file.size_bytes === "number" ? file.size_bytes : undefined, uploadedBy: "", validator: "", modifiedAt: text(v, "updated_at"), changeReason: "" }] });
       }
       // Only sign the unique, displayable approved version for each institutional slot.
       const slots = findInstitutionalImages(imageDocuments, session, true);

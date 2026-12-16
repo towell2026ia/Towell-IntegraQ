@@ -3,6 +3,7 @@ import { useState, type ReactNode } from "react";
 import styles from "./home-settings.module.css";
 import type { ControlledDocument } from "@/lib/document-control-data";
 import { findInstitutionalImages } from "@/lib/home-institutional-images";
+import { documentVersionLabel } from "@/lib/document-replacement";
 import { createInstitutionalImageVersion } from "@/lib/home-image-version";
 import { isAdministrator, type ActiveSession } from "@/lib/session-data";
 import { InstitutionalImage } from "./home-institutional-images";
@@ -63,10 +64,10 @@ function ImageVersions({ document, session, onChange, onManage }: { document: Co
       <label>Versiones de la imagen
         <select value={selectedId} onChange={event => setSelectedId(event.target.value)}>
           {!selectedId && <option value="">Sin revisión vigente</option>}
-          {document.versions.map(version => <option key={version.id} value={version.id}>Rev. {version.revision} · {version.fileName}</option>)}
+          {document.versions.map(version => <option key={version.id} value={version.id}>{documentVersionLabel(version)} · {version.fileName}</option>)}
         </select>
       </label>
-      {selected ? <InstitutionalImage key={selected.id} version={selected} title={document.name} /> : null}
+      {selected ? <InstitutionalImage sourceDocument={document} key={selected.id} version={selected} title={document.name} /> : null}
     </div>
     <div className={styles.controls}>
       {preparing ? <p>Hay una revisión en preparación o pendiente de validación.</p> : null}

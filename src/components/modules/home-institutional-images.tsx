@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import type { ControlledDocument, ControlledDocumentVersion } from "@/lib/document-control-data";
+import { documentRevisionView, revisionUnavailable } from "@/lib/document-replacement";
 import { getControlledDocumentDownloadUrl } from "@/lib/document-storage";
 import { findInstitutionalImages } from "@/lib/home-institutional-images";
 import type { ActiveSession } from "@/lib/session-data";
@@ -56,11 +57,12 @@ export function HomeInstitutionalImages({ documents, session, institutionalRead 
   return <section aria-label="Imágenes institucionales" className={styles.grid}>
     {findInstitutionalImages(institutionalRead ? current?.documents ?? [] : documents, session, institutionalRead).map((slot, position) => <article key={slot.title} className={styles.card}>
       <h3>{slot.title}</h3>
-      {slot.version?.status === "current" ? <InstitutionalImage key={key + slot.version.id} priority={position < 2} initialUrl={current?.urls[slot.version.id]} version={slot.version} title={slot.title} institutionalRead={institutionalRead} /> : <p aria-label={institutionalRead && !current ? "Cargando imagen" : undefined} role={current?.error ? "alert" : undefined}>{institutionalRead && !current ? "…" : current?.error ? "No fue posible consultar la imagen institucional." : slot.ambiguous ? "Hay más de un documento candidato. Requiere revisión administrativa." : "Sin imagen vigente disponible en tu alcance autorizado."}</p>}
+      {slot.version?.status === "current" ? <InstitutionalImage sourceDocument={slot.document} key={key + slot.version.id} priority={position < 2} initialUrl={current?.urls[slot.version.id]} version={slot.version} title={slot.title} institutionalRead={institutionalRead} /> : <p aria-label={institutionalRead && !current ? "Cargando imagen" : undefined} role={current?.error ? "alert" : undefined}>{institutionalRead && !current ? "…" : current?.error ? "No fue posible consultar la imagen institucional." : slot.ambiguous ? "Hay más de un documento candidato. Requiere revisión administrativa." : "Sin imagen vigente disponible en tu alcance autorizado."}</p>}
     </article>)}
   </section>;
 }
-export function InstitutionalImage({ version, title, institutionalRead = false, initialUrl, priority = false }: { priority?: boolean; initialUrl?: string; version: ControlledDocumentVersion; title: string; institutionalRead?: boolean }) {
+export function InstitutionalImage({ sourceDocument, version, title, institutionalRead = false, initialUrl, priority = false }: { sourceDocument: ControlledDocument | undefined; priority?: boolean; initialUrl?: string; version: ControlledDocumentVersion; title: string; institutionalRead?: boolean }) {
+  const view = sourceDocument && documentRevisionView(sourceDocument, version.id);
   const [url, setUrl] = useState<string | null>(initialUrl ?? null);
   const [error, setError] = useState("");
   const [retry, setRetry] = useState(0);
@@ -84,7 +86,7 @@ export function InstitutionalImage({ version, title, institutionalRead = false, 
     } catch (cause) { tab?.close(); setError(cause instanceof Error ? cause.message : "No fue posible abrir la imagen."); }
   }
   return <>
-    <small>Revisión {version.revision} · {({ current: "Vigente", pending: "Pendiente de validación", draft: "Borrador", obsolete: "Obsoleta", rejected: "Rechazada" })[version.status]}</small>
+    <small>{view ? view.title.replace(/^Rev\. /, "Revisión ") : revisionUnavailable}</small>
     {error ? <div role="alert"><p>{error}</p><button type="button" onClick={() => { setError(""); setRetry(value => value + 1); }}>Reintentar</button></div> : url ? <button type="button" className={styles.image} onClick={() => void openFullSize()} aria-label={`Ver completa: ${title}`}>
       {/* The original is private and has a short-lived signed URL; do not proxy through Next Image. */}
       {/* eslint-disable-next-line @next/next/no-img-element */}

@@ -361,7 +361,7 @@ function firstRelation<T>(relation: T | T[] | null) {
 }
 
 const catalogColumns = "id,process_id,document_type_id,code,title,description,owner_id,deleted_at,deletion_reason";
-const catalogVersionColumns = "id,document_id,revision,version_number,revision_sequence,legacy_revision,status,file_name,updated_at,uploaded_by,authorized_at,validator_id";
+const catalogVersionColumns = "id,document_id,revision,version_number,revision_sequence,legacy_revision,replacement_kind,status,file_name,updated_at,uploaded_by,authorized_at,validator_id";
 
 const detailColumns = `
   id,

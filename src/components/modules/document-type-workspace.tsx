@@ -14,7 +14,7 @@ import type { ProcessCatalogItem } from "@/lib/configuration-data";
 import {
   getDocumentPermissions, getDocumentPreviewVersions, documentAdvancedActionsEnabled, getWorkingVersion, obsoleteControlledDocument,
   rejectDocumentVersion, softDeleteControlledDocument,
-  submitDocumentVersion, type ControlledDocument, type ControlledDocumentStatus,
+  submitDocumentVersion, type ControlledDocument,
   type DocumentAuditEventType, type DocumentPermissions,
 } from "@/lib/document-control-data";
 import type { DocumentType } from "@/lib/document-data";
@@ -25,14 +25,9 @@ import {
   reviewStoredDocumentVersion, softDeleteStoredDocument, submitStoredDocumentVersion,
   uploadPendingControlledDocument, inspectControlledDocumentCode, loadStoredControlledDocument, type DocumentCodeMatch,
 } from "@/lib/document-storage";
-import { documentVersionLabel, type DocumentReplacementKind } from "@/lib/document-replacement";
+import { documentRevisionView, documentVersionLabel, revisionUnavailable, type DocumentReplacementKind } from "@/lib/document-replacement";
 import styles from "./document-replacement.module.css";
 import type { ActiveSession } from "@/lib/session-data";
-
-export const statusLabels: Record<ControlledDocumentStatus, string> = {
-  draft: "Borrador", pending: "En validación", current: "Vigente",
-  rejected: "Rechazado", obsolete: "Obsoleto",
-};
 
 const eventLabels: Record<DocumentAuditEventType, string> = {
   DOCUMENT_CREATED: "Creó el documento", DOCUMENT_EDITED: "Editó metadata",
@@ -137,13 +132,14 @@ export function DocumentTypeWorkspace({
           const permissions = getDocumentPermissions(session, document.processId);
           const version = getWorkingVersion(document);
           if (!version) return null;
-          const current = document.versions.find((item) => item.status === "current");
+          const view = documentRevisionView(document, version.id);
+          const current = document.versions.find(item => item.status === "current");
           const canCreateVersion = permissions.version && !document.versions.some((item) => item.status === "pending");
           return <tr key={document.id}>
             <td><button className="document-icon-action" type="button" title="Vista rápida" aria-label={`Vista rápida de ${document.name}`} onClick={() => setPreviewId(document.id)}><Eye size={15} /></button></td>
-            <td className="document-name-cell"><strong>{document.name}</strong><small>{document.owner}</small>{current && current.id !== version.id ? <em>{documentVersionLabel(current)} continúa vigente</em> : null}</td>
-            <td><span className="document-code-chip">{document.code}</span></td><td><strong>{documentVersionLabel(version)}</strong></td><td>{version.uploadedBy}</td><td>{version.validator}</td><td>{formatDate(version.modifiedAt)}</td>
-            <td><span className={`document-status document-status-${version.status}`}>{statusLabels[version.status]}</span></td>
+            <td className="document-name-cell"><strong>{document.name}</strong><small>{document.owner}</small>{view && current && current.id !== version.id ? <em>{documentVersionLabel(current)} continúa vigente</em> : null}</td>
+            <td><span className="document-code-chip">{document.code}</span></td><td><strong>{view?.number ?? "—"}</strong></td><td>{version.uploadedBy}</td><td>{version.validator}</td><td>{formatDate(version.modifiedAt)}</td>
+            <td><span className={`document-status document-status-${view ? version.status : ""}`}>{view?.status ?? revisionUnavailable}</span></td>
             <td><div className="document-row-actions">
               {document.appFormId ? <button type="button" title="Abrir dashboard del formulario" aria-label="Abrir dashboard del formulario" onClick={() => onOpenForm(document.appFormId!)}><LayoutDashboard size={15} /></button> : null}
               {documentAdvancedActionsEnabled && permissions.edit ? <button type="button" title="Editar metadata" aria-label="Editar metadata" onClick={() => setEditId(document.id)}><Pencil size={15} /></button> : null}
@@ -245,8 +241,13 @@ function LifecycleReasonModal({ mode, document, documents, onClose, onConfirm }:
   return <ModalShell title={obsolete ? "Declarar documento obsoleto" : "Eliminar documento"} eyebrow={document.code} onClose={onClose} className="document-reject-modal"><form onSubmit={(event) => { event.preventDefault(); setSubmitting(true); setError(""); void onConfirm(reason, replacementId || undefined).catch((caught) => { setError(caught instanceof Error ? caught.message : "No fue posible completar la acción."); setSubmitting(false); }); }}><div className="document-lifecycle-copy"><ShieldCheck size={21} /><p>{obsolete ? "El documento dejará de mostrarse como vigente, pero permanecerá disponible en el historial." : "Esta acción retirará el documento de las vistas operativas. El registro y sus archivos permanecerán conservados para trazabilidad y auditoría."}</p></div><div className="document-modal-grid"><label>Código<input readOnly value={document.code} /></label><label>Versión<input readOnly value={documentVersionLabel(version)} /></label><label className="wide">Nombre<input readOnly value={document.name} /></label><label className="wide">Motivo {obsolete ? "de obsolescencia" : "de eliminación"}<textarea required value={reason} onChange={(event) => setReason(event.target.value)} /></label>{obsolete ? <label className="wide">Documento que lo sustituye (opcional)<select value={replacementId} onChange={(event) => setReplacementId(event.target.value)}><option value="">Ninguno</option>{documents.filter((item) => item.id !== document.id).map((item) => <option key={item.id} value={item.id}>{item.code} · {item.name}</option>)}</select></label> : null}</div>{error ? <p className="document-upload-error" role="alert">{error}</p> : null}<ModalFooter onClose={onClose} submitting={submitting} submitLabel={obsolete ? "Obsoletizar" : "Eliminar"} icon={obsolete ? <History size={16} /> : <XCircle size={16} />} disabled={!reason.trim()} danger={!obsolete} /></form></ModalShell>;
 }
 
-function DocumentPreviewModal({ document, canDownload, onClose }: { document: ControlledDocument; canDownload: boolean; onClose: () => void }) {
-  const version = getWorkingVersion(document); const viewerRef = useRef<DocumentPreviewViewerHandle>(null); const [previewReady, setPreviewReady] = useState(false); const [exporting, setExporting] = useState<"image" | "pdf" | "original" | null>(null); const [downloadError, setDownloadError] = useState(""); if (!version) return null;
+function DocumentPreviewModal({ document, versionId, canDownload, onClose }: { document: ControlledDocument; versionId?: string; canDownload: boolean; onClose: () => void }) {
+  const view = documentRevisionView(document, versionId);
+  const viewerRef = useRef<DocumentPreviewViewerHandle>(null); const [previewReady, setPreviewReady] = useState(false); const [exporting, setExporting] = useState<"image" | "pdf" | "original" | null>(null); const [downloadError, setDownloadError] = useState("");
+  if (!view) return <ModalShell title="Vista rápida" eyebrow={document.code} onClose={onClose} className="document-preview-modal">
+    <p role="alert">{revisionUnavailable}</p>
+  </ModalShell>;
+  const { version } = view;
   const spreadsheet = isSpreadsheetFileName(version.fileName);
   async function exportPreview(format: "image" | "pdf") { if (!viewerRef.current || exporting) return; setExporting(format); try { if (format === "image") await viewerRef.current.downloadImage(); if (format === "pdf") await viewerRef.current.downloadPdf(); } catch (error) { window.alert(error instanceof Error ? error.message : "No fue posible exportar la vista."); } finally { setExporting(null); } }
   async function downloadOriginal() {
@@ -265,13 +266,15 @@ function DocumentPreviewModal({ document, canDownload, onClose }: { document: Co
       setExporting(null);
     }
   }
-  return <ModalShell title="Vista rápida" eyebrow={`${document.code} · ${documentVersionLabel(version)}`} onClose={onClose} className="document-preview-modal"><div className="secure-document-preview-body"><div className="secure-preview-metadata"><span><strong>{document.name}</strong><small>{version.fileName}</small></span><span className={`document-status document-status-${version.status}`}>{statusLabels[version.status]}</span><span><small>Autoriza</small><strong>{version.validator}</strong></span><span><small>Modificación</small><strong>{formatDate(version.modifiedAt)}</strong></span></div><DocumentPreviewViewer code={document.code} onReadyChange={setPreviewReady} ref={viewerRef} version={version} />{version.rejectionReason ? <div className="document-rejection-note"><XCircle size={16} /><span><strong>Observación de rechazo</strong>{version.rejectionReason}</span></div> : null}</div>{downloadError ? <p role="alert">{displayNotice(downloadError, "No se pudo descargar el documento.")}</p> : null}<footer><span className="secure-preview-protection">Solo lectura · {spreadsheet ? "Hoja de cálculo original" : "Preview PDF normalizado cuando está disponible"}</span><button className="button button-secondary" type="button" onClick={onClose}>Cerrar</button>{canDownload ? <button className="button button-secondary" type="button" disabled={exporting !== null} onClick={() => void downloadOriginal()}><Download size={16} /> Descargar original</button> : null}{canDownload && !spreadsheet ? <button className="button button-secondary" type="button" disabled={!previewReady || exporting !== null} onClick={() => void exportPreview("image")}><FileImage size={16} /> {exporting === "image" ? "Generando…" : "Descargar imagen"}</button> : null}{canDownload && !spreadsheet ? <button className="button button-primary" type="button" disabled={!previewReady || exporting !== null} onClick={() => void exportPreview("pdf")}><Download size={16} /> {exporting === "pdf" ? "Generando…" : "Descargar PDF preview"}</button> : null}</footer></ModalShell>;
+  return <ModalShell title="Vista rápida" eyebrow={`${document.code} · ${view.title}`} onClose={onClose} className="document-preview-modal"><div className="secure-document-preview-body"><div className="secure-preview-metadata"><span><strong>{document.name}</strong><small>{version.fileName}</small></span><span className={`document-status document-status-${version.status}`}>{view.status}</span><span><small>Autoriza</small><strong>{version.validator}</strong></span><span><small>Modificación</small><strong>{formatDate(version.modifiedAt)}</strong></span></div><DocumentPreviewViewer code={document.code} onReadyChange={setPreviewReady} ref={viewerRef} version={version} />{version.rejectionReason ? <div className="document-rejection-note"><XCircle size={16} /><span><strong>Observación de rechazo</strong>{version.rejectionReason}</span></div> : null}</div>{downloadError ? <p role="alert">{displayNotice(downloadError, "No se pudo descargar el documento.")}</p> : null}<footer><span className="secure-preview-protection">Solo lectura · {spreadsheet ? "Hoja de cálculo original" : "Preview PDF normalizado cuando está disponible"}</span><button className="button button-secondary" type="button" onClick={onClose}>Cerrar</button>{canDownload ? <button className="button button-secondary" type="button" disabled={exporting !== null} onClick={() => void downloadOriginal()}><Download size={16} /> Descargar original</button> : null}{canDownload && !spreadsheet ? <button className="button button-secondary" type="button" disabled={!previewReady || exporting !== null} onClick={() => void exportPreview("image")}><FileImage size={16} /> {exporting === "image" ? "Generando…" : "Descargar imagen"}</button> : null}{canDownload && !spreadsheet ? <button className="button button-primary" type="button" disabled={!previewReady || exporting !== null} onClick={() => void exportPreview("pdf")}><Download size={16} /> {exporting === "pdf" ? "Generando…" : "Descargar PDF preview"}</button> : null}</footer></ModalShell>;
 }
 
 export function AuthorizedDocumentPreview({ document, session, onClose, activeOnly = false }: {
   document: ControlledDocument; session: ActiveSession; onClose: () => void; activeOnly?: boolean;
 }) {
-  return <DocumentDetail document={document} onClose={onClose}>{full => {
+  // Keep the authorized row chosen on opening, even if the catalog refreshes during the detail request.
+  const [versionId] = useState(() => getWorkingVersion({ ...document, versions: getDocumentPreviewVersions(document, session) })?.id);
+  return <DocumentDetail key={document.id} document={document} onClose={onClose}>{full => {
     const permissions = getDocumentPermissions(session, full.processId);
     const versions = getDocumentPreviewVersions(full, session);
     if (!permissions.view || !versions.length || (activeOnly && (full.lifecycle?.isDeleted || full.lifecycle?.status !== "active"))) {
@@ -279,7 +282,7 @@ export function AuthorizedDocumentPreview({ document, session, onClose, activeOn
         <p role="status">El documento ya no está disponible para esta sesión.</p>
       </ModalShell>;
     }
-    return <DocumentPreviewModal document={{ ...full, versions }} canDownload={permissions.download} onClose={onClose} />;
+    return <DocumentPreviewModal document={{ ...full, versions }} versionId={versionId} canDownload={permissions.download} onClose={onClose} />;
   }}</DocumentDetail>;
 }
 
@@ -292,10 +295,11 @@ function DocumentDetail({ document, onClose, children }: {
     if (!catalogSummary) return;
     let active = true;
     void loadStoredControlledDocument(id).then(full => {
+      if (full.id !== id) throw new Error(revisionUnavailable);
       if (full.processId !== processId) throw new Error("El proceso del documento cambió. Actualiza el catálogo.");
       if (active) setResult({ document: full });
     }).catch(cause => {
-      if (active) setResult({ error: cause instanceof Error ? cause.message : "No fue posible consultar el expediente." });
+      if (active) setResult({ error: displayNotice(cause instanceof Error ? cause.message : "", revisionUnavailable) || revisionUnavailable });
     });
     return () => { active = false; };
   }, [id, processId, catalogSummary]);
@@ -316,9 +320,11 @@ export function DocumentHistoryModal(props: HistoryProps) {
 
 function DocumentHistoryContent({ document, canDownload = true, canRestore, onClose, onRestore }: HistoryProps) {
   const [restoring, setRestoring] = useState(false); const [error, setError] = useState(""); const [historicalId, setHistoricalId] = useState<string | null>(null);
-  const historical = document.versions.find(version => version.id === historicalId);
-  if (historical) return <DocumentPreviewModal document={{ ...document, versions: [historical] }} canDownload={canDownload} onClose={() => setHistoricalId(null)} />;
-  return <ModalShell title="Historial" eyebrow={document.code} onClose={onClose} className="document-history-modal"><div className="document-history-sections"><section><h4>Versiones</h4><div className="document-history-list">{[...document.versions].sort((a, b) => b.revision - a.revision).map((version) => <article key={version.id}><span className="document-history-revision">{documentVersionLabel(version)}</span><div><strong>{version.fileName}</strong><small>{version.changeReason}</small>{version.changeSummary ? <small>{version.changeSummary}</small> : null}<small>{version.uploadedBy} · {formatDate(version.modifiedAt)}</small></div><span className={`document-status document-status-${version.status}`}>{statusLabels[version.status]}</span><button type="button" className="document-icon-action" aria-label={"Consultar archivo histórico " + version.fileName} title="Consultar archivo histórico" onClick={() => setHistoricalId(version.id)}><Eye size={15} /></button></article>)}</div></section><section><h4>Actividad</h4><div className="document-activity-list">{(document.activity ?? []).map((event) => <article key={event.id}><span>{formatDate(event.performedAt)}</span><strong>{event.performedBy}</strong><span>{eventLabels[event.eventType]}</span>{event.reason ? <small>{event.reason}</small> : null}</article>)}{!document.activity?.length ? <p>No hay actividad disponible para mostrar.</p> : null}</div></section>{document.lifecycle?.isDeleted ? <section className="document-restore-panel"><div><strong>Documento eliminado</strong><span>Motivo: {document.lifecycle.deleteReason}</span><span>Usuario: {document.lifecycle.deletedBy}</span><span>Fecha: {document.lifecycle.deletedAt ? formatDate(document.lifecycle.deletedAt) : "—"}</span></div>{canRestore ? <button className="button button-secondary" type="button" disabled={restoring} onClick={() => { setRestoring(true); setError(""); void onRestore().catch((caught) => { setError(caught instanceof Error ? caught.message : "No fue posible restaurar."); setRestoring(false); }); }}><RotateCcw size={16} /> {restoring ? "Enviando…" : "Solicitar recuperación"}</button> : null}</section> : null}{error ? <p className="document-upload-error" role="alert">{error}</p> : null}</div></ModalShell>;
+  if (historicalId !== null) return <DocumentPreviewModal document={document} versionId={historicalId} canDownload={canDownload} onClose={() => setHistoricalId(null)} />;
+  return <ModalShell title="Historial" eyebrow={document.code} onClose={onClose} className="document-history-modal"><div className="document-history-sections"><section><h4>Versiones</h4><div className="document-history-list">{[...document.versions].sort((a, b) => b.revision - a.revision).map((version) => {
+    const view = documentRevisionView(document, version.id);
+    return <article key={version.id}><span className="document-history-revision">{view?.number ?? "—"}</span><div><strong>{version.fileName}</strong><small>{version.changeReason}</small>{version.changeSummary ? <small>{version.changeSummary}</small> : null}<small>{version.uploadedBy} · {formatDate(version.modifiedAt)}</small></div><span className={`document-status document-status-${view ? version.status : ""}`}>{view?.status ?? revisionUnavailable}</span><button type="button" className="document-icon-action" aria-label={"Consultar archivo " + version.fileName} title="Consultar archivo" onClick={() => setHistoricalId(version.id)}><Eye size={15} /></button></article>;
+  })}</div></section><section><h4>Actividad</h4><div className="document-activity-list">{(document.activity ?? []).map((event) => <article key={event.id}><span>{formatDate(event.performedAt)}</span><strong>{event.performedBy}</strong><span>{eventLabels[event.eventType]}</span>{event.reason ? <small>{event.reason}</small> : null}</article>)}{!document.activity?.length ? <p>No hay actividad disponible para mostrar.</p> : null}</div></section>{document.lifecycle?.isDeleted ? <section className="document-restore-panel"><div><strong>Documento eliminado</strong><span>Motivo: {document.lifecycle.deleteReason}</span><span>Usuario: {document.lifecycle.deletedBy}</span><span>Fecha: {document.lifecycle.deletedAt ? formatDate(document.lifecycle.deletedAt) : "—"}</span></div>{canRestore ? <button className="button button-secondary" type="button" disabled={restoring} onClick={() => { setRestoring(true); setError(""); void onRestore().catch((caught) => { setError(caught instanceof Error ? caught.message : "No fue posible restaurar."); setRestoring(false); }); }}><RotateCcw size={16} /> {restoring ? "Enviando…" : "Solicitar recuperación"}</button> : null}</section> : null}{error ? <p className="document-upload-error" role="alert">{error}</p> : null}</div></ModalShell>;
 }
 
 function RejectDocumentModal({ document, onClose, onReject }: { document: ControlledDocument; onClose: () => void; onReject: (reason: string) => Promise<void> }) {
