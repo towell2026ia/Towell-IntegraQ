@@ -1,4 +1,4 @@
-import { getMetrologyTemplateName, inspectionLabels, type CalibrationValues, type LengthVerificationValues, type MetrologyReport, type ScaleVerificationValues } from "@/lib/metrology-report-data";
+import { getMetrologyTemplateName, inspectionLabels, scalePanLabels, type CalibrationValues, type LengthVerificationValues, type MetrologyReport, type ScaleVerificationValues } from "@/lib/metrology-report-data";
 import type { MeasurementAsset } from "@/lib/types";
 
 function escape(value: unknown) { return String(value ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"); }
@@ -27,8 +27,11 @@ ${body}
 </div></foreignObject></svg>`;
 }
 
+// F-CA-51 also retains the inspection results stored for the pan in earlier reports.
+const scaleInspectionLabels = { ...inspectionLabels, ...scalePanLabels };
+
 function scaleBody(values: ScaleVerificationValues) {
-  return `<div class="section"><h3>Inspección visual</h3><table><thead>${row(["Apartado", "Inspección visual", "Resultado"])}</thead><tbody>${Object.entries(values.visual).map(([name, result], index) => row([index + 1, name, inspectionLabels[result]])).join("")}</tbody></table></div>
+  return `<div class="section"><h3>Inspección visual</h3><table><thead>${row(["Apartado", "Inspección visual", "Resultado"])}</thead><tbody>${Object.entries(values.visual).map(([name, result], index) => row([index + 1, name, scaleInspectionLabels[result]])).join("")}</tbody></table></div>
   <div class="grid2"><div class="section"><h3>Excentricidad</h3><p>Carga de prueba: ${escape(values.eccentricityLoad)}</p><table><tbody>${values.eccentricity.map((reading, index) => row([`Punto ${index + 1}`, reading])).join("")}</tbody></table></div><div class="section"><h3>Repetibilidad</h3><p>Estabilización: ${escape(values.stabilization.join(" · "))}</p><table><tbody>${values.repeatability.map((reading, index) => row([`Punto ${index + 1}`, reading])).join("")}</tbody></table></div></div>
   <div class="section"><h3>Error de indicación</h3><table><thead>${row(["Lectura", "Valor nominal", "L. ascendente"])}</thead><tbody>${values.indication.map((item) => row([item.reading, item.nominal, item.ascending])).join("")}</tbody></table></div>
   <div class="grid2"><div class="section"><h3>Patrones utilizados</h3><p class="notes">${escape(values.standards)}</p></div><div class="section"><h3>Observaciones</h3><p class="notes">${escape(values.observations)}</p></div></div>`;

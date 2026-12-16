@@ -5,10 +5,13 @@ export type MetrologyReportTemplate = "F-CA-51" | "F-CA-53" | "CALIBRATION";
 export type MetrologyResult = "accepted" | "conditional" | "rejected";
 export type InspectionResult = "accepted" | "not_accepted" | "na";
 
+export const scalePanItem = "Tipo de plato redondo / poligonal";
+export const scalePanLabels = { round: "Redondo", polygonal: "Poligonal" } as const;
+
 export interface ScaleVerificationValues {
   periodicity: string;
   inspector: string;
-  visual: Record<string, InspectionResult>;
+  visual: Record<string, InspectionResult | keyof typeof scalePanLabels>;
   stabilization: string[];
   eccentricityLoad: string;
   eccentricity: string[];
@@ -73,7 +76,7 @@ export interface MetrologyWorkspaceState {
   reports: MetrologyReport[];
 }
 
-export const scaleInspectionItems = ["Funciones", "Pantalla", "Batería / Eliminador", "Desplazamiento de escala", "Tipo de plato redondo / poligonal"] as const;
+export const scaleInspectionItems = ["Funciones", "Pantalla", "Batería / Eliminador", "Desplazamiento de escala", scalePanItem] as const;
 export const lengthInspectionItems = ["Tope fijo", "Husillo", "Trinquete", "Freno", "Cuerpo", "Cilindro", "Tambor", "Desplazamiento"] as const;
 export const inspectionLabels: Record<InspectionResult, string> = { accepted: "✓ Aceptable", not_accepted: "X No aceptable", na: "N/A No aplica" };
 

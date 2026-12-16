@@ -5,7 +5,7 @@ import { CalendarCheck, CheckCircle2, Eraser, FileCheck2, Paperclip, PenLine, Sa
 import { type FormEvent, type PointerEvent as ReactPointerEvent, useRef, useState } from "react";
 
 import { getVerificationReadiness } from "@/lib/metrology-data";
-import { buildReportIdentity, calculateMetrologyNextDueDate, getMetrologyReportTemplate, getMetrologyTemplateName, lengthInspectionItems, scaleInspectionItems, type CalibrationValues, type InspectionResult, type LengthVerificationValues, type MetrologyReport, type MetrologyResult, type ScaleVerificationValues } from "@/lib/metrology-report-data";
+import { buildReportIdentity, calculateMetrologyNextDueDate, getMetrologyReportTemplate, getMetrologyTemplateName, lengthInspectionItems, scaleInspectionItems, scalePanItem, scalePanLabels, type CalibrationValues, type InspectionResult, type LengthVerificationValues, type MetrologyReport, type MetrologyResult, type ScaleVerificationValues } from "@/lib/metrology-report-data";
 import { uploadCalibrationCertificates } from "@/lib/metrology-workspace-storage";
 import { isAdministrator, type ActiveSession } from "@/lib/session-data";
 import type { MeasurementAsset } from "@/lib/types";
@@ -103,7 +103,15 @@ function ExternalCalibrationCloseout({ asset, onClose, onSave, session }: Omit<P
 }
 
 function InspectionFields({ items }: { items: readonly string[] }) {
-  return <section className="metrology-controlled-section"><header><h4>Inspección visual</h4><small>X · No aceptable &nbsp; ✓ · Aceptable &nbsp; N/A · No aplica</small></header><div className="metrology-inspection-table"><div className="table-head"><span>Apartado</span><span>Inspección visual</span><span>Resultado</span></div>{items.map((item, index) => <div key={item}><span>{index + 1}</span><strong>{item}</strong><select aria-label={`Resultado de ${item}`} defaultValue="accepted" name={`visual-${index}`}><option value="accepted">✓ Aceptable</option><option value="not_accepted">X No aceptable</option><option value="na">N/A No aplica</option></select></div>)}</div></section>;
+  return <section className="metrology-controlled-section"><header><h4>Inspección visual</h4><small>X · No aceptable &nbsp; ✓ · Aceptable &nbsp; N/A · No aplica</small></header><div className="metrology-inspection-table"><div className="table-head"><span>Apartado</span><span>Inspección visual</span><span>Resultado</span></div>{items.map((item, index) => <div key={item}><span>{index + 1}</span><strong>{item}</strong>
+    {item === scalePanItem ? (
+      <select aria-label={`Resultado de ${item}`} name={`visual-${index}`}>
+        {Object.entries(scalePanLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+      </select>
+    ) : (
+      <select aria-label={`Resultado de ${item}`} defaultValue="accepted" name={`visual-${index}`}><option value="accepted">✓ Aceptable</option><option value="not_accepted">X No aceptable</option><option value="na">N/A No aplica</option></select>
+    )}
+  </div>)}</div></section>;
 }
 
 function ScaleFields({ referenceNames }: { referenceNames: string }) {
@@ -147,7 +155,7 @@ function SignaturePad({ onChange }: { onChange: (value?: string) => void }) {
   return <div className="metrology-signature-pad"><header><span><PenLine size={15} /> Firma libre opcional</span><button onClick={clear} type="button"><Eraser size={14} /> Limpiar</button></header><canvas aria-label="Área para firma libre" height={150} onPointerDown={start} onPointerMove={move} onPointerUp={end} onPointerCancel={end} ref={canvasRef} width={640} /><small>Si se deja en blanco, la firma válida será el nombre del usuario autenticado.</small></div>;
 }
 
-function scaleValues(form: FormData): ScaleVerificationValues { return { periodicity: String(form.get("periodicity")), inspector: String(form.get("inspector")), visual: Object.fromEntries(scaleInspectionItems.map((item, index) => [item, String(form.get(`visual-${index}`)) as InspectionResult])), stabilization: Array.from({ length: 3 }, (_, index) => String(form.get(`stabilization-${index}`))), eccentricityLoad: String(form.get("eccentricityLoad")), eccentricity: Array.from({ length: 5 }, (_, index) => String(form.get(`eccentricity-${index}`))), repeatability: Array.from({ length: 5 }, (_, index) => String(form.get(`repeatability-${index}`))), indication: Array.from({ length: 7 }, (_, index) => ({ reading: String(index + 1), nominal: String(form.get(`nominal-${index}`)), ascending: String(form.get(`ascending-${index}`)) })), standards: String(form.get("standards")), observations: String(form.get("observations")) }; }
+function scaleValues(form: FormData): ScaleVerificationValues { return { periodicity: String(form.get("periodicity")), inspector: String(form.get("inspector")), visual: Object.fromEntries(scaleInspectionItems.map((item, index) => [item, String(form.get(`visual-${index}`)) as ScaleVerificationValues["visual"][string]])), stabilization: Array.from({ length: 3 }, (_, index) => String(form.get(`stabilization-${index}`))), eccentricityLoad: String(form.get("eccentricityLoad")), eccentricity: Array.from({ length: 5 }, (_, index) => String(form.get(`eccentricity-${index}`))), repeatability: Array.from({ length: 5 }, (_, index) => String(form.get(`repeatability-${index}`))), indication: Array.from({ length: 7 }, (_, index) => ({ reading: String(index + 1), nominal: String(form.get(`nominal-${index}`)), ascending: String(form.get(`ascending-${index}`)) })), standards: String(form.get("standards")), observations: String(form.get("observations")) }; }
 function lengthValues(form: FormData): LengthVerificationValues { return { periodicity: String(form.get("periodicity")), inspector: String(form.get("inspector")), visual: Object.fromEntries(lengthInspectionItems.map((item, index) => [item, String(form.get(`visual-${index}`)) as InspectionResult])), initialTemperature: String(form.get("initialTemperature")), initialHumidity: String(form.get("initialHumidity")), finalTemperature: String(form.get("finalTemperature")), finalHumidity: String(form.get("finalHumidity")), units: String(form.get("units")), measurements: Array.from({ length: 13 }, (_, index) => ({ dimension: String(form.get(`dimension-${index}`)), first: String(form.get(`first-${index}`)), second: String(form.get(`second-${index}`)), third: String(form.get(`third-${index}`)), average: String(form.get(`average-${index}`)) })), observations: String(form.get("observations")) }; }
 function formatDate(value: string) {
   return new Intl.DateTimeFormat("es-MX", { day: "2-digit", month: "short", year: "numeric", timeZone: "UTC" }).format(new Date(`${value}T00:00:00Z`));
