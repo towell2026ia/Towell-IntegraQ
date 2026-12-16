@@ -1,3 +1,5 @@
+export const metrologyPermissionUnavailable = "No se pudo verificar el permiso de baja. Recarga el expediente e inténtalo de nuevo.";
+
 // Untrusted storage and network failures must not become labels in the interface.
 // Only actionable notices from the workspace and certificate flows pass through.
 const notices = new Set([
@@ -5,6 +7,7 @@ const notices = new Set([
   "La sesión expiró. Inicia sesión nuevamente.",
   "Se requiere un administrador autorizado.",
   "Revisa los datos de la baja.",
+  metrologyPermissionUnavailable,
   "Equipo no encontrado.",
   "El padrón cambió. Recarga el expediente y verifica el estado del equipo.",
   "El padrón se actualizó. Recarga el expediente antes de guardar.",

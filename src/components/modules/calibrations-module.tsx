@@ -67,7 +67,7 @@ export function CalibrationsModule({ assets, focusId, onAssetsChange, session }:
   const [reports, setReports] = useState<MetrologyReport[]>([]);
   const workspaceVersion = useRef("");
   const [serverConnected, setServerConnected] = useState(false);
-  const [canMarkObsolete, setCanMarkObsolete] = useState(false);
+  const [canMarkObsolete, setCanMarkObsolete] = useState<boolean | null>(false);
   const [workspaceError, setWorkspaceError] = useState("");
   const canExecute = canPerformModuleAction(session, "calibrations", "update");
   const canManageAssets = canPerformModuleAction(session, "calibrations", "manage");
@@ -116,7 +116,8 @@ export function CalibrationsModule({ assets, focusId, onAssetsChange, session }:
       ];
       const matchesQuery = !normalized || searchable.some((value) => value.toLocaleLowerCase("es-MX").includes(normalized));
       const status = asset.obsolescence ? "obsolete" : getAssetDueStatus(asset, today);
-      const matchesScope = scopeFilter === "all" || (!asset.obsolescence && (scopeFilter === "standards" ? asset.isReferenceStandard : asset.activity === scopeFilter));
+      const matchesScope = scopeFilter === "all" || ((!asset.obsolescence || statusFilter === "obsolete") &&
+        (scopeFilter === "standards" ? asset.isReferenceStandard : asset.activity === scopeFilter));
       return matchesQuery && matchesScope && (statusFilter === "all" || status === statusFilter);
     });
   }, [assets, query, scopeFilter, statusFilter, today]);
@@ -137,7 +138,9 @@ export function CalibrationsModule({ assets, focusId, onAssetsChange, session }:
   }
 
   async function retireAsset(id: string, reason: string) {
-    const saved = await markMetrologyAssetObsolete(id, reason, workspaceVersion.current);
+    const asset = assets.find(item => item.id === id);
+    if (!asset) throw new Error("Equipo no encontrado.");
+    const saved = await markMetrologyAssetObsolete(asset, reason, workspaceVersion.current, reports);
     applyWorkspace(saved);
   }
 
@@ -179,7 +182,7 @@ export function CalibrationsModule({ assets, focusId, onAssetsChange, session }:
     <>
       <section className="module-heading metrology-heading">
         <div><p className="module-kicker">Control metrológico</p><h2>Calibración y verificación</h2><p>Programa F-CA-37 · verificación interna con patrón vigente y calibración externa.</p></div>
-        {canManageAssets ? <div className="metrology-heading-actions"><button className="button button-secondary" type="button" onClick={() => setManagerOpen(true)}><Settings2 size={17} /> Editar o ajustar</button><button className="button button-primary" type="button" onClick={() => setCreateOpen(true)}><Plus size={17} /> Nuevo equipo</button></div> : null}
+        {canManageAssets ? <div className="metrology-heading-actions"><button className="button button-secondary" type="button" disabled={!serverConnected} onClick={() => setManagerOpen(true)}><Settings2 size={17} /> Editar o ajustar</button><button className="button button-primary" type="button" onClick={() => setCreateOpen(true)}><Plus size={17} /> Nuevo equipo</button></div> : null}
       </section>
 
       <section className="metric-grid" aria-label="Resumen metrológico">
@@ -199,7 +202,7 @@ export function CalibrationsModule({ assets, focusId, onAssetsChange, session }:
         <footer><span><BadgeCheck size={15} /> {formAsset?.activity === "calibration" ? "La calibración se cierra sólo con fecha, certificados y check OK." : "La verificación se llena y firma con su formato controlado."}</span><button className="button button-primary" disabled={!formAsset || !serverConnected || !canExecute} type="button" onClick={() => formAsset && setSelectedAsset(formAsset)}><ClipboardCheck size={15} /> {formAsset?.activity === "calibration" ? "Entregar certificados" : "Abrir formato"}</button></footer>
       </section>
 
-      <MetrologyCalendar assets={activeAssets} today={today} />
+      <MetrologyCalendar assets={assets} today={today} />
 
       <section className="table-panel metrology-register">
         <div className="metrology-scope-tabs" role="tablist" aria-label="Alcances metrológicos">
@@ -236,14 +239,26 @@ export function CalibrationsModule({ assets, focusId, onAssetsChange, session }:
       {selectedAsset && serverConnected && activeAssets.some(asset => asset.id === selectedAsset.id) && canExecute ? <MetrologyReportForm asset={selectedAsset} assets={assets} onClose={() => setSelectedAsset(null)} onSave={(report) => completeActivity(selectedAsset, report)} session={session} /> : null}
       {qrAsset ? <MetrologyQrModal asset={qrAsset} lastReport={latestReportForAsset(reports, qrAsset.id)} onClose={() => setQrAsset(null)} /> : null}
       {isCreateOpen && canManageAssets ? <CreateAssetModal assets={assets} today={today} onClose={() => setCreateOpen(false)} onSubmit={addAsset} /> : null}
-      {isManagerOpen && canManageAssets ? <MetrologyAssetManager assets={assets} onClose={() => setManagerOpen(false)} onSave={updateAsset} onObsolete={canMarkObsolete ? retireAsset : undefined} /> : null}
+      {isManagerOpen && canManageAssets ? <MetrologyAssetManager assets={assets} onClose={() => setManagerOpen(false)} onSave={updateAsset} onObsolete={canMarkObsolete === null ? null : canMarkObsolete ? retireAsset : undefined} /> : null}
     </>
   );
 }
 
 function MetrologyCalendar({ assets, today }: { assets: MeasurementAsset[]; today: string }) {
-  const scheduled = [...assets].filter((asset) => !asset.schedulePending && asset.nextDueDate).sort((left, right) => left.nextDueDate.localeCompare(right.nextDueDate)).slice(0, 8);
-  return <section className="metrology-calendar-panel"><header><span><CalendarDays size={19} /></span><div><small>Programación derivada de los plazos administrativos</small><h3>Calendario de calibración y verificación</h3></div><strong>{scheduled.length} próximas actividades</strong></header><div>{scheduled.map((asset) => { const status = getAssetDueStatus(asset, today); return <article key={asset.id}><time dateTime={asset.nextDueDate}>{formatDate(asset.nextDueDate)}</time><span><strong>{asset.code} · {asset.name}</strong><small>{activityLabels[asset.activity]}{asset.isReferenceStandard ? " · Patrón" : ""} · {asset.location}</small></span><em className={`due-badge due-${status}`}>{dueLabels[status]}</em></article>; })}</div></section>;
+  const scheduled = assets.filter(asset => !asset.obsolescence && !asset.schedulePending && asset.nextDueDate)
+    .sort((left, right) => left.nextDueDate.localeCompare(right.nextDueDate)).slice(0, 8);
+  const obsolete = assets.filter(asset => asset.obsolescence);
+  return <section className="metrology-calendar-panel">
+    <header><span><CalendarDays size={19} /></span><div><small>Programación derivada de los plazos administrativos</small><h3>Calendario de calibración y verificación</h3></div><strong>{scheduled.length} próximas actividades</strong></header>
+    <div>{[...scheduled, ...obsolete].map(asset => {
+      const status = asset.obsolescence ? "obsolete" : getAssetDueStatus(asset, today);
+      return <article key={asset.id}>
+        <time dateTime={asset.nextDueDate || undefined}>{formatDate(asset.nextDueDate)}</time>
+        <span><strong>{asset.code} · {asset.name}</strong><small>{activityLabels[asset.activity]}{asset.isReferenceStandard ? " · Patrón" : ""} · {asset.location}</small></span>
+        <em className={`due-badge due-${status}`}>{formatDueLabel(asset, status)}</em>
+      </article>;
+    })}</div>
+  </section>;
 }
 
 function MetrologySupport({ asset, readiness }: { asset: MeasurementAsset; readiness: ReturnType<typeof getVerificationReadiness> }) {

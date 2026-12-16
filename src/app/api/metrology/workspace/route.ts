@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 
 import { authorize } from "@/lib/access/authorize";
+import { metrologyPermissionUnavailable } from "@/lib/operation-message";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getAuthenticatedSession } from "@/lib/supabase/auth-session";
 import { createClient } from "@/lib/supabase/server";
@@ -29,8 +30,13 @@ async function requireActor(requireWrite = false): Promise<MetrologyActor | null
 async function canMarkObsolete(actor: MetrologyActor) {
   if (actor.userType !== "administrator") return false;
   const client = await createClient();
-  const result = await client.rpc("has_permission", { requested_permission: "metrology.equipment.status.change" });
-  return !result.error && result.data === true;
+  // A failed lookup is not a denial. Repeat the read once, never the write.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const result = await client.rpc("has_permission", { requested_permission: "metrology.equipment.status.change" });
+    if (!result.error && typeof result.data === "boolean") return result.data;
+    console.error("No se pudo consultar el permiso de baja de metrología.", result.error?.code);
+  }
+  return null;
 }
 
 export async function GET() {
@@ -48,9 +54,11 @@ export async function GET() {
 export async function PATCH(request: Request) {
   try {
     const actor = await requireActor();
-    if (!actor || !await canMarkObsolete(actor)) return NextResponse.json({ error: "Se requiere un administrador autorizado." }, { status: 403 });
+    const allowed = actor ? await canMarkObsolete(actor) : false;
+    if (allowed === null) return NextResponse.json({ error: metrologyPermissionUnavailable }, { status: 503 });
+    if (!actor || !allowed) return NextResponse.json({ error: "Se requiere un administrador autorizado." }, { status: 403 });
     const { assetId, updatedAt, reason } = await request.json();
-    if (typeof assetId !== "string" || typeof updatedAt !== "string" || typeof reason !== "string" || reason.length > 500) {
+    if (typeof assetId !== "string" || typeof updatedAt !== "string" || typeof reason !== "string" || !reason.trim() || reason.length > 500) {
       return NextResponse.json({ error: "Revisa los datos de la baja." }, { status: 400 });
     }
     const record = await readMetrologyWorkspace();
@@ -66,6 +74,13 @@ export async function PATCH(request: Request) {
     if (saved.error?.code === "42501") return NextResponse.json({ error: "No tienes permiso para dar de baja el equipo." }, { status: 403 });
     if (saved.error) throw saved.error;
     if (!saved.data) return conflict();
+    const workspace = saved.data.values;
+    const retirement = isMetrologyWorkspace(workspace)
+      ? workspace.assets.find(item => item.id === assetId)?.obsolescence
+      : undefined;
+    if (!retirement?.at || retirement.by !== actor.id || retirement.reason !== reason.trim()) {
+      return NextResponse.json({ error: "No se pudo confirmar la baja del equipo." }, { status: 500 });
+    }
     return NextResponse.json({ workspace: saved.data.values, updatedAt: saved.data.updated_at });
   } catch (error) {
     console.error("No fue posible marcar el equipo como obsoleto.", error);

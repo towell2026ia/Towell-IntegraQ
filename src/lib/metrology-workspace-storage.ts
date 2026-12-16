@@ -10,15 +10,30 @@ async function parseResponse<T>(response: Response): Promise<T> {
 }
 
 export async function loadMetrologyWorkspace() {
-  return parseResponse<{ workspace: MetrologyWorkspaceState; updatedAt: string; storage: "supabase"; canMarkObsolete: boolean }>(await fetch("/api/metrology/workspace", { cache: "no-store" }));
+  return parseResponse<{ workspace: MetrologyWorkspaceState; updatedAt: string; storage: "supabase"; canMarkObsolete: boolean | null }>(await fetch("/api/metrology/workspace", { cache: "no-store" }));
 }
 
-export async function markMetrologyAssetObsolete(assetId: string, reason: string, updatedAt: string) {
-  return parseResponse<{ workspace: MetrologyWorkspaceState; updatedAt: string }>(await fetch("/api/metrology/workspace", {
+export async function markMetrologyAssetObsolete(
+  asset: MeasurementAsset, reason: string, updatedAt: string, reports: MetrologyWorkspaceState["reports"],
+) {
+  const patch = (version: string) => fetch("/api/metrology/workspace", {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ assetId, reason, updatedAt }),
-  }));
+    body: JSON.stringify({ assetId: asset.id, reason, updatedAt: version }),
+  });
+  let response = await patch(updatedAt);
+  // The version covers the entire register. Retry once only for an unrelated change.
+  if (response.status === 409) {
+    const current = await loadMetrologyWorkspace();
+    const target = current.workspace.assets.find(item => item.id === asset.id);
+    const history = (items: typeof reports) => items.filter(report => report.assetId === asset.id);
+    if (current.canMarkObsolete && current.updatedAt !== updatedAt && target &&
+        JSON.stringify(target) === JSON.stringify(asset) &&
+        JSON.stringify(history(current.workspace.reports)) === JSON.stringify(history(reports))) {
+      response = await patch(current.updatedAt);
+    }
+  }
+  return parseResponse<{ workspace: MetrologyWorkspaceState; updatedAt: string }>(response);
 }
 
 export async function saveMetrologyWorkspace(workspace: MetrologyWorkspaceState, updatedAt: string) {

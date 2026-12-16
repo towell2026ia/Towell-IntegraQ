@@ -1,5 +1,5 @@
 "use client";
-import { operationMessage } from "@/lib/operation-message";
+import { metrologyPermissionUnavailable, operationMessage } from "@/lib/operation-message";
 
 import { CalendarDays, Check, FlaskConical, Save, Search, Settings2, Wrench, X } from "lucide-react";
 import { type FormEvent, useMemo, useState } from "react";
@@ -7,7 +7,7 @@ import { type FormEvent, useMemo, useState } from "react";
 import { calculateMetrologyNextDueDate } from "@/lib/metrology-report-data";
 import type { MeasurementActivity, MeasurementAsset } from "@/lib/types";
 
-type RetireEquipment = (id: string, reason: string) => Promise<void>;
+type RetireEquipment = ((id: string, reason: string) => Promise<void>) | null;
 
 export function MetrologyAssetManager({ assets, onClose, onSave, onObsolete }: { onObsolete?: RetireEquipment; assets: MeasurementAsset[]; onClose: () => void; onSave: (asset: MeasurementAsset) => Promise<void> }) {
   const [query, setQuery] = useState("");
@@ -79,11 +79,11 @@ function AssetAdjustForm({ asset, assets, onSave, onObsolete }: { onObsolete?: R
   }
 
   async function confirmRetirement() {
-    if (!onObsolete || saving) return;
+    if (!onObsolete || !confirming || saving || !reason.trim()) return;
     setSaving(true);
     setFeedback(null);
     try {
-      await onObsolete(asset.id, reason);
+      await onObsolete(asset.id, reason.trim());
     } catch (error) {
       setFeedback({ error: true, message: operationMessage(error, "No se pudo confirmar la baja del equipo.") });
     } finally {
@@ -96,17 +96,18 @@ function AssetAdjustForm({ asset, assets, onSave, onObsolete }: { onObsolete?: R
     <header><div><small>{asset.code}</small><h4>{asset.name}</h4></div><span className={effectiveActivity === "calibration" ? "calibration" : "verification"}>{effectiveActivity === "calibration" ? "Calibración externa" : "Verificación interna"}</span></header><div className="metrology-adjust-grid"><label><span>Código</span><input required value={code} onChange={(event) => setCode(event.target.value)} /></label><label><span>Tipo de control</span><select disabled={isReferenceStandard} value={activity} onChange={(event) => setActivity(event.target.value as MeasurementActivity)}><option value="verification">Verificación interna</option><option value="calibration">Calibración externa</option></select></label><label className="span-2 metrology-standard-toggle"><input checked={isReferenceStandard} onChange={(event) => { setReferenceStandard(event.target.checked); if (event.target.checked) setActivity("calibration"); }} type="checkbox" /><span>Es un patrón calibrado externamente</span></label><label className="span-2"><span>Nombre del equipo</span><input required value={name} onChange={(event) => setName(event.target.value)} /></label><label><span>Ubicación</span><input required value={location} onChange={(event) => setLocation(event.target.value)} /></label><label><span>Responsable</span><input required value={owner} onChange={(event) => setOwner(event.target.value)} /></label><label><span>Magnitud</span><input value={measurementCategory} onChange={(event) => setMeasurementCategory(event.target.value)} /></label><label><span>Modelo</span><input value={model} onChange={(event) => setModel(event.target.value)} /></label><label><span>Número de serie</span><input value={serialNumber} onChange={(event) => setSerialNumber(event.target.value)} /></label><label><span>Alcance</span><input value={measurementRange} onChange={(event) => setMeasurementRange(event.target.value)} /></label><label><span>Resolución</span><input value={resolution} onChange={(event) => setResolution(event.target.value)} /></label>{effectiveActivity === "verification" ? <label><span>Patrón para verificación</span><select required value={referenceStandardId} onChange={(event) => setReferenceStandardId(event.target.value)}><option value="">Seleccionar patrón</option>{standards.map((candidate) => <option key={candidate.id} value={candidate.id} disabled={Boolean(candidate.obsolescence)}>{candidate.code} · {candidate.name}</option>)}</select></label> : <label><span>Proveedor externo</span><input value={externalProvider} onChange={(event) => setExternalProvider(event.target.value)} placeholder="Opcional" /></label>}<label className="span-2"><span>Método, criterio o referencia</span><input required value={standard} onChange={(event) => setStandard(event.target.value)} /></label><label className="span-2"><span>Observaciones</span><textarea value={observations} onChange={(event) => setObservations(event.target.value)} /></label></div><section className="metrology-schedule-adjust"><header><CalendarDays size={18} /><div><small>Regla del calendario</small><strong>Plazo de {effectiveActivity === "calibration" ? "calibración" : "verificación"}</strong></div></header><div><label><span>Plazo</span><input min="1" max={frequencyUnit === "days" ? 1825 : 60} required type="number" value={frequencyValue} onChange={(event) => setFrequencyValue(Math.max(1, Number(event.target.value)))} /></label><label><span>Unidad</span><select value={frequencyUnit} onChange={(event) => setFrequencyUnit(event.target.value as "days" | "months")}><option value="days">Días</option><option value="months">Meses</option></select></label><label><span>Fecha base</span><input required type="date" value={lastCompletedAt} onChange={(event) => setLastCompletedAt(event.target.value)} /></label><div><small>Próxima fecha calculada</small><strong>{formatDate(nextDueDate)}</strong></div></div></section>
     </div>
     <div className="metrology-adjust-notices">
+    {onObsolete === null && <p role="alert" className="metrology-workspace-error">{metrologyPermissionUnavailable}</p>}
     {feedback?.error ? <p role="alert" className="metrology-workspace-error">{feedback.message}</p>
       : feedback ? <p role="status" className="metrology-adjust-feedback"><Check size={15} />{feedback.message}</p> : null}
     {confirming && onObsolete && <section className="metrology-schedule-adjust" aria-label="Confirmar baja">
     <h4>¿Marcar {asset.code} como obsoleto?</h4>
-    <p>El equipo saldrá del calendario. Su QR, certificados e informes seguirán disponibles.</p>
-    <label>Motivo (opcional)<textarea maxLength={500} value={reason} onChange={event => setReason(event.target.value)} /></label>
+    <p>El equipo seguirá en el calendario como obsoleto. Se conservarán su QR, certificados e informes.</p>
+    <label>Motivo (obligatorio)<textarea required maxLength={500} disabled={saving} value={reason} onChange={event => setReason(event.target.value)} /></label>
   </section>}
     </div>
   <footer>{onObsolete && (confirming ? <>
-    <button className="button button-secondary" type="button" disabled={saving} onClick={() => setConfirming(false)}>Cancelar baja</button>
-    <button className="button button-primary" type="button" disabled={saving} onClick={confirmRetirement}>Confirmar baja</button>
+    <button className="button button-secondary" type="button" disabled={saving} onClick={() => { setConfirming(false); setFeedback(null); }}>Cancelar baja</button>
+    <button className="button button-primary" type="button" disabled={saving || !reason.trim()} onClick={confirmRetirement}>{saving ? "Guardando…" : "Confirmar baja"}</button>
   </> : <button className="button button-secondary" type="button" disabled={saving} onClick={() => { setFeedback(null); setConfirming(true); }}>Marcar como obsoleto</button>)}
   {!confirming && <button className="button button-primary" disabled={saving || (effectiveActivity === "verification" && !referenceStandardId)} type="submit"><Save size={16} /> {saving ? "Guardando…" : "Guardar ajuste y recalcular"}</button>}</footer></form>;
 }
