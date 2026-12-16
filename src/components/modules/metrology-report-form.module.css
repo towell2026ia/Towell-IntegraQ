@@ -1,0 +1,38 @@
+/* F-CA-51: 150px for the stabilization label, three 96px inputs and two borders. */
+.scalePanels:global(.metrology-two-column-sections) {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr));
+}
+
+.scalePanels > section {
+  min-width: 0;
+  overflow-x: auto;
+}
+
+.scalePanels > section > header {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+
+.scalePanels input {
+  min-width: 0;
+  width: 100%;
+}
+
+.scalePanels :global(.metrology-inline-field) {
+  grid-template-columns: min(45%, 180px) minmax(96px, 1fr);
+}
+
+.scalePanels :global(.metrology-stabilization) {
+  grid-template-columns: 150px repeat(3, minmax(96px, 1fr));
+  overflow-x: auto;
+}
+
+@media (max-width: 540px) {
+  .scalePanels :global(.metrology-stabilization) {
+    grid-template-columns: repeat(3, minmax(96px, 1fr));
+  }
+
+  .scalePanels :global(.metrology-stabilization) > span {
+    grid-column: 1 / -1;
+  }
+}

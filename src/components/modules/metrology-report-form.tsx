@@ -9,6 +9,7 @@ import { buildReportIdentity, calculateMetrologyNextDueDate, getMetrologyReportT
 import { uploadCalibrationCertificates } from "@/lib/metrology-workspace-storage";
 import { isAdministrator, type ActiveSession } from "@/lib/session-data";
 import type { MeasurementAsset } from "@/lib/types";
+import styles from "./metrology-report-form.module.css";
 
 interface Props {
   asset: MeasurementAsset;
@@ -117,7 +118,7 @@ function InspectionFields({ items }: { items: readonly string[] }) {
 function ScaleFields({ referenceNames }: { referenceNames: string }) {
   return <>
     <InspectionFields items={scaleInspectionItems} />
-    <div className="metrology-two-column-sections"><section className="metrology-controlled-section"><header><h4>Excentricidad</h4><small>Una pesa patrón de 1/4, 1/3 o 1/2 del alcance máximo.</small></header><label className="metrology-inline-field"><span>Prueba con carga de</span><input name="eccentricityLoad" required /></label><MeasurementInputs count={5} label="Punto" name="eccentricity" /></section><section className="metrology-controlled-section"><header><h4>Repetibilidad</h4><small>Para cargas ≥ 100 kg se realizan tres mediciones.</small></header><div className="metrology-stabilization"><span>Tiempo de estabilización</span>{[0, 1, 2].map((index) => <input aria-label={`Tiempo ${index + 1}`} key={index} name={`stabilization-${index}`} placeholder={`Tiempo ${index + 1}`} />)}</div><MeasurementInputs count={5} label="Punto" name="repeatability" /></section></div>
+    <div className={`metrology-two-column-sections ${styles.scalePanels}`}><section className="metrology-controlled-section"><header><h4>Excentricidad</h4><small>Una pesa patrón de 1/4, 1/3 o 1/2 del alcance máximo.</small></header><label className="metrology-inline-field"><span>Prueba con carga de</span><input name="eccentricityLoad" required /></label><MeasurementInputs count={5} label="Punto" name="eccentricity" /></section><section className="metrology-controlled-section"><header><h4>Repetibilidad</h4><small>Para cargas ≥ 100 kg se realizan tres mediciones.</small></header><div className="metrology-stabilization"><span>Tiempo de estabilización</span>{[0, 1, 2].map((index) => <input aria-label={`Tiempo ${index + 1}`} key={index} name={`stabilization-${index}`} placeholder={`Tiempo ${index + 1}`} />)}</div><MeasurementInputs count={5} label="Punto" name="repeatability" /></section></div>
     <section className="metrology-controlled-section"><header><h4>Error de indicación</h4></header><div className="metrology-measurement-table indication"><div className="table-head"><span>Lectura</span><span>Valor nominal</span><span>L. ascendente</span></div>{Array.from({ length: 7 }, (_, index) => <div key={index}><span>{index + 1}</span><input aria-label={`Valor nominal ${index + 1}`} name={`nominal-${index}`} /><input aria-label={`Lectura ascendente ${index + 1}`} name={`ascending-${index}`} /></div>)}</div></section>
     <section className="metrology-notes-grid"><label><span>Patrones utilizados</span><textarea defaultValue={referenceNames} name="standards" required rows={3} /></label><label><span>Observaciones</span><textarea name="observations" rows={3} /></label></section>
   </>;
