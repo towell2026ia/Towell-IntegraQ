@@ -21,18 +21,22 @@ export function emptyOperationalHome(session: ActiveSession, now = new Date()) {
   return dashboard;
 }
 
-/** Inputs have already been scoped in the server. No local or demonstration source is accepted. */
-export function aggregateProcessHome(session: ActiveSession, records: HomeRecords, filters: HomeDashboardFilters = emptyHomeDashboardFilters, now = new Date()) {
-  const dashboard = emptyOperationalHome(session, now);
-  if (records.homeSections) dashboard.visibleSections = homeSectionDefinitions.filter(s => records.homeSections.some(r => r.id === s.id && r.active === true && (session.userType !== "Administrador" || r.visible_to_administrators === true))).map(s => s.id);
+export const recentActivityLimit = 7;
+
+export function homeReviewWeekStart(now: Date) {
+  const localDate = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Mexico_City", year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
+  const monday = new Date(localDate + "T00:00:00-06:00");
+  monday.setUTCDate(monday.getUTCDate() - (monday.getUTCDay() + 6) % 7);
+  return monday;
+}
+
+// Use exactly the same records for querying the timelines and for resolving their links.
+export function homeActivityScope(session: ActiveSession, records: HomeRecords, filters: HomeDashboardFilters) {
   const allProcesses = records.processes ?? [];
   const processes = allProcesses.filter(p => (filters.processId === "all" || p.id === filters.processId) && (filters.area === "all" || p.name === filters.area));
   const ids = new Set(processes.map(p => text(p, "id")));
   const inScope = (row: HomeRow) => ids.has(text(row, "process_id"));
   const moduleVisible = (module: Parameters<typeof canPerformModuleAction>[1]) => canPerformModuleAction(session, module, "view") && (filters.module === "all" || filters.module === module);
-  dashboard.processScope = { ids: [...ids], label: processes.map(p => text(p, "name")).join(" · ") || "Sin procesos asignados" };
-  dashboard.filterOptions.processes = allProcesses.map(p => ({ id: text(p, "id"), name: text(p, "name") }));
-  dashboard.filterOptions.areas = allProcesses.map(p => text(p, "name"));
   const responsibleMatches = (row: HomeRow) => filters.responsible === "all" || [row.owner_id, row.owner_name, row.leader_id, row.leader_name, row.validator_id, row.uploaded_by, row.responsible_user_id, row.lead_auditor_id].includes(filters.responsible);
   const statusMatches = (row: HomeRow) => filters.status === "all" || row.status === filters.status;
   const dateMatches = (value: string) => (!filters.from || value.slice(0,10) >= filters.from) && (!filters.to || (Boolean(value) && value.slice(0,10) <= filters.to));
@@ -46,6 +50,22 @@ export function aggregateProcessHome(session: ActiveSession, records: HomeRecord
     const version = workingVersions.get(d.id) ?? {};
     return inScope(d) && moduleVisible("documents") && d.active === true && !d.deleted_at && !lifecycle.get(d.id)?.is_deleted && lifecycle.get(d.id)?.lifecycle_status !== "obsolete" && responsibleMatches(version) && statusMatches(version) && dateMatches(text(version, "updated_at"));
   });
+  const actions = (records.actions ?? []).filter(a => inScope(a) && moduleVisible("corrective-actions") && !a.deleted_at && responsibleMatches(a) && statusMatches(a) && dateMatches(text(a, "created_at")));
+  const relations = records.indicatorProcesses ?? [];
+  const definitions = (records.indicators ?? []).filter(d => moduleVisible("indicators") && responsibleMatches(d) && d.active === true && (inScope(d) || relations.some(r => r.indicator_id === d.id && ids.has(text(r, "process_id")))));
+  return { allProcesses, processes, ids, inScope, moduleVisible, responsibleMatches, statusMatches, dateMatches,
+    workingVersions, documents, actions, relations, definitions };
+}
+
+/** Inputs have already been scoped in the server. No local or demonstration source is accepted. */
+export function aggregateProcessHome(session: ActiveSession, records: HomeRecords, filters: HomeDashboardFilters = emptyHomeDashboardFilters, now = new Date()) {
+  const dashboard = emptyOperationalHome(session, now);
+  if (records.homeSections) dashboard.visibleSections = homeSectionDefinitions.filter(s => records.homeSections.some(r => r.id === s.id && r.active === true && (session.userType !== "Administrador" || r.visible_to_administrators === true))).map(s => s.id);
+  const { allProcesses, processes, ids, inScope, moduleVisible, responsibleMatches, statusMatches, dateMatches,
+    workingVersions, documents, actions, relations, definitions } = homeActivityScope(session, records, filters);
+  dashboard.processScope = { ids: [...ids], label: processes.map(p => text(p, "name")).join(" · ") || "Sin procesos asignados" };
+  dashboard.filterOptions.processes = allProcesses.map(p => ({ id: text(p, "id"), name: text(p, "name") }));
+  dashboard.filterOptions.areas = allProcesses.map(p => text(p, "name"));
   const documentIds = new Set(documents.map(d => d.id));
   const versions = (records.versions ?? []).filter(v => documentIds.has(v.document_id));
   const latest = new Map<string, HomeRow>();
@@ -57,10 +77,8 @@ export function aggregateProcessHome(session: ActiveSession, records: HomeRecord
     if (version?.status === "pending" && version.validator_id === session.authUserId && getDocumentPermissions(session, text(d, "process_id")).validate) addTask(d, "documents", `Validar ${d.code}`, text(d, "id"), text(d, "title"));
     if (version?.status === "rejected" && version.uploaded_by === session.authUserId && getDocumentPermissions(session, text(d, "process_id")).edit) addTask(d, "documents", `Corregir ${d.code}`, text(d, "id"), text(d, "title"));
   }
-  const localDate = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Mexico_City", year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
-  const monday = new Date(localDate + "T00:00:00-06:00");
-  monday.setUTCDate(monday.getUTCDate() - (monday.getUTCDay() + 6) % 7);
-  const reviewEvents = (records.documentActivity ?? []).filter(event => {
+  const monday = homeReviewWeekStart(now);
+  const reviewEvents = (records.documentReviews ?? records.documentActivity ?? []).filter(event => {
     const time = Date.parse(text(event, "performed_at"));
     return ["VERSION_APPROVED", "VERSION_REJECTED"].includes(text(event, "event_type")) && time >= monday.getTime() && time <= now.getTime();
   });
@@ -79,7 +97,6 @@ export function aggregateProcessHome(session: ActiveSession, records: HomeRecord
       return reviewed.has(document.id);
     }).length;
   }
-  const actions = (records.actions ?? []).filter(a => inScope(a) && moduleVisible("corrective-actions") && !a.deleted_at && responsibleMatches(a) && statusMatches(a) && dateMatches(text(a, "created_at")));
   for (const a of actions) if (a.status !== "closed" && a.owner_id === session.authUserId && canPerformModuleAction(session, "corrective-actions", "update")) addTask(a, "corrective-actions", `${a.folio} · ${a.title}`, text(a, "id"), text(a, "status"));
   for (const plan of records.actionPlans ?? []) {
     const action = actions.find(a => a.id === plan.corrective_action_id && a.status !== "closed");
@@ -94,8 +111,6 @@ export function aggregateProcessHome(session: ActiveSession, records: HomeRecord
     const moduleId = text(a, "module");
     if (isWorkspaceModuleId(moduleId) && moduleVisible(moduleId) && inScope(a) && a.status === "pending" && (a.assigned_approver_id === session.authUserId || a.assigned_to_user === true) && a.can_decide === true) addTask(a, moduleId, `Aprobar ${a.entity_id}`, text(a, "entity_id"), text(a, "approval_type"));
   }
-  const relations = records.indicatorProcesses ?? [];
-  const definitions = (records.indicators ?? []).filter(d => moduleVisible("indicators") && responsibleMatches(d) && d.active === true && (inScope(d) || relations.some(r => r.indicator_id === d.id && ids.has(text(r, "process_id")))));
   const definitionIds = new Set(definitions.map(d => d.id));
   const periods = (records.periods ?? []).filter(p => definitionIds.has(p.indicator_id) && dateMatches(text(p, "scheduled_date")));
   const results = new Map((records.results ?? []).filter(r => r.value !== null && r.value !== undefined && String(r.value).trim() !== "" && Number.isFinite(Number(r.value)) && Number.isFinite(Date.parse(text(r, "submitted_at"))) && Date.parse(text(r, "submitted_at")) <= now.getTime()).map(r => [r.period_id, r]));

@@ -203,6 +203,7 @@ export interface HomeDashboardData {
   moduleStatus: HomeModuleStatus[];
   trends: HomeTrend[];
   recentActivity: HomeActivity[];
+  recentActivityCount?: number;
   upcomingEvents: HomeUpcomingEvent[];
   searchIndex: HomeSearchResult[];
   filterOptions: {

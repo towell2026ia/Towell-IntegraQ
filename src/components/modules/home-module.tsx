@@ -34,6 +34,7 @@ import {
 import { HomeInstitutionalImages } from "./home-institutional-images";
 import { HomeObjectiveCatalog } from "./home-objective-catalog";
 import { useHomeProcessData } from "@/lib/use-home-process-data";
+import { recentActivityLimit } from "@/lib/home-process-data";
 import type { LucideIcon } from "lucide-react";
 import { FormEvent, useEffect, useMemo, useState } from "react";
 
@@ -431,9 +432,9 @@ export function HomeModule({ onNavigate, sources, loading = false, baseDashboard
       </section> : null}
 
       {visibleSections.has("recent-activity") ? <section className="home-dashboard-section home-activity-section">
-        <SectionHeader eyebrow="Trazabilidad" title="Actividad reciente" icon={Clock3} count={activityStatus ? undefined : dashboard.recentActivity.length} />
+        <SectionHeader eyebrow="Trazabilidad" title="Actividad reciente" icon={Clock3} count={activityStatus ? undefined : dashboard.recentActivityCount ?? dashboard.recentActivity.length} />
         <div className="home-activity-list">
-          {dashboard.recentActivity.length ? dashboard.recentActivity.slice(0, 7).map((activity) => {
+          {dashboard.recentActivity.length ? dashboard.recentActivity.slice(0, recentActivityLimit).map((activity) => {
             const Icon = moduleIcons[activity.module] ?? Clock3;
             return (
               <button key={activity.id} type="button" onClick={() => onNavigate(activity.module, activity.targetId)}>

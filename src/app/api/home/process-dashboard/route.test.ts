@@ -1,19 +1,35 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { activeSession } from "@/lib/session-data";
-const state = vi.hoisted(() => ({ session: null as unknown, rows: {} as Record<string, Record<string, unknown>[]>, fail: "", calls: [] as string[], authenticatedTables: [] as string[] }));
+import type { HomeActivity } from "@/lib/home-dashboard";
+const state = vi.hoisted(() => ({ session: null as unknown, rows: {} as Record<string, Record<string, unknown>[]>, fail: "", disconnect: "", pages: [] as { table: string; start: number; end: number }[], calls: [] as string[], authenticatedTables: [] as string[] }));
 vi.mock("@/lib/supabase/auth-session", () => ({ getAuthenticatedSession: async () => state.session }));
 function query(table: string) {
   state.calls.push(table);
   let rows = state.rows[table] ?? []; let count = rows.length;
+  const sort: { key: string; asc: boolean }[] = [];
   const q = {
     select: () => q,
-    abortSignal: () => q,
+    abortSignal: () => { if (state.disconnect === table) throw new TypeError("fetch failed"); return q; },
+    gte: (key: string, value: string) => { rows = rows.filter(r => Date.parse(String(r[key])) >= Date.parse(value)); return q; },
+    lt: (key: string, value: string) => { rows = rows.filter(r => Date.parse(String(r[key])) < Date.parse(value)); return q; },
+    lte: (key: string, value: string) => { rows = rows.filter(r => Date.parse(String(r[key])) <= Date.parse(value)); return q; },
     or: () => q,
     eq: (key: string, value: unknown) => { rows = rows.filter(r => r[key] === value); return q; },
     in: (key: string, values: unknown[]) => { rows = rows.filter(r => values.includes(key === "controlled_documents.process_id" ? state.rows.controlled_documents?.find(d => d.id === r.document_id)?.process_id : r[key])); return q; },
     is: (key: string, value: unknown) => { rows = rows.filter(r => (r[key] ?? null) === value); return q; },
-    order: () => q,
-    range: (start: number, end: number) => { count = rows.length; rows = rows.slice(start, end + 1); return q; },
+    order: (key: string, options?: { ascending: boolean }) => { sort.push({ key, asc: options?.ascending ?? true }); return q; },
+    range: (start: number, end: number) => {
+      state.pages.push({ table, start, end });
+      count = rows.length;
+      rows = [...rows].sort((a,b) => {
+        for (const { key, asc } of sort) {
+          const comparison = String(a[key]).localeCompare(String(b[key]));
+          if (comparison) return asc ? comparison : -comparison;
+        }
+        return 0;
+      }).slice(start, end + 1);
+      return q;
+    },
     maybeSingle: async () => ({ data: rows[0], error: null }),
     then: (resolve: (value: unknown) => unknown) => resolve({ data: rows, count, error: state.fail === table ? { code: "failure" } : null }),
   }; return q;
@@ -22,7 +38,7 @@ vi.mock("@/lib/supabase/server", () => ({ createClient: async () => ({ from: (ta
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({ from: query, storage: { from: () => ({ createSignedUrls: async (paths: string[]) => ({ data: paths.map(path => ({ path, signedUrl: "https://test/image" })), error: null }) }) } }) }));
 import { GET } from "./route";
 beforeEach(() => {
-  state.calls = []; state.authenticatedTables = []; state.fail = "";
+  state.calls = []; state.authenticatedTables = []; state.fail = ""; state.pages = []; state.disconnect = "";
   state.session = { ...activeSession, organizationId: "org", authUserId: "user", workspaceMode: "production" };
   state.rows = { home_sections: ["quality-policy", "document-status", "performance", "quality-objectives"].map(id => ({ id, active: true, visible_to_administrators: true })), profiles: [{ id: "user", status: "active", user_type: "administrator", organization_id: "org", workspace_mode: "production" }], processes: [{ id: "quality", name: "Calidad", organization_id: "org", active: true }, { id: "foreign", name: "Ajeno", organization_id: "other", active: true }] };
 });
@@ -93,5 +109,99 @@ describe("API de Inicio: alcance en servidor", () => {
     state.rows.home_sections = [];
     expect((await GET(new Request("https://test?view=images"))).status).toBe(403);
     expect(state.calls).not.toContain("file_objects");
+  });
+});
+
+describe("Actividad reciente en Inicio", () => {
+  const request = async (filters = "") => (await (await GET(new Request("https://test/api/home/process-dashboard" + filters))).json()).dashboard;
+  const event = (id: number, target = "ac") => ({
+    id: String(id), resource_type: "corrective_action", resource_id: target, organization_id: "org",
+    user_name_snapshot: "Responsable", action: "Actualización", created_at: new Date(Date.UTC(2026, 5, 4, 0, id)).toISOString(),
+  });
+  beforeEach(() => {
+    state.rows.home_sections.push({ id: "recent-activity", active: true, visible_to_administrators: true });
+    state.rows.corrective_actions = [
+      { id: "ac", organization_id: "org", process_id: "quality", owner_name: "Líder", status: "open", created_at: event(0).created_at },
+      { id: "hidden", organization_id: "org", process_id: "foreign" },
+      { id: "deleted", organization_id: "org", process_id: "quality", deleted_at: event(1).created_at },
+    ];
+    state.rows.audit_log = [event(1)];
+  });
+  it("acota antes del límite, mantiene el total y enlaza sólo registros autorizados", async () => {
+    state.rows.audit_log = [
+      ...Array.from({ length: 502 }, (_, i) => event(i + 20, "hidden")),
+      { ...event(19), organization_id: "other" }, event(18, "deleted"),
+      { ...event(17), resource_type: "other" }, ...Array.from({ length: 12 }, (_, i) => event(i)),
+    ];
+    const dashboard = await request();
+    expect(dashboard.recentActivityCount).toBe(12);
+    expect(dashboard.recentActivity.map((a: HomeActivity) => a.id)).toEqual(["11", "10", "9", "8", "7", "6", "5"]);
+    expect(dashboard.recentActivity[0]).toMatchObject({ actor: "Responsable", description: "Actualización", module: "corrective-actions", targetId: "ac", occurredAt: event(11).created_at });
+    expect(state.authenticatedTables.filter(t => t === "audit_log")).toHaveLength(1);
+    expect(state.pages.filter(p => p.table === "audit_log")).toEqual([{ table: "audit_log", start: 0, end: 6 }]);
+    expect(dashboard.unavailableSources).toEqual([]);
+  });
+  it("mantiene el periodo inclusivo y los filtros del expediente antes de tomar los siete", async () => {
+    state.rows.audit_log.push(...Array.from({ length: 10 }, (_, i) => event(1440 + i)), event(1439));
+    const dashboard = await request("?from=2026-06-04&to=2026-06-04&status=open");
+    expect(dashboard.recentActivity.map((a: HomeActivity) => a.id)).toEqual(["1439", "1"]);
+    expect((await request("?responsible=Otro")).recentActivity).toEqual([]);
+    expect((await request("?module=documents")).recentActivity).toEqual([]);
+    expect(state.calls.filter(t => t === "audit_log")).toHaveLength(1);
+  });
+  it("mezcla los lotes, respeta el ciclo documental y conserva decisiones semanales fuera del listado", async () => {
+    state.rows.controlled_documents = Array.from({ length: 143 }, (_, i) => ({ id: "doc" + i, active: true, organization_id: "org", process_id: "quality" }));
+    state.rows.document_lifecycle = [{ document_id: "doc0", lifecycle_status: "obsolete" }];
+    state.rows.controlled_document_versions = [{ id: "v", revision: 1, status: "current", document_id: "doc1" }];
+    const now = new Date().toISOString();
+    state.rows.document_audit_log = [
+      { id: "approval", document_id: "doc1", event_type: "VERSION_APPROVED", performed_at: now },
+      ...Array.from({ length: 9 }, (_, i) => ({ id: "a" + i, document_id: "doc2", performed_at: now })),
+      { id: "first", document_id: "doc142", event_type: "Entrega", performed_at: "2099-01-05T00:00:00Z", performed_by: "Calidad" },
+      { id: "obsolete", document_id: "doc0", performed_at: "2099-01-06T00:00:00Z" },
+    ];
+    state.rows.audit_log.push({ ...event(3, "doc1"), resource_type: "controlled_document", created_at: "2099-01-04T00:00:00Z" });
+    const dashboard = await request();
+    expect(dashboard.recentActivityCount).toBe(13);
+    expect(dashboard.recentActivity).toHaveLength(7);
+    expect(dashboard.recentActivity[0]).toMatchObject({ actor: "Calidad", description: "Entrega", module: "documents", targetId: "doc142" });
+    expect(dashboard.recentActivity[1].id).toBe("3");
+    expect(dashboard.documentMetrics.find((m: { id: string }) => m.id === "current").detail).toBe("1 validados esta semana");
+  });
+  it("no consulta una sección oculta, un proceso fuera de alcance ni un módulo no concedido", async () => {
+    state.rows.profiles[0].user_type = "internal";
+    state.session = { ...activeSession, userType: "Usuario interno", organizationId: "org", authUserId: "user", assignedModuleIds: ["home"], moduleActionPermissions: [], assignedProcessIds: ["quality"] };
+    expect((await request()).recentActivity).toEqual([]);
+    state.session = { ...state.session as object, assignedModuleIds: ["home","corrective-actions"], moduleActionPermissions: [{ moduleId: "corrective-actions", action: "view" }] };
+    expect((await request("?processId=foreign")).recentActivity).toEqual([]);
+    expect(state.calls).not.toContain("audit_log");
+    expect((await request()).recentActivity).toHaveLength(1);
+    state.rows.home_sections = [];
+    expect((await request()).recentActivity).toEqual([]);
+    expect(state.calls.filter(t => t === "audit_log")).toHaveLength(1);
+  });
+  it("distingue carga, cero eventos, fallo de red y recuperación sin bloquear los demás datos", async () => {
+    state.rows.audit_log = [];
+    const empty = await request();
+    expect(empty.recentActivityCount).toBe(0);
+    expect(empty.unavailableSources).toEqual([]);
+    state.disconnect = "audit_log";
+    const stream = await GET(new Request("https://test/api/home/process-dashboard", { headers: { Accept: "application/x-ndjson" } }));
+    const patches = (await stream.text()).trim().split("\n").map(row => JSON.parse(row));
+    expect(patches[0].pendingSources).toContain("activity");
+    const final = Object.assign({}, ...patches);
+    expect(final.pendingSources).toEqual([]);
+    expect(final.unavailableSources).toEqual(["activity"]);
+    expect(final.kpis.find((k: { id: string }) => k.id === "open-actions").value).toBe("1");
+    state.disconnect = "";
+    state.fail = "audit_log";
+    const failure = await GET(new Request("https://test/api/home/process-dashboard"));
+    expect(failure.status).toBe(503);
+    expect((await failure.json()).dashboard.unavailableSources).toEqual(["activity"]);
+    state.fail = "";
+    state.rows.audit_log = [event(1)];
+    const retry = await request();
+    expect(retry.unavailableSources).toEqual([]);
+    expect(retry.recentActivityCount).toBe(1);
   });
 });

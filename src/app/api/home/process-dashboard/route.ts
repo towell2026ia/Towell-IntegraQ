@@ -4,7 +4,7 @@ import { getAuthenticatedSession } from "@/lib/supabase/auth-session";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { canPerformModuleAction } from "@/lib/module-permissions";
-import { aggregateProcessHome, text, type HomeRecords, type HomeRow } from "@/lib/home-process-data";
+import { aggregateProcessHome, homeActivityScope, homeReviewWeekStart, recentActivityLimit, text, type HomeRecords, type HomeRow } from "@/lib/home-process-data";
 import { emptyHomeDashboardFilters } from "@/lib/home-dashboard";
 import { institutionalImageDocumentIds, findInstitutionalImages } from "@/lib/home-institutional-images";
 import type { ControlledDocument } from "@/lib/document-control-data";
@@ -31,12 +31,14 @@ export async function GET(request: Request) {
     if (!profile.data?.organization_id || profile.data.organization_id !== session.organizationId || profile.data.status !== "active" || !["administrator","internal"].includes(profile.data.user_type) || profile.data.workspace_mode === "demo") return NextResponse.json({ error: "La cuenta no tiene un ámbito productivo válido." }, { status: 403 });
     if (sectionRead.error || processRead.error) throw new Error("HOME_SCOPE_UNAVAILABLE");
     const admin = imagesOnly && profile.data.user_type !== "administrator" ? createAdminClient() : client;
+    const activityBatchSize = 140;
     type Filter = [string, "eq" | "in" | "is", unknown];
-    async function read(table: string, columns: string, filters: Filter[] = [], order = "id", authenticated = false, periodRange?: { from: string; to: string }): Promise<HomeRow[]> {
+    type ReadFilter = Filter | [string, "gte", string];
+    async function read(table: string, columns: string, filters: ReadFilter[] = [], order = "id", authenticated = false, periodRange?: { from: string; to: string }): Promise<HomeRow[]> {
       const rows: HomeRow[] = [];
       for (;;) {
         let query = (authenticated ? client : admin).from(table).select(columns);
-        for (const [column, op, value] of filters) query = op === "in" ? query.in(column, value as string[]) : op === "is" ? query.is(column, value as null) : query.eq(column, value);
+        for (const [column, op, value] of filters) query = op === "in" ? query.in(column, value as string[]) : op === "is" ? query.is(column, value as null) : op === "gte" ? query.gte(column, value) : query.eq(column, value);
         if (periodRange?.from) query = query.gte("scheduled_date", periodRange.from);
         if (periodRange?.to) query = query.lte("scheduled_date", periodRange.to);
         query = query.order(order);
@@ -50,15 +52,15 @@ export async function GET(request: Request) {
         if (data.length < 500) return rows;
       }
     }
-    async function children(table: string, columns: string, column: string, ids: string[], order = "id", authenticated = false, periodRange?: { from: string; to: string }) {
+    async function children(table: string, columns: string, column: string, ids: string[], order = "id", authenticated = false, periodRange?: { from: string; to: string }, constraints: ReadFilter[] = []) {
       const rows: HomeRow[] = [];
-      const batchSize = column === "period.indicator_id" ? 50 : 100;
+      const batchSize = column === "period.indicator_id" ? 50 : table === "document_audit_log" ? activityBatchSize : 100;
       // Two bounded batches keep the document card independent of slow activity reads.
       const width = table === "controlled_document_versions" ? 2 : 1;
       for (let i = 0; i < ids.length; i += width * batchSize) {
         const pages = [];
         for (let start = i; start < ids.length && start < i + width * batchSize; start += batchSize) {
-          pages.push(read(table, columns, [[column, "in", ids.slice(start, start + batchSize)]], order, authenticated, periodRange));
+          pages.push(read(table, columns, [[column, "in", ids.slice(start, start + batchSize)], ...constraints], order, authenticated, periodRange));
         }
         for (const page of await Promise.all(pages)) rows.push(...page);
       }
@@ -139,7 +141,49 @@ export async function GET(request: Request) {
     const filters = { ...emptyHomeDashboardFilters };
     for (const key of Object.keys(filters) as Array<keyof typeof filters>) if (url.searchParams.has(key)) filters[key] = url.searchParams.get(key)!;
 
-    const records: HomeRecords = { processes, homeSections };
+    const records: HomeRecords = { processes, homeSections, activity: [], documentActivity: [] };
+    // The seven newest rows from each disjoint scope contain the global top seven.
+    // Count in PostgREST so the badge still covers the whole authorized period.
+    let olderEvents = 0;
+    async function recentEvents(kind: "controlled_document" | "corrective_action" | "indicator_definition" | "document_history", ids: string[]) {
+      const history = kind === "document_history";
+      const time = history ? "performed_at" : "created_at";
+      const table = history ? "document_audit_log" : "audit_log";
+      let query = history
+        ? client.from(table).select("id,document_id,event_type,performed_by,performed_at", { count: "exact" }).in("document_id", ids)
+        : client.from(table).select("id,resource_type,resource_id,action,created_at,user_name_snapshot", { count: "exact" })
+          .eq("organization_id", org).eq("resource_type", kind).in("resource_id", ids);
+      if (filters.from) query = query.gte(time, filters.from + "T00:00:00Z");
+      if (filters.to) {
+        const end = new Date(filters.to + "T00:00:00Z");
+        end.setUTCDate(end.getUTCDate() + 1);
+        query = query.lt(time, end.toISOString());
+      }
+      const { data, count, error } = await query.order(time, { ascending: false }).order("id")
+        .range(0, recentActivityLimit - 1).abortSignal(request.signal);
+      if (error || !data || count == null || data.length !== Math.min(count, recentActivityLimit)) {
+        throw new Error("HOME_SOURCE_" + table + "_rows_" + (error?.code ?? "COUNT"));
+      }
+      olderEvents += count - data.length;
+      (history ? records.documentActivity : records.activity).push(...data as unknown as HomeRow[]);
+    }
+    const loadActivity = async (source: string) => {
+      const { documents, actions, definitions } = homeActivityScope(session, records, filters);
+      const targets = source === "documents" ? documents : source === "indicators" ? definitions : actions;
+      const kind = source === "documents" ? "controlled_document" : source === "indicators" ? "indicator_definition" : "corrective_action";
+      const ids = [...new Set(targets.map(row => text(row, "id")).filter(Boolean))];
+      // Keep encoded UUID filters within the URL budget, independently of history size.
+      const width = 2 * activityBatchSize;
+      for (let i = 0; i < ids.length && !request.signal.aborted; i += width) {
+        const reads = [];
+        for (let start = i; start < i + width && start < ids.length; start += activityBatchSize) {
+          const batch = ids.slice(start, start + activityBatchSize);
+          reads.push(recentEvents(kind, batch));
+          if (source === "documents") reads.push(recentEvents("document_history", batch));
+        }
+        for (const result of await Promise.allSettled(reads)) if (result.status === "rejected") throw result.reason;
+      }
+    };
     const selectedIds = processes.filter(row => (filters.processId === "all" || row.id === filters.processId) && (filters.area === "all" || row.name === filters.area)).map(row => text(row, "id"));
     const processIds = selectedIds;
     type Loader = { module: string; run: () => Promise<HomeRecords> };
@@ -166,17 +210,18 @@ export async function GET(request: Request) {
       { module: "documents", run: async () => {
         const documents = canPerformModuleAction(session, "documents", "view") ? (await children("controlled_documents", "id,process_id,organization_id,code,title,document_type_id,active,deleted_at", "process_id", processIds, "id", true)).filter(d => d.active === true && !d.deleted_at && (d.organization_id === org || d.organization_id === null)) : [];
         const documentIds = [...new Set(documents.map(d => text(d, "id")))];
-        const [lifecycle, versions, documentActivity] = await Promise.all([
+        const [lifecycle, versions, documentReviews] = await Promise.all([
           children("document_lifecycle", "document_id,is_deleted,lifecycle_status", "document_id", documentIds, "document_id"),
           children("controlled_document_versions", "id,document_id,revision,status,uploaded_by,validator_id,updated_at", "document_id", documentIds),
-          children("document_audit_log", "id,document_id,event_type,performed_by,performed_at", "document_id", documentIds),
+          // The weekly metrics need all decisions, even those outside the seven visible events.
+          children("document_audit_log", "id,document_id,event_type,performed_at", "document_id", documentIds, "id", true, undefined,
+            [["event_type", "in", ["VERSION_APPROVED", "VERSION_REJECTED"]], ["performed_at", "gte", homeReviewWeekStart(new Date()).toISOString()]]),
         ]);
 
-        return { documents, lifecycle, versions, documentActivity };
+        return { documents, lifecycle, versions, documentReviews };
       } },
       { module: "audits", run: async () => ({ audits: canPerformModuleAction(session, "audits", "view") && processIds.length ? await read("audits", "id,code,title,process_id,status,scheduled_date,completed_at,lead_auditor_id,responsible_user_id", [["organization_id", "eq", org], ["process_id", "in", processIds], ["deleted_at", "is", null]], "id", true) : [] }) },
       { module: "calibrations", run: async () => ({ assets: canPerformModuleAction(session, "calibrations", "view") && processIds.length ? await read("measurement_assets", "id,code,name,process_id,owner_id,owner_name,next_due_date,schedule_pending", [["organization_id", "eq", org], ["process_id", "in", processIds], ["active", "eq", true]], "id", true) : [] }) },
-      { module: "activity", run: async () => ({ activity: await read("audit_log", "id,resource_type,resource_id,action,created_at,user_name_snapshot", [["organization_id", "eq", org]]) }) },
       { module: "approvals", run: async () => {
         const approvals = processIds.length ? await read("approval_requests", "id,module,entity_id,process_id,status,assigned_approver_id,assigned_role_id,approval_type,required_permission", [["organization_id", "eq", org], ["process_id", "in", processIds], ["status", "eq", "pending"]]) : [];
         const roles = approvals.some(a => a.assigned_role_id && !a.assigned_approver_id) ? await read("user_roles", "id,role_id,organization_id,process_id,starts_at,ends_at", [["user_id", "eq", session.authUserId], ["status", "eq", "active"]]) : [];
@@ -230,6 +275,8 @@ export async function GET(request: Request) {
       loaders.push({ module: item.module, run: async () => ({ [item.module]: [{ count: await item.load() }] }) });
     }
     const pending = new Set(loaders.map(loader => loader.module));
+    const activitySources = new Set(["indicators", "corrective-actions", "documents"]);
+    if (visible.has("recent-activity")) pending.add("activity");
     const failed = new Set<string>();
     const snapshot = () => {
       const dashboard = aggregateProcessHome(session, records, filters);
@@ -267,6 +314,10 @@ export async function GET(request: Request) {
       if (!visible.has("pending-tasks")) dashboard.pendingTasks = [];
       if (!visible.has("alerts")) dashboard.alerts = [];
       if (!visible.has("recent-activity")) dashboard.recentActivity = [];
+      else {
+        dashboard.recentActivityCount = dashboard.recentActivity.length + olderEvents;
+        dashboard.recentActivity = dashboard.recentActivity.slice(0, recentActivityLimit);
+      }
       if (!visible.has("upcoming-events")) dashboard.upcomingEvents = [];
       if (!visible.has("module-status")) dashboard.moduleStatus = [];
       return dashboard;
@@ -274,6 +325,23 @@ export async function GET(request: Request) {
     const streamRequested = request.headers.get("accept") === "application/x-ndjson";
     async function collect(publish?: () => void) {
       let next = 0;
+      const activityReads: Promise<void>[] = [];
+      // Start as soon as each source is authorized. Activity must never occupy a
+      // dashboard worker while it waits for unrelated sections.
+      async function collectActivity(module: string) {
+        const start = performance.now();
+        try {
+          if (!failed.has(module)) await loadActivity(module);
+        } catch (cause) {
+          failed.add("activity");
+          console.warn("HOME_SOURCE_FAILED", "activity", cause instanceof Error && /^HOME_SOURCE_\w+$/.test(cause.message) ? cause.message : "READ");
+        } finally {
+          recordTime("activity-" + module, start);
+          activitySources.delete(module);
+          if (!activitySources.size) pending.delete("activity");
+          publish?.();
+        }
+      }
       async function worker() {
         while (next < loaders.length && !request.signal.aborted) {
           const source = loaders[next++];
@@ -285,14 +353,19 @@ export async function GET(request: Request) {
           }
           recordTime(source.module, sourceStarted);
           pending.delete(source.module);
+          if (pending.has("activity") && activitySources.has(source.module)) activityReads.push(collectActivity(source.module));
           publish?.();
         }
       }
       await Promise.all([worker(), worker(), worker()]);
+      await Promise.all(activityReads);
       recordTime("dashboard-total", started);
     }
     const headers = { "Cache-Control": "private, no-store" };
-    if (!streamRequested) { await collect(); return NextResponse.json({ dashboard: snapshot() }, { headers }); }
+    if (!streamRequested) {
+      await collect();
+      return NextResponse.json({ dashboard: snapshot() }, { headers, status: failed.has("activity") ? 503 : 200 });
+    }
     let cancelled = false;
     const encoder = new TextEncoder();
     const body = new ReadableStream<Uint8Array>({
