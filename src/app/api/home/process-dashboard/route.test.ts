@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { activeSession } from "@/lib/session-data";
 import type { HomeActivity } from "@/lib/home-dashboard";
-const state = vi.hoisted(() => ({ session: null as unknown, rows: {} as Record<string, Record<string, unknown>[]>, fail: "", disconnect: "", pages: [] as { table: string; start: number; end: number }[], calls: [] as string[], authenticatedTables: [] as string[] }));
+const state = vi.hoisted(() => ({ session: null as unknown, rows: {} as Record<string, Record<string, unknown>[]>, fail: "", disconnect: "", versionsReady: undefined as Promise<void> | undefined, pages: [] as { table: string; start: number; end: number }[], calls: [] as string[], authenticatedTables: [] as string[] }));
 vi.mock("@/lib/supabase/auth-session", () => ({ getAuthenticatedSession: async () => state.session }));
 function query(table: string) {
   state.calls.push(table);
@@ -31,14 +31,17 @@ function query(table: string) {
       return q;
     },
     maybeSingle: async () => ({ data: rows[0], error: null }),
-    then: (resolve: (value: unknown) => unknown) => resolve({ data: rows, count, error: state.fail === table ? { code: "failure" } : null }),
+    then: async (resolve: (value: unknown) => unknown) => {
+      if (table === "controlled_document_versions") await state.versionsReady;
+      return resolve({ data: rows, count, error: state.fail === table ? { code: "failure" } : null });
+    },
   }; return q;
 }
 vi.mock("@/lib/supabase/server", () => ({ createClient: async () => ({ from: (table: string) => { state.authenticatedTables.push(table); return query(table); }, rpc: async () => ({ data: true }), storage: { from: () => ({ createSignedUrls: async (paths: string[]) => ({ data: paths.map(path => ({ path, signedUrl: "https://test/image" })), error: null }) }) } }) }));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({ from: query, storage: { from: () => ({ createSignedUrls: async (paths: string[]) => ({ data: paths.map(path => ({ path, signedUrl: "https://test/image" })), error: null }) }) } }) }));
 import { GET } from "./route";
 beforeEach(() => {
-  state.calls = []; state.authenticatedTables = []; state.fail = ""; state.pages = []; state.disconnect = "";
+  state.calls = []; state.authenticatedTables = []; state.fail = ""; state.pages = []; state.disconnect = ""; state.versionsReady = undefined;
   state.session = { ...activeSession, organizationId: "org", authUserId: "user", workspaceMode: "production" };
   state.rows = { home_sections: ["quality-policy", "document-status", "performance", "quality-objectives"].map(id => ({ id, active: true, visible_to_administrators: true })), profiles: [{ id: "user", status: "active", user_type: "administrator", organization_id: "org", workspace_mode: "production" }], processes: [{ id: "quality", name: "Calidad", organization_id: "org", active: true }, { id: "foreign", name: "Ajeno", organization_id: "other", active: true }] };
 });
@@ -167,6 +170,32 @@ describe("Actividad reciente en Inicio", () => {
     expect(dashboard.recentActivity[0]).toMatchObject({ actor: "Calidad", description: "Entrega", module: "documents", targetId: "doc142" });
     expect(dashboard.recentActivity[1].id).toBe("3");
     expect(dashboard.documentMetrics.find((m: { id: string }) => m.id === "current").detail).toBe("1 validados esta semana");
+  });
+  it("no espera revisiones sin filtros de versión ni adelanta eventos cuando el filtro las necesita", async () => {
+    state.rows.controlled_documents = [{ id: "doc", process_id: "quality", organization_id: "org", active: true }];
+    state.rows.controlled_document_versions = [{ id: "v1", document_id: "doc", status: "current", revision: 1 }];
+    state.rows.document_audit_log = [{ id: "e1", document_id: "doc", performed_at: event(2).created_at }];
+    let release!: () => void;
+    state.versionsReady = new Promise<void>(resolve => { release = resolve; });
+    const stream = await GET(new Request("https://test/api/home/process-dashboard", { headers: { Accept: "application/x-ndjson" } }));
+    const reader = stream.body!.pipeThrough(new TextDecoderStream()).getReader();
+    let dashboard = { pendingSources: ["activity"], recentActivityCount: 0, recentActivity: [] as HomeActivity[] };
+    try {
+      while (dashboard.pendingSources.includes("activity")) {
+        const next = await reader.read();
+        if (next.done) throw Error("La actividad no llegó");
+        dashboard = { ...dashboard, ...JSON.parse(next.value) };
+      }
+      expect(dashboard.pendingSources).toContain("documents");
+      expect(dashboard.recentActivityCount).toBe(2);
+      expect(dashboard.recentActivity[0].targetId).toBe("doc");
+    } finally {
+      release();
+    }
+    while (!(await reader.read()).done) { /* drain the remaining updates */ }
+    expect(state.calls.filter(t => t === "document_audit_log")).toHaveLength(2);
+    expect((await request("?status=pending")).recentActivityCount).toBe(0);
+    expect((await request("?status=current")).recentActivityCount).toBe(1);
   });
   it("no consulta una sección oculta, un proceso fuera de alcance ni un módulo no concedido", async () => {
     state.rows.profiles[0].user_type = "internal";

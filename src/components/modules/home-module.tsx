@@ -186,7 +186,7 @@ export function HomeModule({ onNavigate, sources, loading = false, baseDashboard
     if ((dashboardError && !dashboard.pendingSources) || dashboard.unavailableSources?.some(source => sources.includes(source))) return "Consulta incompleta.";
   };
   const incompleteText = queryStatus("documents", "indicators", "approvals", "audits", "calibrations", "corrective-actions");
-  const activityStatus = queryStatus("activity", "documents", "corrective-actions", "indicators");
+  const activityStatus = queryStatus("activity");
   const eventsStatus = queryStatus("audits");
   const loadErrors = [
     dashboardError && (dashboard.unavailableSources?.length === 1 && dashboard.unavailableSources[0] === "activity"

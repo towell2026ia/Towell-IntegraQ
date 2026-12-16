@@ -54,9 +54,9 @@ export async function GET(request: Request) {
     }
     async function children(table: string, columns: string, column: string, ids: string[], order = "id", authenticated = false, periodRange?: { from: string; to: string }, constraints: ReadFilter[] = []) {
       const rows: HomeRow[] = [];
-      const batchSize = column === "period.indicator_id" ? 50 : table === "document_audit_log" ? activityBatchSize : 100;
-      // Two bounded batches keep the document card independent of slow activity reads.
-      const width = table === "controlled_document_versions" ? 2 : 1;
+      const timelineScope = table === "document_lifecycle" && !imagesOnly && earlyTimeline;
+      const batchSize = column === "period.indicator_id" ? 50 : table === "document_audit_log" || timelineScope ? activityBatchSize : 100;
+      const width = table === "controlled_document_versions" || timelineScope ? 2 : 1;
       for (let i = 0; i < ids.length; i += width * batchSize) {
         const pages = [];
         for (let start = i; start < ids.length && start < i + width * batchSize; start += batchSize) {
@@ -141,6 +141,8 @@ export async function GET(request: Request) {
     const filters = { ...emptyHomeDashboardFilters };
     for (const key of Object.keys(filters) as Array<keyof typeof filters>) if (url.searchParams.has(key)) filters[key] = url.searchParams.get(key)!;
 
+    const earlyTimeline = visible.has("recent-activity") && filters.status === "all" &&
+      filters.responsible === "all" && !filters.from && !filters.to;
     const records: HomeRecords = { processes, homeSections, activity: [], documentActivity: [] };
     // The seven newest rows from each disjoint scope contain the global top seven.
     // Count in PostgREST so the badge still covers the whole authorized period.
@@ -168,8 +170,8 @@ export async function GET(request: Request) {
       (history ? records.documentActivity : records.activity).push(...data as unknown as HomeRow[]);
     }
     const loadActivity = async (source: string) => {
-      const { documents, actions, definitions } = homeActivityScope(session, records, filters);
-      const targets = source === "documents" ? documents : source === "indicators" ? definitions : actions;
+      const { activityDocuments, actions, definitions } = homeActivityScope(session, records, filters);
+      const targets = source === "documents" ? activityDocuments : source === "indicators" ? definitions : actions;
       const kind = source === "documents" ? "controlled_document" : source === "indicators" ? "indicator_definition" : "corrective_action";
       const ids = [...new Set(targets.map(row => text(row, "id")).filter(Boolean))];
       // Keep encoded UUID filters within the URL budget, independently of history size.
@@ -186,7 +188,7 @@ export async function GET(request: Request) {
     };
     const selectedIds = processes.filter(row => (filters.processId === "all" || row.id === filters.processId) && (filters.area === "all" || row.name === filters.area)).map(row => text(row, "id"));
     const processIds = selectedIds;
-    type Loader = { module: string; run: () => Promise<HomeRecords> };
+    type Loader = { module: string; run: (onScopeReady: (scope: HomeRecords) => void) => Promise<HomeRecords> };
     const loaders: Loader[] = [
       { module: "indicators", run: async () => {
         const indicators = canPerformModuleAction(session, "indicators", "view") ? await read("indicator_definitions", "id,code,name,process_id,active,leader_id,leader_name,metric_label,periodicity,quality_objective,links:indicator_definition_processes(indicator_id,process_id),rule:indicator_evaluation_rules(indicator_id,compliant_rule,marginal_rule,noncompliant_rule)", [["organization_id", "eq", org], ["workspace_mode", "eq", "production"], ["active", "eq", true]], "id", true) : [];
@@ -207,11 +209,17 @@ export async function GET(request: Request) {
         const actionPlans = await children("corrective_action_plans", "id,corrective_action_id,description,owner_id,status,completed_at,due_date", "corrective_action_id", actions.map(a => text(a, "id")));
         return { actions, actionPlans };
       } },
-      { module: "documents", run: async () => {
+      { module: "documents", run: async onScopeReady => {
         const documents = canPerformModuleAction(session, "documents", "view") ? (await children("controlled_documents", "id,process_id,organization_id,code,title,document_type_id,active,deleted_at", "process_id", processIds, "id", true)).filter(d => d.active === true && !d.deleted_at && (d.organization_id === org || d.organization_id === null)) : [];
         const documentIds = [...new Set(documents.map(d => text(d, "id")))];
+        // Without revision-dependent filters, document identity and lifecycle fully
+        // determine the authorized timeline. Do not wait for the version history.
         const [lifecycle, versions, documentReviews] = await Promise.all([
-          children("document_lifecycle", "document_id,is_deleted,lifecycle_status", "document_id", documentIds, "document_id"),
+          children("document_lifecycle", "document_id,is_deleted,lifecycle_status", "document_id", documentIds, "document_id")
+            .then(rows => {
+              if (earlyTimeline) onScopeReady({ activityDocuments: documents, lifecycle: rows });
+              return rows;
+            }),
           children("controlled_document_versions", "id,document_id,revision,status,uploaded_by,validator_id,updated_at", "document_id", documentIds),
           // The weekly metrics need all decisions, even those outside the seven visible events.
           children("document_audit_log", "id,document_id,event_type,performed_at", "document_id", documentIds, "id", true, undefined,
@@ -331,7 +339,8 @@ export async function GET(request: Request) {
       async function collectActivity(module: string) {
         const start = performance.now();
         try {
-          if (!failed.has(module)) await loadActivity(module);
+          if (failed.has(module)) failed.add("activity");
+          else await loadActivity(module);
         } catch (cause) {
           failed.add("activity");
           console.warn("HOME_SOURCE_FAILED", "activity", cause instanceof Error && /^HOME_SOURCE_\w+$/.test(cause.message) ? cause.message : "READ");
@@ -346,14 +355,21 @@ export async function GET(request: Request) {
         while (next < loaders.length && !request.signal.aborted) {
           const source = loaders[next++];
           const sourceStarted = performance.now();
-          try { Object.assign(records, await source.run()); }
+          let startedActivity = false;
+          function startActivity(scope?: HomeRecords) {
+            if (startedActivity || !pending.has("activity") || !activitySources.has(source.module)) return;
+            startedActivity = true;
+            if (scope) Object.assign(records, scope);
+            activityReads.push(collectActivity(source.module));
+          }
+          try { Object.assign(records, await source.run(startActivity)); }
           catch (cause) {
             failed.add(source.module);
             console.warn("HOME_SOURCE_FAILED", source.module, cause instanceof Error ? cause.message.replace(/[^A-Za-z0-9_]/g, "").slice(0, 80) : "READ");
           }
           recordTime(source.module, sourceStarted);
           pending.delete(source.module);
-          if (pending.has("activity") && activitySources.has(source.module)) activityReads.push(collectActivity(source.module));
+          startActivity();
           publish?.();
         }
       }

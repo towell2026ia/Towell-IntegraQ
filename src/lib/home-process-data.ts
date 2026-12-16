@@ -46,15 +46,17 @@ export function homeActivityScope(session: ActiveSession, records: HomeRecords, 
     const prior = workingVersions.get(version.document_id);
     if (!prior || Number(version.revision) > Number(prior.revision)) workingVersions.set(version.document_id, version);
   }
-  const documents = (records.documents ?? []).filter(d => {
+  const documentVisible = (d: HomeRow) => {
     const version = workingVersions.get(d.id) ?? {};
     return inScope(d) && moduleVisible("documents") && d.active === true && !d.deleted_at && !lifecycle.get(d.id)?.is_deleted && lifecycle.get(d.id)?.lifecycle_status !== "obsolete" && responsibleMatches(version) && statusMatches(version) && dateMatches(text(version, "updated_at"));
-  });
+  };
+  const documents = (records.documents ?? []).filter(documentVisible);
+  const activityDocuments = records.documents ? documents : (records.activityDocuments ?? []).filter(documentVisible);
   const actions = (records.actions ?? []).filter(a => inScope(a) && moduleVisible("corrective-actions") && !a.deleted_at && responsibleMatches(a) && statusMatches(a) && dateMatches(text(a, "created_at")));
   const relations = records.indicatorProcesses ?? [];
   const definitions = (records.indicators ?? []).filter(d => moduleVisible("indicators") && responsibleMatches(d) && d.active === true && (inScope(d) || relations.some(r => r.indicator_id === d.id && ids.has(text(r, "process_id")))));
   return { allProcesses, processes, ids, inScope, moduleVisible, responsibleMatches, statusMatches, dateMatches,
-    workingVersions, documents, actions, relations, definitions };
+    workingVersions, documents, activityDocuments, actions, relations, definitions };
 }
 
 /** Inputs have already been scoped in the server. No local or demonstration source is accepted. */
@@ -62,7 +64,7 @@ export function aggregateProcessHome(session: ActiveSession, records: HomeRecord
   const dashboard = emptyOperationalHome(session, now);
   if (records.homeSections) dashboard.visibleSections = homeSectionDefinitions.filter(s => records.homeSections.some(r => r.id === s.id && r.active === true && (session.userType !== "Administrador" || r.visible_to_administrators === true))).map(s => s.id);
   const { allProcesses, processes, ids, inScope, moduleVisible, responsibleMatches, statusMatches, dateMatches,
-    workingVersions, documents, actions, relations, definitions } = homeActivityScope(session, records, filters);
+    workingVersions, documents, activityDocuments, actions, relations, definitions } = homeActivityScope(session, records, filters);
   dashboard.processScope = { ids: [...ids], label: processes.map(p => text(p, "name")).join(" · ") || "Sin procesos asignados" };
   dashboard.filterOptions.processes = allProcesses.map(p => ({ id: text(p, "id"), name: text(p, "name") }));
   dashboard.filterOptions.areas = allProcesses.map(p => text(p, "name"));
@@ -166,7 +168,8 @@ export function aggregateProcessHome(session: ActiveSession, records: HomeRecord
   dashboard.pendingTasks = [...new Map(tasks.map(t => [`${t.module}:${t.targetId}:${t.detail}`, t])).values()];
   dashboard.alerts = dashboard.pendingTasks.map(t => ({ ...t, alertType: "Atención" }));
   const targets = new Map<string, { module: "documents" | "corrective-actions" | "indicators"; target: string }>();
-  documents.forEach(d => targets.set(`controlled_document:${d.id}`, { module: "documents", target: text(d, "id") }));
+  const activityDocumentIds = new Set(activityDocuments.map(d => d.id));
+  activityDocuments.forEach(d => targets.set(`controlled_document:${d.id}`, { module: "documents", target: text(d, "id") }));
   actions.forEach(a => targets.set(`corrective_action:${a.id}`, { module: "corrective-actions", target: text(a, "id") }));
   definitions.forEach(d => targets.set(`indicator_definition:${d.id}`, { module: "indicators", target: text(d, "code") }));
   dashboard.recentActivity = (records.activity ?? []).flatMap(e => {
@@ -174,7 +177,7 @@ export function aggregateProcessHome(session: ActiveSession, records: HomeRecord
     if (!target || !Number.isFinite(Date.parse(text(e, "created_at")))) return [];
     return [{ id: text(e, "id"), actor: text(e, "user_name_snapshot") || "Usuario registrado", description: text(e, "action"), occurredAt: text(e, "created_at"), module: target.module, moduleLabel: target.module, targetId: target.target }];
   });
-  for (const e of records.documentActivity ?? []) if (documentIds.has(e.document_id) && Number.isFinite(Date.parse(text(e, "performed_at")))) dashboard.recentActivity.push({ id: `doc-${e.id}`, actor: text(e, "performed_by"), description: text(e, "event_type"), occurredAt: text(e, "performed_at"), module: "documents", moduleLabel: "Documentos", targetId: text(e, "document_id") });
+  for (const e of records.documentActivity ?? []) if (activityDocumentIds.has(e.document_id) && Number.isFinite(Date.parse(text(e, "performed_at")))) dashboard.recentActivity.push({ id: `doc-${e.id}`, actor: text(e, "performed_by"), description: text(e, "event_type"), occurredAt: text(e, "performed_at"), module: "documents", moduleLabel: "Documentos", targetId: text(e, "document_id") });
   for (const p of periods) { const r = results.get(p.id); const d = definitions.find(d => d.id === p.indicator_id); if (r && d && Number.isFinite(Date.parse(text(r, "submitted_at")))) dashboard.recentActivity.push({ id: `kpi-${r.id}`, actor: text(r, "submitted_by"), description: `Captura ${d.code} · ${p.year} ${p.quarter}`, occurredAt: text(r, "submitted_at"), module: "indicators", moduleLabel: "Indicadores", targetId: text(d, "code") }); }
   dashboard.recentActivity.sort((a,b) => Date.parse(b.occurredAt) - Date.parse(a.occurredAt));
   dashboard.recentActivity = dashboard.recentActivity.filter(a => dateMatches(a.occurredAt));
