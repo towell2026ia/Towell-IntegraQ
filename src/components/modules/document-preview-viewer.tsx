@@ -37,6 +37,7 @@ interface DocumentPreviewViewerProps {
   sourceUrl?: () => Promise<string | null>;
   verifyBytes?: (bytes: ArrayBuffer) => Promise<void>;
   pdfLayout?: "single-page" | "continuous";
+  allowCsv?: boolean;
 }
 
 type PreviewKind = "pdf" | "document" | "spreadsheet" | "image";
@@ -66,7 +67,7 @@ export function triggerDownload(blob: Blob, fileName: string) {
 export const DocumentPreviewViewer = forwardRef<
   DocumentPreviewViewerHandle,
   DocumentPreviewViewerProps
->(function DocumentPreviewViewer({ code, version, onReadyChange, sourceUrl, verifyBytes, pdfLayout = "single-page" }, ref) {
+>(function DocumentPreviewViewer({ code, version, onReadyChange, sourceUrl, verifyBytes, pdfLayout = "single-page", allowCsv = false }, ref) {
   const [kind, setKind] = useState<PreviewKind | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -126,9 +127,11 @@ export const DocumentPreviewViewer = forwardRef<
         if (!active) return;
         setDocumentHtml(DOMPurify.sanitize(result.value));
         setKind("document");
-      } else if (spreadsheetExtensions.has(extension)) {
+      } else if (spreadsheetExtensions.has(extension) || (allowCsv && extension === "csv")) {
         const XLSX = await import("xlsx");
-        const workbook = XLSX.read(bytes, { type: "array", cellDates: true, cellStyles: true });
+        const workbook = extension === "csv"
+          ? XLSX.read(bytes, { type: "array", raw: true })
+          : XLSX.read(bytes, { type: "array", cellDates: true, cellStyles: true });
         if (!active) return;
         setSheets(describeSpreadsheet(workbook, XLSX.utils));
         setSpreadsheetUtils(XLSX.utils);
@@ -160,7 +163,7 @@ export const DocumentPreviewViewer = forwardRef<
       if (localImageUrl) URL.revokeObjectURL(localImageUrl);
       if (loadedPdf) void loadedPdf.cleanup();
     };
-  }, [onReadyChange, sourceUrl, verifyBytes, version]);
+  }, [allowCsv, onReadyChange, sourceUrl, verifyBytes, version]);
 
   useEffect(() => {
     if (pdfLayout !== "single-page" || !pdfDocument || !pdfCanvasRef.current) return;

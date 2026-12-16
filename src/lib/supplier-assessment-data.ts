@@ -51,6 +51,17 @@ export async function getSupplierAssessmentFileUrl(assessmentId: string, downloa
   return parseResponse<{ signedUrl: string; expiresIn: number }>(response);
 }
 
+export async function getSupplierAssessmentOriginal(assessmentId: string, expectedBytes: number) {
+  const { signedUrl } = await getSupplierAssessmentFileUrl(assessmentId, true);
+  const response = await fetch(signedUrl, { cache: "no-store", redirect: "error" });
+  if (!response.ok || !response.headers.get("content-disposition")?.startsWith("attachment")) {
+    throw new Error("El archivo no está disponible.");
+  }
+  const original = await response.blob();
+  if (!original.size || original.size !== expectedBytes) throw new Error("No se recibió el archivo completo.");
+  return original;
+}
+
 export function supplierAssessmentTypeLabel(type: SupplierAssessmentType) {
   return { supplier_audit: "Auditoría proveedor", semiannual_evaluation: "Evaluación semestral", annual_evaluation: "Evaluación anual", quality_evaluation: "Evaluación de calidad", other: "Otro" }[type];
 }
