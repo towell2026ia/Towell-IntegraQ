@@ -62,6 +62,23 @@ describe("Archivos privados de evaluaciones de proveedores", () => {
     expect(mocks.download).toHaveBeenCalledExactlyOnceWith(file.object_path);
   });
 
+  it("entrega un informe grande aunque Edge rechace la conversión directa a blob", async () => {
+    const bytes = new Uint8Array(18_954_014);
+    bytes.set([65, 44, 66]);
+    bytes[bytes.length - 1] = 10;
+    const response = new Response(bytes, { headers: { "Content-Disposition": "attachment", "Content-Type": "text/csv" } });
+    vi.spyOn(response, "blob").mockRejectedValue(new TypeError("Failed to fetch"));
+    const request = vi.fn().mockResolvedValueOnce(Response.json({ signedUrl: "/file?content=1" })).mockResolvedValueOnce(response);
+    vi.stubGlobal("fetch", request);
+
+    const original = await getSupplierAssessmentOriginal("a1", bytes.length);
+    expect(original.size).toBe(bytes.length);
+    expect(original.type).toBe("text/csv");
+    expect(await original.slice(0, 3).text()).toBe("A,B");
+    expect(await original.slice(-1).text()).toBe("\n");
+    expect(request).toHaveBeenCalledTimes(2);
+  });
+
   it("vuelve a comprobar el permiso aunque el enlace ya se haya emitido", async () => {
     const link = await read();
     expect((await link.json()).signedUrl).toBe("/api/suppliers/assessments/a1/file?content=1");

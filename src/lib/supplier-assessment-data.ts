@@ -57,9 +57,10 @@ export async function getSupplierAssessmentOriginal(assessmentId: string, expect
   if (!response.ok || !response.headers.get("content-disposition")?.startsWith("attachment")) {
     throw new Error("El archivo no está disponible.");
   }
-  const original = await response.blob();
-  if (!original.size || original.size !== expectedBytes) throw new Error("No se recibió el archivo completo.");
-  return original;
+  // Edge can reject response.blob() on large attachments even after HTTP 200.
+  const bytes = await response.arrayBuffer();
+  if (!bytes.byteLength || bytes.byteLength !== expectedBytes) throw new Error("No se recibió el archivo completo.");
+  return new Blob([bytes], { type: response.headers.get("content-type") || "application/octet-stream" });
 }
 
 export function supplierAssessmentTypeLabel(type: SupplierAssessmentType) {
