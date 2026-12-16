@@ -6765,6 +6765,45 @@ button:disabled {
 .metrology-readiness-inline { display: flex; align-items: center; gap: 7px; margin: 10px 0 0; padding: 8px 10px; border-radius: 4px; font-size: calc(8px * var(--app-text-scale, 1)); font-weight: 750; }.metrology-readiness-inline.ready { color: var(--green-strong); background: var(--green-soft); }.metrology-readiness-inline.blocked { color: var(--red); background: var(--red-soft); }
 .metrology-qr-modal { width: min(720px,100%); overflow: hidden; }.metrology-qr-modal > header { display: flex; align-items: center; justify-content: space-between; padding: 13px 15px; border-bottom: 1px solid var(--line); }.metrology-qr-modal > header h3 { margin: 3px 0 0; font-size: calc(13px * var(--app-text-scale, 1)); }.metrology-qr-body { display: grid; grid-template-columns: 260px 1fr; gap: 20px; align-items: center; padding: 18px; }.metrology-qr-image { display: grid; min-height: 250px; place-items: center; color: var(--muted); background: #f4f7f5; border: 1px solid var(--line); border-radius: 7px; }.metrology-qr-image img { width: 240px; height: 240px; }.metrology-qr-detail { display: grid; gap: 5px; }.metrology-qr-detail > span { color: var(--muted); font-size: calc(8px * var(--app-text-scale, 1)); font-weight: 800; text-transform: uppercase; }.metrology-qr-detail > strong { font-size: calc(20px * var(--app-text-scale, 1)); }.metrology-qr-detail > small { color: var(--muted); font-size: calc(9px * var(--app-text-scale, 1)); }.metrology-qr-detail > p { margin: 10px 0; padding: 10px; background: #f2f5f3; border-radius: 5px; font-size: calc(9px * var(--app-text-scale, 1)); line-height: 1.45; }.metrology-qr-detail > div { display: flex; flex-wrap: wrap; gap: 7px; }.metrology-qr-modal > footer { padding: 10px 15px; color: var(--muted); background: #f7f9f8; border-top: 1px solid var(--line); }.metrology-qr-modal > footer p { margin: 0; font-size: calc(8px * var(--app-text-scale, 1)); }
 
+/* F-CA-51: 150px for the stabilization label, three 96px inputs and two borders. */
+.metrology-two-column-sections:has(.metrology-stabilization) {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr));
+}
+
+.metrology-controlled-section:has(> .metrology-point-list) {
+  min-width: 0;
+  overflow-x: auto;
+}
+
+.metrology-controlled-section:has(> .metrology-point-list) > header {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+
+.metrology-controlled-section:has(> .metrology-point-list) input {
+  min-width: 0;
+  width: 100%;
+}
+
+.metrology-two-column-sections .metrology-inline-field {
+  grid-template-columns: min(45%, 180px) minmax(96px, 1fr);
+}
+
+.metrology-two-column-sections .metrology-stabilization {
+  grid-template-columns: 150px repeat(3, minmax(96px, 1fr));
+  overflow-x: auto;
+}
+
+@media (max-width: 540px) {
+  .metrology-two-column-sections .metrology-stabilization {
+    grid-template-columns: repeat(3, minmax(96px, 1fr));
+  }
+
+  .metrology-stabilization > span {
+    grid-column: 1 / -1;
+  }
+}
+
 /* External calibration closeout, scheduling and asset administration */
 .metrology-heading-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .metrology-calendar-panel { margin-bottom: 14px; overflow: hidden; background: #fff; border: 1px solid var(--line); border-radius: 7px; }
