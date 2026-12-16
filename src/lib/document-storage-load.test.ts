@@ -3,6 +3,7 @@ const mocks = vi.hoisted(() => ({ client: vi.fn(), range: vi.fn(), select: vi.fn
 vi.mock("@/lib/supabase/client", () => ({ createClient: mocks.client }));
 import { loadDocumentIndex, loadHomeImageDocuments, loadStoredControlledDocument, loadStoredControlledDocuments } from "./document-storage";
 import { institutionalImageDocumentIds } from "./home-institutional-images";
+import { documentRevisionView } from "./document-replacement";
 const relatedRows: Record<string, Record<string, unknown>[]> = {};
 const relationFilter = vi.fn();
 const row = (index: number) => ({ id: `doc-${index}`, process_id: "P-19", document_type_id: "manual", code: `MAN-${index}`, title: `Documento ${index}`, description: null, owner_id: null, owner: null, lifecycle: [], activity: [], versions: [] });
@@ -30,6 +31,7 @@ it("Configuración lee sólo las identidades de Inicio, conserva revisiones y ex
     lifecycle: [{ lifecycle_status: i === 1 ? "obsolete" : "active", is_deleted: i === 2 }],
     versions: [0, 1].map(revision => ({
       id: "rev-" + revision, revision, status: revision ? "current" : "obsolete",
+      ...(revision ? { legacy_revision: 0, revision_sequence: 1, replacement_kind: "revision" } : {}),
       file: { id: "file-" + revision, object_path: String(revision), deleted_at: revision ? null : "2026-01-01" },
     })),
   }));
@@ -45,6 +47,11 @@ it("Configuración lee sólo las identidades de Inicio, conserva revisiones y ex
   expect(abortSignal).toHaveBeenCalledWith(signal);
   expect(docs.map(d => d.id)).toEqual([institutionalImageDocumentIds[0]]);
   expect(docs[0].versions.map(v => [v.revision, v.storageObjectPath])).toEqual([[1, "1"], [0, undefined]]);
+  for (const column of ["version_number", "legacy_revision", "revision_sequence", "replacement_kind"]) {
+    expect(query.select.mock.calls[0][0]).toContain(column);
+  }
+  expect(documentRevisionView(docs[0], "rev-1")?.title).toBe("Rev. 0 · corrección 1 · Vigente");
+  expect(documentRevisionView(docs[0], "rev-0")?.title).toBe("Rev. 0 · Histórica");
 });
 
 describe("authoritative document catalog", () => {

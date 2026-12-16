@@ -548,7 +548,7 @@ export async function loadHomeImageDocuments(signal: AbortSignal): Promise<Contr
     id,process_id,document_type_id,code,title,active,deleted_at,
     lifecycle:document_lifecycle!document_lifecycle_document_id_fkey(lifecycle_status,is_deleted),
     versions:controlled_document_versions!controlled_document_versions_document_id_fkey(
-      id,revision,status,file_name,updated_at,
+      id,revision,version_number,revision_sequence,legacy_revision,replacement_kind,status,file_name,updated_at,
       file:file_objects!controlled_document_versions_file_id_fkey(id,bucket_id,object_path,deleted_at)
     )
   `, "id", { column: "id", ids: [...institutionalImageDocumentIds] }, { signal });
