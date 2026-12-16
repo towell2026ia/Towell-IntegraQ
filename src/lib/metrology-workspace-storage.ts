@@ -10,16 +10,31 @@ async function parseResponse<T>(response: Response): Promise<T> {
 }
 
 export async function loadMetrologyWorkspace() {
-  return parseResponse<{ workspace: MetrologyWorkspaceState; updatedAt: string; storage: "supabase"; canMarkObsolete: boolean | null }>(await fetch("/api/metrology/workspace", { cache: "no-store" }));
+  return parseResponse<{ workspace: MetrologyWorkspaceState; updatedAt: string; storage: "supabase"; canMarkObsolete: boolean | null; reactivatedAssetIds: string[] | null }>(await fetch("/api/metrology/workspace", { cache: "no-store" }));
 }
 
 export async function markMetrologyAssetObsolete(
   asset: MeasurementAsset, reason: string, updatedAt: string, reports: MetrologyWorkspaceState["reports"],
 ) {
+  return changeEquipmentStatus(asset, reason, updatedAt, reports, "retire");
+}
+
+export async function reactivateMetrologyAsset(
+  asset: MeasurementAsset, reason: string, updatedAt: string, reports: MetrologyWorkspaceState["reports"],
+) {
+  if (!asset.obsolescence?.at) throw new Error("Revisa los datos de la reactivación.");
+  return changeEquipmentStatus(asset, reason, updatedAt, reports, "reactivate");
+}
+
+async function changeEquipmentStatus(
+  asset: MeasurementAsset, reason: string, updatedAt: string, reports: MetrologyWorkspaceState["reports"],
+  operation: "retire" | "reactivate",
+) {
+  const transition = operation === "reactivate" ? { operation, obsoleteAt: asset.obsolescence?.at } : {};
   const patch = (version: string) => fetch("/api/metrology/workspace", {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ assetId: asset.id, reason, updatedAt: version }),
+    body: JSON.stringify({ assetId: asset.id, reason, updatedAt: version, ...transition }),
   });
   let response = await patch(updatedAt);
   // The version covers the entire register. Retry once only for an unrelated change.

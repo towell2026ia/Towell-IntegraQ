@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { GET, PATCH } from "@/app/api/metrology/workspace/route";
-import { markMetrologyAssetObsolete } from "@/lib/metrology-workspace-storage";
+import { markMetrologyAssetObsolete, reactivateMetrologyAsset } from "@/lib/metrology-workspace-storage";
 import type { MeasurementAsset } from "@/lib/types";
 import { CalibrationsModule } from "./calibrations-module";
 
@@ -24,6 +24,7 @@ vi.mock("@/lib/supabase/auth-session", () => ({}));
 vi.mock("@/lib/metrology-workspace-server", () => ({
   ensureMetrologyWorkspace: () => ({ values: { assets: [], reports: [] }, updated_at: "v1" }),
   readMetrologyWorkspace: read,
+  readReactivatedAssetIds: async () => [],
 }));
 
 const asset: MeasurementAsset = {
@@ -103,4 +104,50 @@ it("conserva las ocho próximas actividades y muestra todos los obsoletos, inclu
   expect(calendar).toContain("QA-02");
   expect(calendar).toContain("Sin fecha");
   expect(calendar).toContain("2027-04-01");
+});
+
+const obsolete = { ...asset, obsolescence: retirement };
+const reactivationRequest = (reason: string, obsoleteAt = retirement.at) => new Request("https://example.test/api/metrology/workspace", {
+  method: "PATCH", body: JSON.stringify({ assetId: asset.id, updatedAt: "v1", operation: "reactivate", obsoleteAt, reason }),
+});
+
+it("no admite reactivar sin autorización, sin motivo o sin identificar la baja", async () => {
+  rpc.mockResolvedValueOnce({ data: false }).mockResolvedValue({ data: true });
+  expect((await PATCH(reactivationRequest("Reingreso"))).status).toBe(403);
+  for (const reason of ["", "   ", "x".repeat(501)]) expect((await PATCH(reactivationRequest(reason))).status).toBe(400);
+  expect((await PATCH(reactivationRequest("Reingreso", ""))).status).toBe(400);
+  expect(read).not.toHaveBeenCalled();
+});
+
+it("rechaza reactivaciones repetidas o dirigidas a una baja anterior", async () => {
+  rpc.mockResolvedValue({ data: true });
+  read.mockResolvedValueOnce({ updated_at: "v1", values: { assets: [asset] } })
+    .mockResolvedValueOnce({ updated_at: "v1", values: { assets: [obsolete] } });
+  expect((await PATCH(reactivationRequest("Reingreso"))).status).toBe(409);
+  expect((await PATCH(reactivationRequest("Reingreso", "anterior"))).status).toBe(409);
+});
+
+it("revalida la baja tras cambios ajenos y mantiene su identidad durante el único reintento", async () => {
+  const workspace = { assets: [obsolete], reports: [] };
+  const send = vi.fn().mockResolvedValueOnce(conflict())
+    .mockResolvedValueOnce(Response.json({ workspace, updatedAt: "v2", canMarkObsolete: true }))
+    .mockResolvedValueOnce(Response.json({ workspace: { assets: [asset], reports: [] }, updatedAt: "v3" }));
+  vi.stubGlobal("fetch", send);
+  const saved = await reactivateMetrologyAsset(obsolete, "Reingreso", "v1", []);
+  expect(saved.workspace.assets).toEqual([asset]);
+  expect(send).toHaveBeenCalledTimes(3);
+  for (const [index, updatedAt] of [[0, "v1"], [2, "v2"]] as const) {
+    expect(JSON.parse(send.mock.calls[index][1].body)).toEqual({
+      updatedAt, assetId: asset.id, reason: "Reingreso", operation: "reactivate", obsoleteAt: retirement.at,
+    });
+  }
+});
+
+it("no reintenta una baja que ya se reactivó desde otra sesión", async () => {
+  const send = vi.fn().mockResolvedValueOnce(conflict()).mockResolvedValueOnce(Response.json({
+    workspace: { assets: [asset], reports: [] }, updatedAt: "v2", canMarkObsolete: true,
+  }));
+  vi.stubGlobal("fetch", send);
+  await expect(reactivateMetrologyAsset(obsolete, "Reingreso", "v1", [])).rejects.toThrow("El padrón cambió.");
+  expect(send).toHaveBeenCalledTimes(2);
 });

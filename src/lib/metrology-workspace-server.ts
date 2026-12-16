@@ -57,6 +57,21 @@ export async function ensureMetrologyWorkspace(actor: MetrologyActor) {
   return record.data;
 }
 
+// Only IDs are needed to retain reactivated equipment beyond the upcoming activity preview.
+export async function readReactivatedAssetIds(recordId: string) {
+  const admin = createAdminClient();
+  const ids = new Set<string>();
+  const pageSize = 500;
+  for (let from = 0; ; from += pageSize) {
+    const { data, error } = await admin.from("audit_log").select("asset_id:metadata->>asset_id")
+      .eq("resource_type", "metrology_workspace").eq("resource_id", recordId)
+      .eq("action", "metrology.equipment_reactivated").order("id").range(from, from + pageSize - 1);
+    if (error) throw error;
+    for (const row of data) if (typeof row.asset_id === "string") ids.add(row.asset_id);
+    if (data.length < pageSize) return [...ids];
+  }
+}
+
 export async function readMetrologyWorkspace() {
   const admin = createAdminClient();
   const result = await admin.from("form_records").select("id,values,updated_at").eq("record_number", metrologyRecordNumber).maybeSingle();

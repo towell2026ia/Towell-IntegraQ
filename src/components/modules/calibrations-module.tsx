@@ -24,7 +24,7 @@ import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { calculateNextDueDate, getAssetDueStatus, toIsoDate } from "@/lib/domain";
 import { getCurrentReferenceStandards, getVerificationReadiness } from "@/lib/metrology-data";
 import { latestReportForAsset, getMetrologyReportTemplate, getMetrologyTemplateName, type CalibrationValues, type MetrologyReport } from "@/lib/metrology-report-data";
-import { loadMetrologyWorkspace, markMetrologyAssetObsolete, saveMetrologyWorkspace } from "@/lib/metrology-workspace-storage";
+import { loadMetrologyWorkspace, markMetrologyAssetObsolete, reactivateMetrologyAsset, saveMetrologyWorkspace } from "@/lib/metrology-workspace-storage";
 import { canPerformModuleAction } from "@/lib/module-permissions";
 import type { ActiveSession } from "@/lib/session-data";
 import type { DueStatus, MeasurementActivity, MeasurementAsset } from "@/lib/types";
@@ -68,16 +68,19 @@ export function CalibrationsModule({ assets, focusId, onAssetsChange, session }:
   const workspaceVersion = useRef("");
   const [serverConnected, setServerConnected] = useState(false);
   const [canMarkObsolete, setCanMarkObsolete] = useState<boolean | null>(false);
+  const [reactivatedIds, setReactivatedIds] = useState<string[]>([]);
   const [workspaceError, setWorkspaceError] = useState("");
   const canExecute = canPerformModuleAction(session, "calibrations", "update");
   const canManageAssets = canPerformModuleAction(session, "calibrations", "manage");
 
   useEffect(() => {
     let active = true;
-    void loadMetrologyWorkspace().then(({ workspace, updatedAt, canMarkObsolete }) => {
+    void loadMetrologyWorkspace().then(({ workspace, updatedAt, canMarkObsolete, reactivatedAssetIds }) => {
       if (!active) return;
       workspaceVersion.current = updatedAt;
       setCanMarkObsolete(canMarkObsolete);
+      setReactivatedIds(reactivatedAssetIds ?? []);
+      if (reactivatedAssetIds === null) setWorkspaceError("No se pudo recuperar el historial de reactivaciones del calendario.");
       onAssetsChange(workspace.assets);
       setReports(workspace.reports);
       setServerConnected(true);
@@ -144,6 +147,17 @@ export function CalibrationsModule({ assets, focusId, onAssetsChange, session }:
     applyWorkspace(saved);
   }
 
+  async function reactivateAsset(id: string, reason: string) {
+    const asset = assets.find(item => item.id === id);
+    if (!asset) throw new Error("Equipo no encontrado.");
+    const saved = await reactivateMetrologyAsset(asset, reason, workspaceVersion.current, reports);
+    if (!saved.workspace.assets.some(item => item.id === id && !item.obsolescence)) {
+      throw new Error("No se pudo confirmar la reactivación del equipo.");
+    }
+    applyWorkspace(saved);
+    setReactivatedIds(ids => ids.includes(id) ? ids : [...ids, id]);
+  }
+
   function applyWorkspace(saved: Awaited<ReturnType<typeof saveMetrologyWorkspace>>) {
     workspaceVersion.current = saved.updatedAt;
     onAssetsChange(saved.workspace.assets);
@@ -202,7 +216,7 @@ export function CalibrationsModule({ assets, focusId, onAssetsChange, session }:
         <footer><span><BadgeCheck size={15} /> {formAsset?.activity === "calibration" ? "La calibración se cierra sólo con fecha, certificados y check OK." : "La verificación se llena y firma con su formato controlado."}</span><button className="button button-primary" disabled={!formAsset || !serverConnected || !canExecute} type="button" onClick={() => formAsset && setSelectedAsset(formAsset)}><ClipboardCheck size={15} /> {formAsset?.activity === "calibration" ? "Entregar certificados" : "Abrir formato"}</button></footer>
       </section>
 
-      <MetrologyCalendar assets={assets} today={today} />
+      <MetrologyCalendar assets={assets} today={today} reactivatedIds={reactivatedIds} />
 
       <section className="table-panel metrology-register">
         <div className="metrology-scope-tabs" role="tablist" aria-label="Alcances metrológicos">
@@ -239,18 +253,21 @@ export function CalibrationsModule({ assets, focusId, onAssetsChange, session }:
       {selectedAsset && serverConnected && activeAssets.some(asset => asset.id === selectedAsset.id) && canExecute ? <MetrologyReportForm asset={selectedAsset} assets={assets} onClose={() => setSelectedAsset(null)} onSave={(report) => completeActivity(selectedAsset, report)} session={session} /> : null}
       {qrAsset ? <MetrologyQrModal asset={qrAsset} lastReport={latestReportForAsset(reports, qrAsset.id)} onClose={() => setQrAsset(null)} /> : null}
       {isCreateOpen && canManageAssets ? <CreateAssetModal assets={assets} today={today} onClose={() => setCreateOpen(false)} onSubmit={addAsset} /> : null}
-      {isManagerOpen && canManageAssets ? <MetrologyAssetManager assets={assets} onClose={() => setManagerOpen(false)} onSave={updateAsset} onObsolete={canMarkObsolete === null ? null : canMarkObsolete ? retireAsset : undefined} /> : null}
+      {isManagerOpen && canManageAssets ? <MetrologyAssetManager assets={assets} onClose={() => setManagerOpen(false)} onSave={updateAsset}
+        onObsolete={canMarkObsolete === null ? null : canMarkObsolete ? retireAsset : undefined}
+        onReactivate={canMarkObsolete === null ? null : canMarkObsolete ? reactivateAsset : undefined} /> : null}
     </>
   );
 }
 
-function MetrologyCalendar({ assets, today }: { assets: MeasurementAsset[]; today: string }) {
+function MetrologyCalendar({ assets, today, reactivatedIds }: { assets: MeasurementAsset[]; today: string; reactivatedIds: string[] }) {
   const scheduled = assets.filter(asset => !asset.obsolescence && !asset.schedulePending && asset.nextDueDate)
     .sort((left, right) => left.nextDueDate.localeCompare(right.nextDueDate)).slice(0, 8);
+  const restored = assets.filter(asset => !asset.obsolescence && reactivatedIds.includes(asset.id) && !scheduled.includes(asset));
   const obsolete = assets.filter(asset => asset.obsolescence);
   return <section className="metrology-calendar-panel">
     <header><span><CalendarDays size={19} /></span><div><small>Programación derivada de los plazos administrativos</small><h3>Calendario de calibración y verificación</h3></div><strong>{scheduled.length} próximas actividades</strong></header>
-    <div>{[...scheduled, ...obsolete].map(asset => {
+    <div>{[...scheduled, ...restored, ...obsolete].map(asset => {
       const status = asset.obsolescence ? "obsolete" : getAssetDueStatus(asset, today);
       return <article key={asset.id}>
         <time dateTime={asset.nextDueDate || undefined}>{formatDate(asset.nextDueDate)}</time>

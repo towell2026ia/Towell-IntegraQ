@@ -5,7 +5,7 @@ import { metrologyPermissionUnavailable } from "@/lib/operation-message";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getAuthenticatedSession } from "@/lib/supabase/auth-session";
 import { createClient } from "@/lib/supabase/server";
-import { ensureMetrologyWorkspace, readMetrologyWorkspace, isMetrologyWorkspace, prepareMetrologyWorkspace, type MetrologyActor } from "@/lib/metrology-workspace-server";
+import { ensureMetrologyWorkspace, readMetrologyWorkspace, readReactivatedAssetIds, isMetrologyWorkspace, prepareMetrologyWorkspace, type MetrologyActor } from "@/lib/metrology-workspace-server";
 import type { MetrologyAttachment } from "@/lib/metrology-report-data";
 
 export const maxDuration = 30;
@@ -44,7 +44,14 @@ export async function GET() {
     const actor = await requireActor();
     if (!actor) return NextResponse.json({ error: "Acceso interno requerido." }, { status: 403 });
     const record = await ensureMetrologyWorkspace(actor);
-    return NextResponse.json({ workspace: record.values, updatedAt: record.updated_at, storage: "supabase", canMarkObsolete: await canMarkObsolete(actor) });
+    const [allowed, reactivatedAssetIds] = await Promise.all([
+      canMarkObsolete(actor),
+      readReactivatedAssetIds(record.id).catch(() => {
+        console.error("No se pudo consultar el historial de reactivaciones de metrología.");
+        return null;
+      }),
+    ]);
+    return NextResponse.json({ workspace: record.values, updatedAt: record.updated_at, storage: "supabase", canMarkObsolete: allowed, reactivatedAssetIds });
   } catch (error) {
     console.error("No fue posible cargar el expediente de metrología.", error);
     return NextResponse.json({ error: "No fue posible cargar el expediente de metrología." }, { status: 500 });
@@ -57,34 +64,39 @@ export async function PATCH(request: Request) {
     const allowed = actor ? await canMarkObsolete(actor) : false;
     if (allowed === null) return NextResponse.json({ error: metrologyPermissionUnavailable }, { status: 503 });
     if (!actor || !allowed) return NextResponse.json({ error: "Se requiere un administrador autorizado." }, { status: 403 });
-    const { assetId, updatedAt, reason } = await request.json();
-    if (typeof assetId !== "string" || typeof updatedAt !== "string" || typeof reason !== "string" || !reason.trim() || reason.length > 500) {
-      return NextResponse.json({ error: "Revisa los datos de la baja." }, { status: 400 });
+    const { assetId, updatedAt, reason, operation = "retire", obsoleteAt } = await request.json();
+    const reactivate = operation === "reactivate";
+    if ((!reactivate && operation !== "retire") || (reactivate && (typeof obsoleteAt !== "string" || !obsoleteAt)) ||
+        typeof assetId !== "string" || typeof updatedAt !== "string" || typeof reason !== "string" || !reason.trim() || reason.length > 500) {
+      return NextResponse.json({ error: reactivate ? "Revisa los datos de la reactivación." : "Revisa los datos de la baja." }, { status: 400 });
     }
     const record = await readMetrologyWorkspace();
     const asset = record?.values.assets.find(item => item.id === assetId);
     if (!record || !asset) return NextResponse.json({ error: "Equipo no encontrado." }, { status: 404 });
-    if (asset.obsolescence) return NextResponse.json({ workspace: record.values, updatedAt: record.updated_at });
+    if (!reactivate && asset.obsolescence) return NextResponse.json({ workspace: record.values, updatedAt: record.updated_at });
     const conflict = () => NextResponse.json({ error: "El padrón cambió. Recarga el expediente y verifica el estado del equipo." }, { status: 409 });
-    if (record.updated_at !== updatedAt) return conflict();
+    if (record.updated_at !== updatedAt || (reactivate && asset.obsolescence?.at !== obsoleteAt)) return conflict();
     const client = await createClient();
-    const assets = record.values.assets.map(item => item.id === assetId ? { ...item, obsolescence: { reason: reason.trim() } } : item);
+    // The trigger consumes the request, records the previous retirement and removes only that state.
+    const obsolescence = reactivate ? { ...asset.obsolescence, reactivate: reason.trim() } : { reason: reason.trim() };
+    const assets = record.values.assets.map(item => item.id === assetId ? { ...item, obsolescence } : item);
     const saved = await client.from("form_records").update({ values: { ...record.values, assets } })
       .eq("id", record.id).eq("updated_at", updatedAt).select("values,updated_at").maybeSingle();
-    if (saved.error?.code === "42501") return NextResponse.json({ error: "No tienes permiso para dar de baja el equipo." }, { status: 403 });
+    if (saved.error?.code === "42501") return NextResponse.json({ error: reactivate ? "No tienes permiso para reactivar el equipo." : "No tienes permiso para dar de baja el equipo." }, { status: 403 });
     if (saved.error) throw saved.error;
     if (!saved.data) return conflict();
     const workspace = saved.data.values;
-    const retirement = isMetrologyWorkspace(workspace)
-      ? workspace.assets.find(item => item.id === assetId)?.obsolescence
-      : undefined;
-    if (!retirement?.at || retirement.by !== actor.id || retirement.reason !== reason.trim()) {
-      return NextResponse.json({ error: "No se pudo confirmar la baja del equipo." }, { status: 500 });
+    const confirmed = isMetrologyWorkspace(workspace) ? workspace.assets.find(item => item.id === assetId) : undefined;
+    const retirement = confirmed?.obsolescence;
+    const changed = reactivate ? confirmed && confirmed.code === asset.code && !retirement
+      : retirement?.at && retirement.by === actor.id && retirement.reason === reason.trim();
+    if (!changed) {
+      return NextResponse.json({ error: reactivate ? "No se pudo confirmar la reactivación del equipo." : "No se pudo confirmar la baja del equipo." }, { status: 500 });
     }
     return NextResponse.json({ workspace: saved.data.values, updatedAt: saved.data.updated_at });
   } catch (error) {
-    console.error("No fue posible marcar el equipo como obsoleto.", error);
-    return NextResponse.json({ error: "No fue posible marcar el equipo como obsoleto." }, { status: 500 });
+    console.error("No fue posible cambiar el estado del equipo.", error);
+    return NextResponse.json({ error: "No fue posible cambiar el estado del equipo." }, { status: 500 });
   }
 }
 
