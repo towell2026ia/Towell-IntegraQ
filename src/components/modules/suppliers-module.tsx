@@ -785,10 +785,11 @@ function SupplierAssessmentResults({ canUpdate, companies }: { canUpdate: boolea
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); setSaving(true); setError(""); setNotice("");
-    const form = new FormData(event.currentTarget);
+    const element = event.currentTarget;
+    const form = new FormData(element);
     try {
       await createSupplierAssessment({ supplierId, siteId: String(form.get("siteId") ?? "") || undefined, assessmentType: String(form.get("assessmentType")) as SupplierAssessmentType, assessmentDate: String(form.get("assessmentDate")), evaluatorName: String(form.get("evaluatorName") ?? "") || undefined, score: String(form.get("score") ?? "") || undefined, classification: String(form.get("classification") ?? "") || undefined, observations: String(form.get("observations") ?? "") || undefined, portalVisible: form.get("portalVisible") === "on", file });
-      await directory.refresh(); event.currentTarget.reset(); setSupplierId(""); setFile(undefined); setCreating(false); setNotice("Resultado registrado y añadido al histórico del proveedor.");
+      await directory.refresh(); element.reset(); setSupplierId(""); setFile(undefined); setCreating(false); setNotice("Resultado registrado y añadido al histórico del proveedor.");
     } catch (cause) { setError(cause instanceof Error ? cause.message : "No fue posible registrar el resultado."); }
     finally { setSaving(false); }
   }
@@ -800,7 +801,7 @@ function SupplierAssessmentResults({ canUpdate, companies }: { canUpdate: boolea
   }
 
   return <section className="audit-results-panel supplier-assessments-panel">
-    <header><div><p className="module-kicker">Información estructurada</p><h3>Evaluaciones y auditorías</h3><p>El resultado capturado es la fuente maestra; el Excel se conserva como documento fuente.</p></div>{canUpdate ? <button className="button button-primary" onClick={() => setCreating((current) => !current)} type="button"><Plus size={15} /> Cargar evaluación</button> : <span className="module-documents-access readonly">Solo lectura</span>}</header>
+    <header><div><p className="module-kicker">Información estructurada</p><h3>Evaluaciones y auditorías</h3><p>El resultado capturado es la fuente maestra; el archivo Excel, CSV o PDF se conserva como documento fuente.</p></div>{canUpdate ? <button className="button button-primary" onClick={() => setCreating((current) => !current)} type="button"><Plus size={15} /> Cargar evaluación</button> : <span className="module-documents-access readonly">Solo lectura</span>}</header>
     {creating ? <form className="supplier-assessment-form" onSubmit={(event) => void save(event)}>
       <div className="rncp-form-grid">
         <label><span>Proveedor *</span><select required value={supplierId} onChange={(event) => setSupplierId(event.target.value)}><option value="">Seleccionar proveedor</option>{suppliers.map((company) => <option key={company.id} value={company.id}>{company.code} · {company.name}</option>)}</select></label>
@@ -810,7 +811,13 @@ function SupplierAssessmentResults({ canUpdate, companies }: { canUpdate: boolea
         <label><span>Evaluador</span><input name="evaluatorName" /></label>
         <label><span>Resultado / puntuación</span><input max="100" min="0" name="score" step="0.01" type="number" /></label>
         <label><span>Clasificación</span><input name="classification" placeholder="Aprobado, condicionado…" /></label>
-        <label><span>Archivo fuente</span><input accept=".xlsx,.xls,.csv" type="file" onChange={(event) => setFile(event.target.files?.[0])} /></label>
+        <label><span>Archivo fuente</span><input accept=".xlsx,.xls,.csv,.pdf,application/pdf" type="file" onChange={(event) => {
+          const selected = event.target.files?.[0];
+          // Signed transfers use the browser MIME type. Keep the same File for retries.
+          setFile(selected && /\.pdf$/i.test(selected.name) && (!selected.type || selected.type === "application/octet-stream")
+            ? new File([selected], selected.name, { type: "application/pdf", lastModified: selected.lastModified })
+            : selected);
+        }} /></label>
         <label className="wide"><span>Observaciones</span><textarea name="observations" rows={4} /></label>
         <label className="checkbox-field"><input name="portalVisible" type="checkbox" /> Visible para el proveedor según su empresa y sucursal</label>
       </div>

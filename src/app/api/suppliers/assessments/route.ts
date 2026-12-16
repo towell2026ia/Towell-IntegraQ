@@ -7,6 +7,8 @@ import { NextResponse } from "next/server";
 
 import { canPerformModuleAction } from "@/lib/module-permissions";
 import type { SupplierAssessment, SupplierAssessmentType } from "@/lib/supplier-assessment-data";
+import { matchesSourceType, sourceFormatError, sourceMime } from "@/lib/supplier-assessment-source";
+import { verifyAuditPdf } from "@/lib/supplier-audits/pdf";
 import { getAuthenticatedSession } from "@/lib/supabase/auth-session";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
@@ -14,7 +16,6 @@ import { createClient } from "@/lib/supabase/server";
 const resourceType = "supplier_assessment_source";
 const privateBucket = "integraq-private";
 const allowedTypes = new Set<SupplierAssessmentType>(["supplier_audit", "semiannual_evaluation", "annual_evaluation", "quality_evaluation", "other"]);
-const extensionMime: Record<string, string> = { csv: "text/csv", xls: "application/vnd.ms-excel", xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" };
 
 type AssessmentRow = { id: string; supplier_id: string; site_id: string | null; assessment_type: SupplierAssessmentType; assessment_date: string; evaluator_name: string | null; score: number | null; classification: string | null; observations: string | null; source_file_id: string | null; portal_visible: boolean; created_at: string };
 type CompanyRow = { id: string; code: string; name: string; kind: string; active: boolean };
@@ -85,18 +86,23 @@ export async function POST(request: Request) {
 
   const assessmentId = direct ? scopedUploadId(session.authUserId,supplierId,siteId??"",assessmentType,assessmentDate,direct.id,direct.sha256) : crypto.randomUUID();
   let sourceFileId: string | null = null;
+  const mimeType = file ? sourceMime(file) : null;
   let objectPath = "";
   if (file) {
     const policy = await admin.from("file_upload_policies").select("max_size_bytes,allowed_mime_types").eq("resource_type", resourceType).maybeSingle();
     if (policy.error || !policy.data) return NextResponse.json({ error: "La política de carga no está disponible." }, { status: 503 });
-    const extension = file.name.split(".").pop()?.toLocaleLowerCase("en-US") ?? "";
-    const mimeType = extensionMime[extension];
-    if (!mimeType || !policy.data.allowed_mime_types.includes(mimeType)) return NextResponse.json({ error: "Formato no permitido. Usa XLSX, XLS o CSV." }, { status: 400 });
+    if (!mimeType || !policy.data.allowed_mime_types.includes(mimeType)) return NextResponse.json({ error: sourceFormatError }, { status: 400 });
     if (file.size > policy.data.max_size_bytes) return NextResponse.json({ error: `El archivo supera el máximo de ${formatMegabytes(policy.data.max_size_bytes)} MB.` }, { status: 400 });
     sourceFileId = direct ? scopedUploadId(assessmentId,"source") : crypto.randomUUID();
     objectPath = `${session.authUserId}/supplier-assessments/${assessmentId}/${sourceFileId}/${safeName(file.name)}`;
     if(direct?.step==="prepare") return signScopedUpload(objectPath);
     const bytes=direct ? await verifyScopedUpload(objectPath,file.size,direct.sha256) : new Uint8Array(await (file as File).arrayBuffer());
+    if (mimeType === "application/pdf") {
+      try { await verifyAuditPdf(bytes); }
+      catch { return NextResponse.json({ error: "El PDF no es válido o requiere contraseña. Selecciona un PDF legible." }, { status: 400 }); }
+    } else if (!matchesSourceType(mimeType, bytes.subarray(0, 8))) {
+      return NextResponse.json({ error: sourceFormatError }, { status: 400 });
+    }
     if(!direct){
     const uploaded = await admin.storage.from(privateBucket).upload(objectPath, bytes, { contentType: mimeType, cacheControl: "3600", upsert: false });
     if (uploaded.error) return NextResponse.json({ error: "No fue posible cargar el archivo de evaluación." }, { status: 500 });
@@ -120,7 +126,7 @@ export async function POST(request: Request) {
     if (!direct && objectPath) await admin.storage.from(privateBucket).remove([objectPath]);
     return NextResponse.json({ error: "No fue posible registrar la evaluación." }, { status: 500 });
   }
-  const sourceFile = sourceFileId && file ? new Map([[sourceFileId, { id: sourceFileId, original_name: file.name, mime_type: extensionMime[file.name.split(".").pop()?.toLocaleLowerCase("en-US") ?? ""], size_bytes: file.size }]]) : new Map<string, FileRow>();
+  const sourceFile = sourceFileId && file ? new Map([[sourceFileId, { id: sourceFileId, original_name: file.name, mime_type: mimeType, size_bytes: file.size }]]) : new Map<string, FileRow>();
   return NextResponse.json({ assessment: mapAssessment(assessment as AssessmentRow, new Map([[companyResult.data.id, companyResult.data as CompanyRow]]), new Map(siteResult.data ? [[siteResult.data.id, siteResult.data as SiteRow]] : []), sourceFile) }, { status: 201 });
 }
 

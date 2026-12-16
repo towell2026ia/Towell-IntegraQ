@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
+import { matchesSourceType, sourceMime, validateSourceFile } from "./supplier-assessment-source";
 
 const migration = readFileSync(join(process.cwd(), "supabase/migrations/202610080006_supplier_assessment_results.sql"), "utf8").toLocaleLowerCase();
 const route = readFileSync(join(process.cwd(), "src/app/api/suppliers/assessments/route.ts"), "utf8");
@@ -17,9 +18,11 @@ describe("supplier assessment results contract", () => {
     expect(migration).toContain("supplier_assessment_source");
   });
 
-  it("accepts only spreadsheet source formats without automatic extraction", () => {
+  it("accepts spreadsheets and PDF attachments without automatic extraction", () => {
     for (const mime of ["application/vnd.ms-excel", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "text/csv"]) expect(migration).toContain(mime);
-    expect(route).toContain("Formato no permitido. Usa XLSX, XLS o CSV.");
+    expect(route).toContain("allowed_mime_types.includes(mimeType)");
+    expect(route).toContain("matchesSourceType(mimeType");
+    expect(route).toContain("await verifyAuditPdf(bytes)");
     expect(route).not.toMatch(/extract.*score|parse.*excel|openai/i);
   });
 
@@ -50,8 +53,46 @@ describe("supplier assessment results contract", () => {
     expect(dashboardRoute).toContain('from("supplier_assessments")');
     expect(dashboardRoute).toContain("scopedAssessments");
     expect(moduleSource).toContain("El resultado capturado es la fuente maestra");
-    expect(moduleSource).toContain('accept=".xlsx,.xls,.csv"');
+    expect(moduleSource).toContain('accept=".xlsx,.xls,.csv,.pdf,application/pdf"');
     expect(moduleSource).toContain("Vista previa");
     expect(moduleSource).toContain("Descargar");
+  });
+});
+
+describe("Archivo fuente de evaluaciones", () => {
+  const pdf = "%PDF-1.7\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n";
+  it.each([
+    ["Informe.PDF", "application/pdf"], ["Informe.pdf", ""], ["Informe.pdf", "application/octet-stream"],
+  ])("reconoce %s con MIME %s y comprueba sus bytes", async (name, type) => {
+    const file = new File([pdf], name, { type });
+    expect(sourceMime(file)).toBe("application/pdf");
+    await expect(validateSourceFile(file)).resolves.toBeUndefined();
+  });
+
+  it.each([
+    ["ejemplo.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"],
+    ["anterior.XLS", "application/vnd.ms-excel"], ["evaluacion.csv", "text/csv"],
+    ["evaluacion.csv", "application/vnd.ms-excel"],
+  ])("mantiene %s con MIME %s", async (name, type) => {
+    const file = new File(["sin extracción"], name, { type });
+    await expect(validateSourceFile(file)).resolves.toBeUndefined();
+    expect(sourceMime(file)).toBe(name.endsWith(".csv") ? "text/csv" : type);
+  });
+
+  it.each([
+    ["falso.pdf", "application/pdf", "sin cabecera"], ["truncado.pdf", "application/pdf", "%PDF-1.4"],
+    ["archivo.pdf.exe", "application/pdf", pdf], ["archivo.pdf", "text/csv", pdf],
+    ["archivo.csv", "text/csv", pdf], ["imagen.png", "image/png", "PNG"],
+  ])("rechaza %s antes de cargar", async (name, type, content) => {
+    await expect(validateSourceFile(new File([content], name, { type }))).rejects.toThrow("Formato no permitido");
+  });
+
+  it("respeta el límite de 20 MiB y rechaza PDF vacíos", async () => {
+    const limit = 20 * 1024 * 1024;
+    const file = new File(["%PDF-1.7", new Uint8Array(limit - 13), "%%EOF"], "tope.pdf", { type: "application/pdf" });
+    await expect(validateSourceFile(file)).resolves.toBeUndefined();
+    await expect(validateSourceFile(new File([file, " "], "exceso.pdf"))).rejects.toThrow("20 MB");
+    await expect(validateSourceFile(new File([], "vacio.pdf"))).rejects.toThrow("Selecciona un archivo válido");
+    expect(matchesSourceType("application/pdf", new Uint8Array(8), new Uint8Array(1))).toBe(false);
   });
 });

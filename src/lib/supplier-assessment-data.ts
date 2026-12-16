@@ -1,4 +1,5 @@
 import { sendFileForm } from "@/lib/repositories/direct-storage-upload";
+import { validateSourceFile } from "@/lib/supplier-assessment-source";
 export type SupplierAssessmentType = "supplier_audit" | "semiannual_evaluation" | "annual_evaluation" | "quality_evaluation" | "other";
 
 export interface SupplierAssessment {
@@ -37,7 +38,10 @@ export async function createSupplierAssessment(input: {
 }) {
   const form = new FormData();
   Object.entries(input).forEach(([key, value]) => { if (key !== "file" && value !== undefined) form.set(key, String(value)); });
-  if (input.file) form.set("file", input.file);
+  if (input.file) {
+    await validateSourceFile(input.file);
+    form.set("file", input.file);
+  }
   const response = await sendFileForm("/api/suppliers/assessments", form);
   return parseResponse<{ assessment: SupplierAssessment }>(response);
 }
