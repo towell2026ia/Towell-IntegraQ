@@ -52,6 +52,8 @@ export type AuditAccount = { id: string; name: string; position: string; organiz
 export type AuditPerson = {
   mode: "account" | "manual";
   userId: string;
+  // Keep the draft reference separate from an authenticated recipient.
+  unresolvedId?: string;
   name: string;
   position: string;
   role: string;
@@ -145,6 +147,20 @@ export function withAuditTeam(draft: AuditDraft, responsible: AuditPerson, parti
   };
 }
 
+// The published form sent only parallel arrays. Never pair mismatched arrays
+// or interpret a partial structured team as an old request.
+export function auditTeamFormat(draft: AuditDraft) {
+  if (Object.hasOwn(draft, "responsible") || Object.hasOwn(draft, "participants")) {
+    return draft.responsible && typeof draft.responsible === "object" && Array.isArray(draft.participants)
+      ? "structured" : "invalid";
+  }
+  const reference = (value: unknown) => typeof value === "string" && /^[A-Za-z0-9_-]{0,96}$/.test(value);
+  const label = (value: unknown) => typeof value === "string" && value.length <= 500;
+  return reference(draft.responsibleUserId) && label(draft.responsibleName) &&
+    draft.participantIds.length <= 200 && draft.participantIds.length === draft.participantNames.length &&
+    draft.participantIds.every(reference) && draft.participantNames.every(label) ? "legacy" : "invalid";
+}
+
 export function validateTeam(draft: AuditDraft, confirm: boolean, accounts?: AuditAccount[]) {
   const { responsible, participants } = auditTeam(draft);
   const errors: Record<string, string> = {};
@@ -157,6 +173,12 @@ export function validateTeam(draft: AuditDraft, confirm: boolean, accounts?: Aud
       errors[key] = "Revisa los datos de esta persona.";
     } else if (p.email && (p.email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(p.email))) {
       errors[key] = "Escribe un correo válido o deja el campo vacío.";
+    } else if (p.unresolvedId !== undefined) {
+      if (p.mode !== "account" || p.userId || typeof p.unresolvedId !== "string" ||
+          !/^[A-Za-z0-9_-]{0,96}$/.test(p.unresolvedId) || confirm) {
+        errors[key] = i === 0 ? "Revisa el responsable y selecciona un usuario activo."
+          : "Revisa la asignación del participante " + i + ".";
+      }
     } else if (p.mode === "manual") {
       if (p.userId || (confirm && !p.name.trim())) errors[key] = "Captura el nombre completo.";
     } else if (!p.userId) {

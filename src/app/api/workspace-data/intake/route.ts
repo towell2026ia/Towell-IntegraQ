@@ -1,13 +1,14 @@
 import { NextResponse } from "next/server";
 import {
   auditTeam,
+  auditTeamFormat,
   withAuditTeam,
   validateTeam,
   normalizeAuditRules,
   validateAuditDraft,
   type AuditDraft,
 } from "@/lib/audit-data";
-import { loadDirectory } from "@/lib/audits/directory";
+import { loadDirectory, resolveLegacyAuditTeam } from "@/lib/audits/directory";
 import { canPerformModuleAction } from "@/lib/module-permissions";
 import { isAdministrator } from "@/lib/session-data";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -91,6 +92,7 @@ export async function POST(request: Request) {
   )
     return invalid();
   if (command === "delete" && !isAdministrator(session)) return denied();
+  let legacySelection: Pick<AuditDraft, "responsibleUserId" | "participantIds"> | undefined;
   if (command !== "delete") {
     const processes =
       moduleId === "audits" ? payload.processIds : [payload.processId];
@@ -106,19 +108,27 @@ export async function POST(request: Request) {
         if (!Array.isArray(current.participantIds) || !Array.isArray(current.participantNames) ||
             !Array.isArray(current.standards) || !Array.isArray(current.attachments) ||
             new Set(processes).size !== processes.length || processes.some(p => typeof p !== "string" || !p)) return invalid();
+        const format = auditTeamFormat(current);
+        if (format === "invalid") return invalid();
         const { users, processes: directory } = await loadDirectory(session,"audits");
         if (!users || !directory || processes.some(id => !directory.some(p => p.id === id))) return denied();
         // Bind the snapshots to the actual profile, never to a name or a declared email.
-        const team = auditTeam(current);
-        const errors = validateTeam(current, command === "register", users);
+        const resolved = format === "legacy" ? await resolveLegacyAuditTeam(current, org, users) : current;
+        if (!resolved) return denied();
+        const team = auditTeam(resolved);
+        const errors = validateTeam(resolved, command === "register", users);
         const message = Object.values(errors)[0];
         if (message) return NextResponse.json({error: message}, {status:400});
         const snapshot = (p: typeof team.responsible) => ({
           mode: p.mode, userId: p.userId, name: p.name, position: p.position,
+          ...(p.unresolvedId !== undefined ? { unresolvedId: p.unresolvedId } : {}),
           role: p.role, organization: p.organization, email: p.email,
         });
         const draft = withAuditTeam(current,snapshot(team.responsible),team.participants.map(snapshot));
         if (command === "register" && Object.keys(validateAuditDraft(draft,true)).length) return invalid();
+        if (format === "legacy" && command === "save") {
+          legacySelection = { responsibleUserId: current.responsibleUserId, participantIds: current.participantIds };
+        }
         Object.assign(payload, draft);
       } catch {
         return invalid();
@@ -197,5 +207,13 @@ export async function POST(request: Request) {
       { error: "No se pudo guardar. Revisa si la captura ya cambió." },
       { status: 409 },
     );
+  // A still-open old editor reuses the saved response on its next edit.
+  // Keep its selector keys in that response only. The database uses canonical IDs.
+  if (legacySelection && typeof data === "object" && "payload" in data && data.payload && typeof data.payload === "object") {
+    const previous: Record<string, unknown> = { ...data.payload, ...legacySelection };
+    delete previous.responsible;
+    delete previous.participants;
+    return NextResponse.json({ ...data, payload: previous });
+  }
   return NextResponse.json(moduleId === "continuous-improvement" ? visibleImprovement(data) : data);
 }

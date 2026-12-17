@@ -1,9 +1,50 @@
 import type { ActiveSession } from "@/lib/session-data";
 import { canAccessProcess } from "@/lib/session-data";
 import { createAdminClient } from "@/lib/supabase/admin";
-import type { AuditAccount } from "@/lib/audit-data";
+import { auditPerson, withAuditTeam, type AuditAccount, type AuditDraft, type AuditPerson } from "@/lib/audit-data";
 import { processScope, type ProcessEntry, type OrganizationPosition, type ProcessRelationship } from "@/lib/organization-data";
 import { processCatalog } from "@/lib/configuration-data";
+
+// These five values were controls in the old form, never login identities.
+const legacyGroups = new Set(["team-quality", "team-production", "team-hr", "team-maintenance", "team-safety"]);
+
+export async function resolveLegacyAuditTeam(draft: AuditDraft, org: string, users: AuditAccount[]) {
+  const db = createAdminClient();
+  const keys = [...new Set([draft.responsibleUserId, ...draft.participantIds])]
+    .filter(id => id && !legacyGroups.has(id));
+  const matches = new Map<string, Set<string>>();
+  // Exact references only. No directory search by name. Check ownership before
+  // using any match, and never return identifiers from the lookup to the client.
+  for (const column of ["external_id", "id"] as const) {
+    const ids = column === "id" ? keys.filter(id =>
+      /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(id)) : keys;
+    for (let i = 0; i < ids.length; i += 50) {
+      const { data, error } = await db.from("profiles").select("id,external_id,organization_id")
+        .in(column, ids.slice(i, i + 50));
+      if (error || !data) throw Error("No se pudieron verificar las asignaciones.");
+      for (const profile of data) {
+        if (profile.organization_id !== org) return null;
+        // PostgreSQL normalizes UUIDs to lowercase but external IDs are case-sensitive.
+        const references = column === "id" ? ids.filter(id => id.toLowerCase() === profile.id) : [profile.external_id];
+        for (const key of references) {
+          const set = matches.get(key) ?? new Set<string>();
+          set.add(profile.id);
+          matches.set(key, set);
+        }
+      }
+    }
+  }
+  function person(id: string, name: string, participant: boolean): AuditPerson {
+    const candidates = matches.get(id);
+    const account = candidates?.size === 1 ? users.find(user => candidates.has(user.id)) : undefined;
+    if (account && (!participant || name.trim())) return auditPerson(account);
+    if (participant && !candidates && name.trim()) return { ...auditPerson(), mode: "manual", name };
+    if (!participant && !id && !name) return auditPerson();
+    return { ...auditPerson(), name, unresolvedId: id };
+  }
+  return withAuditTeam(draft, person(draft.responsibleUserId, draft.responsibleName, false),
+    draft.participantIds.map((id, index) => person(id, draft.participantNames[index], true)));
+}
 
 // Callers authorize a specific view before loading any directory. Only the
 // audit editor receives account IDs. Organization views need names, not logins.

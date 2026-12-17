@@ -31,7 +31,7 @@ beforeEach(() => {
     organizations:[{id:"own",name:"Empresa"}],
     processes:[process,{...process,id:"sub",level:"subprocess",parent_id:"P-01"},
       {...process,id:"disabled",include_in_audit_program:false},{...process,id:"other",organization_id:"foreign"}],
-    profiles:[user,{...user,id:"inactive",status:"inactive"},{...user,id:"other",organization_id:"foreign"}],
+    profiles:[{...user},{...user,id:"inactive",status:"inactive"},{...user,id:"other",organization_id:"foreign"}],
     positions:[job,{...job,id:"child",level:2,parent_id:"root"},{...job,id:"unrelated"}],
     position_process_permissions:[{position_id:"child",process_id:"P-01",relationship:"support"},
       {position_id:"root",process_id:"P-01",relationship:"owner"}],
@@ -129,4 +129,119 @@ it("snapshots a manual lead without inventing an account and validates linked ID
   expect(db.rpc).not.toHaveBeenCalled();
   expect((await submit({responsibleUserId:"spoof",participantIds:["other"]})).status).toBe(200);
   expect(db.rpc.mock.calls[0][1].p_payload).toMatchObject({responsibleUserId:"",participantIds:[],responsibleName:person.name});
+});
+
+// IQ-AUD-01-R1: old editors send flat selections, including fixed team keys.
+// Only persistence is stubbed here. CI exercises the production RPC separately.
+const oldDraft = {
+  ...emptyAuditDraft(), title:"Auditoría", processIds:["P-01"], standards:["ISO 9001"],
+  scope:"Proceso de fabricación", origin:"annual_plan", auditType:"internal", entityKind:"internal",
+  scheduleType:"range", startDate:"2026-12-20", endDate:"2026-12-21",
+  responsibleUserId:"USR-01", responsibleName:"Nombre anterior",
+  participantIds:["team-quality"], participantNames:["Coordinación de Calidad"],
+};
+function sendAudit(payload: Row, command="register", revision=0) {
+  return POST(new Request("https://integraq.test/api/workspace-data/intake?module=audits", {
+    method:"POST",body:JSON.stringify({id:"11111111-1111-4111-8111-111111111111",revision,command,payload}),
+  }));
+}
+
+it("keeps the open editor's keys on draft save and resolves the same assignment on confirmation",async()=>{
+  tables.profiles[0].external_id="USR-01";
+  db.rpc.mockImplementation((_method, input) => ({single:async()=>({data:{
+    revision:2,code:null,payload:input.p_payload,
+  }})}));
+  const saved=await sendAudit(oldDraft,"save");
+  expect(saved.status).toBe(200);
+  const row=await saved.json();
+  expect(row.code).toBeNull();
+  expect(row.payload).toMatchObject({responsibleUserId:"USR-01",participantIds:["team-quality"]});
+  expect(row.payload).not.toHaveProperty("responsible");
+  const payload=db.rpc.mock.calls[0][1].p_payload;
+  expect(payload).toMatchObject({
+    responsibleUserId:user.id,responsibleName:user.full_name,participantIds:[],
+    responsible:{mode:"account",userId:user.id,position:job.name,organization:"Empresa"},
+    participants:[{mode:"manual",userId:"",name:"Coordinación de Calidad"}],
+    processIds:oldDraft.processIds,standards:oldDraft.standards,scope:oldDraft.scope,
+    startDate:oldDraft.startDate,endDate:oldDraft.endDate,
+  });
+  expect((await sendAudit({...row.payload,title:"Editada"},"register",row.revision)).status).toBe(200);
+  expect(db.rpc.mock.calls[1][1]).toMatchObject({p_command:"register",p_revision:2,p_payload:{...payload,title:"Editada"}});
+  expect((await sendAudit({...row.payload,participantIds:[],participantNames:[]})).status).toBe(200);
+  expect(db.rpc.mock.calls[2][1].p_payload.participants).toEqual([]);
+});
+
+it("resolves aliases and profile IDs, preserving the order of named manual participants",async()=>{
+  const id="f17744af-2fb2-42c5-af77-a2f8556c3150";
+  tables.profiles[0].external_id="USR-01";
+  tables.profiles.push({...user,id,full_name:"Otra persona",external_id:"USR-02"});
+  const result=await sendAudit({...oldDraft,responsibleUserId:id,participantIds:["USR-01","old-team",""],
+    participantNames:["Nombre obsoleto","Participante previo","Invitada"]});
+  expect(result.status).toBe(200);
+  expect(db.rpc.mock.calls[0][1].p_payload).toMatchObject({
+    responsibleUserId:id,participantIds:[user.id],participantNames:[user.full_name,"Participante previo","Invitada"],
+    participants:[{mode:"account",userId:user.id},{mode:"manual",userId:""},{mode:"manual",userId:""}],
+  });
+});
+
+it("denies foreign assignments, unauthorized sessions and out-of-scope processes before persistence",async()=>{
+  tables.profiles[0].external_id="USR-01";
+  tables.profiles[2].external_id="USR-OTHER";
+  expect((await sendAudit({...oldDraft,responsibleUserId:"USR-OTHER"},"save")).status).toBe(403);
+  expect((await sendAudit({...oldDraft,participantIds:["USR-OTHER"]})).status).toBe(403);
+  for (const userType of ["Proveedor","Cliente","Usuario interno"]) {
+    db.session.mockResolvedValue({...admin,userType,assignedProcessIds:[],moduleActionPermissions:[]});
+    expect((await sendAudit(oldDraft,"save")).status).toBe(403);
+  }
+  db.session.mockResolvedValue({...admin,userType:"Usuario interno",assignedProcessIds:["sub"],
+    moduleActionPermissions:[{moduleId:"audits",action:"manage"}]});
+  expect((await sendAudit(oldDraft)).status).toBe(403);
+  expect(db.rpc).not.toHaveBeenCalled();
+});
+
+it("preserves unresolved assignments for review without linking or confirming them",async()=>{
+  const collision="f17744af-2fb2-42c5-af77-a2f8556c3150";
+  tables.profiles[0].external_id="USR-01";
+  tables.profiles[1].external_id="INACTIVE";
+  tables.profiles.push({...user,id:collision},{...user,id:"other-id",external_id:collision},
+    {...user,id:"supplier",external_id:"SUPPLIER",user_type:"supplier"});
+  for (const ref of ["INACTIVE","SUPPLIER","missing",collision,"team-quality"]) {
+    const input={...oldDraft,responsibleUserId:ref};
+    expect((await sendAudit(input,"save")).status).toBe(200);
+    const saved=db.rpc.mock.lastCall![1].p_payload;
+    expect(saved.responsibleUserId).toBe("");
+    expect(saved.responsible).toMatchObject({name:oldDraft.responsibleName,userId:"",unresolvedId:ref});
+    expect((await sendAudit(saved,"save")).status).toBe(200);
+    expect((await sendAudit(saved)).status).toBe(400);
+    const failed=await sendAudit(input);
+    expect(failed.status).toBe(400);
+    expect((await failed.json()).error).toContain("responsable");
+  }
+  for (const change of [{participantIds:["INACTIVE"]},{participantIds:[collision]},{participantNames:[" "]},
+    {participantNames:[""],participantIds:[collision]}]) {
+    const input={...oldDraft,...change};
+    expect((await sendAudit(input,"save")).status).toBe(200);
+    expect(db.rpc.mock.lastCall![1].p_payload.participantIds).toEqual([]);
+    const failed=await sendAudit(input);
+    expect(failed.status).toBe(400);
+    expect((await failed.json()).error).toContain("participante 1");
+  }
+  expect(db.rpc.mock.calls.every(call=>call[1].p_command==="save")).toBe(true);
+});
+
+it("uses shape, rejects incomplete teams and retains the structured editor's validations",async()=>{
+  tables.profiles[0].external_id="USR-01";
+  const lead=auditPerson({id:user.id,name:user.full_name,position:job.name,organization:"Empresa"});
+  const guest={...auditPerson(),mode:"manual",name:"Persona externa",position:"Especialista"};
+  for(const change of [{responsible:null},{participants:[]},{participantNames:[]},{responsible:lead},
+    {participantIds:[3]}, {participantNames:[null]}, {participantIds:["USR-01"]}, {scope:""},
+    {responsible:{...lead,position:"Falso"},participants:[],version:"legacy"},
+    {responsible:lead,participants:[{...guest,userId:"fake"}]}]) {
+    expect((await sendAudit({...oldDraft,...change})).status).toBe(400);
+  }
+  expect(db.rpc).not.toHaveBeenCalled();
+  for(const command of ["save","register"]){
+    expect((await sendAudit({...oldDraft,version:"legacy",responsible:lead,participants:[guest]},command)).status).toBe(200);
+    expect(db.rpc.mock.lastCall![1].p_payload).toMatchObject({responsible:lead,participants:[guest],participantIds:[]});
+  }
 });
