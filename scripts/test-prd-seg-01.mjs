@@ -133,6 +133,13 @@ routine(photoKey,"iq_rncp_initial_photo_file_guard");
 sql.push(definition(photos,/create trigger rncp_initial_photo_file_guard[\s\S]*?;/));
 sql.push(read(migration+"20261204191118_rncp_photo_stage_reservation_lookup.sql"));
 sql.push(read("supabase/tests/rncp-initial-photo-retry.sql"),"rollback;");
+// Exercise the incremental access controls under real roles without changing
+// the starting state of the authenticated API and rollback suites.
+const [accessSetup, accessTests] = read("supabase/tests/iq-ux-05-access.sql").split("-- install UX-05 here");
+assert.ok(accessTests);
+sql.push("begin;",accessSetup);
+routine(core,"sync_user_access_from_profile");
+sql.push(read(migration+"20261217203000_user_access_lifecycle.sql").replace(/^begin;$/m,"").replace(/commit;\s*$/,""),accessTests,"rollback;");
 const rollbackStart=sql.length;
 sql.push(read("supabase/operations/prd_seg_01_1_r3_rollback.sql"));
 sql.push(read("supabase/operations/prd_seg_01_1_r2_rollback.sql"));

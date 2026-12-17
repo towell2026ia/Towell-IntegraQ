@@ -1,0 +1,74 @@
+/* Only the Usuarios workspace owns these scroll regions. */
+.access-panel .user-access-layout {
+  min-height: 0;
+  grid-template-rows: minmax(0,auto);
+  align-items: start;
+}
+.user-access-layout > :is(.user-account-list,.user-access-detail) {
+  min-width: 0;
+  max-height: calc(100dvh - 12rem);
+  max-height: max(45dvh, 100dvh - 12rem);
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  scrollbar-gutter: stable;
+}
+.user-access-layout .user-account-list-heading,
+.user-access-layout .user-access-detail > header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--surface, white);
+}
+.user-access-layout .user-account-list > button :is(strong,small),
+.user-access-layout .user-access-detail :is(h3,p,strong,small) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.user-access-layout .user-access-detail > header { min-height: 0; }
+.user-access-layout .user-access-detail > header p { flex-wrap: wrap; }
+.user-account-modal .account-settings { min-inline-size: 0; padding: 0; border: 0; margin: 0; }
+.user-account-modal .account-state-actions { margin: 14px 18px 0; }
+.user-account-modal .account-state-actions > div { flex-wrap: wrap; gap: 8px; }
+.user-account-modal .account-state-actions .module-heading-actions { margin-top: 8px; }
+.user-account-modal .user-account-form-grid textarea {
+  width: 100%; min-height: 4em; resize: vertical; font: inherit; color: var(--ink);
+  padding: 7px 9px; border: 1px solid var(--line-strong); border-radius: 5px;
+}
+.user-account-modal .user-account-form-grid > .wide { grid-column: 1/-1; min-width: 0; }
+.user-account-modal .user-account-form-grid label { min-width: 0; }
+.user-account-modal .user-account-form-grid select { min-width: 0; max-width: 100%; }
+.user-account-modal .user-account-scroll .user-permission-editor :is(.process-permission-list,.module-permission-groups),
+.user-access-detail .user-permission-editor .module-permission-groups {
+  height: auto; max-height: none; overflow: visible;
+}
+:is(.user-access-detail,.user-account-modal) .user-permission-editor.only-permissions { grid-template-columns: minmax(0,1fr); }
+:is(.user-access-detail,.user-account-modal) .module-permission-groups { padding: 0; }
+:is(.user-access-detail,.user-account-modal) .module-permission-groups details { border-bottom: 1px solid var(--line); }
+:is(.user-access-detail,.user-account-modal) .module-permission-groups summary,
+.user-account-modal .access-advanced > summary {
+  padding: 12px 14px; cursor: pointer; color: var(--primary-strong);
+  font-size: calc(10px * var(--app-text-scale,1)); font-weight: 700; overflow-wrap: anywhere;
+}
+:is(.user-access-detail,.user-account-modal) .module-permission-groups summary span { margin-inline-start: 6px; }
+.user-permission-editor .access-choice { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; border-top: 1px solid var(--line); }
+.user-permission-editor .access-choice label { flex: 1 1 12rem; min-width: 0; overflow-wrap: anywhere; border: none; }
+.user-permission-editor .access-choice .button { margin-inline: 8px; padding: 5px 8px; min-height: 30px; }
+.user-account-modal .access-advanced { overflow-wrap: anywhere; }
+.user-account-modal form > footer { align-items: center; flex-wrap: wrap; }
+.user-account-modal form > footer .form-error { margin: 0 auto 0 0; flex: 1 1 14rem; overflow-wrap: anywhere; }
+@media (max-width: 980px) {
+  .access-panel .user-access-layout { grid-template-columns: minmax(0, 1fr); }
+  .user-access-layout > .user-account-list { max-height: 27dvh; }
+  .user-access-layout > .user-access-detail { max-height: 60dvh; }
+  .user-account-modal .user-permission-editor { grid-template-columns: minmax(0,1fr); }
+  .user-account-modal .process-permission-list > div { grid-template-columns: minmax(0,1fr); }
+  .user-account-modal .process-role-controls { flex-wrap: wrap; }
+}
+@media (max-width: 560px), (max-height: 490px) {
+  .user-access-layout .user-access-detail > header { position: relative; }
+  .user-account-modal .user-account-form-grid { grid-template-columns: minmax(0,1fr); padding: 12px; }
+  .user-account-modal form > footer { padding: 8px 12px; }
+  .user-account-modal form > footer .form-error { flex-basis: 100%; }
+  .user-account-modal .process-permission-list > div.subprocess { padding-left: 12px; }
+  .user-account-modal .process-role-controls .mini-segmented { flex-wrap: wrap; }
+}

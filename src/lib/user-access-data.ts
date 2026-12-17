@@ -8,7 +8,7 @@ import {
   workspaceModuleMeta,
   type WorkspaceModuleId,
 } from "@/lib/navigation";
-import { normalizeModulePermissions } from "@/lib/module-permissions";
+import { editableModulePermissionGroups, hasModuleAction, normalizeModulePermissions } from "@/lib/module-permissions";
 import type {
   ActiveSession,
   ContinuousImprovementRole,
@@ -17,7 +17,7 @@ import type {
   ProcessDocumentAccess,
   UserType,
 } from "@/lib/session-data";
-import type { SpecificPermissionKey, SpecificPermissionState } from "@/lib/specific-permissions";
+import { editableSpecificPermissionGroups, editableSpecificPermissionKeys, type SpecificPermissionKey, type SpecificPermissionState } from "@/lib/specific-permissions";
 
 export type UserAccountStatus = "active" | "inactive";
 
@@ -26,6 +26,9 @@ export interface UserAccessAccount {
   authUserId?: string;
   revision?: string;
   preserveModuleAssignments?: boolean;
+  confirmed?: boolean;
+  blocked?: boolean;
+  stateManaged?: boolean;
   permissionBasis?: Partial<Record<SpecificPermissionKey, { inherited: boolean; available: boolean }>>;
   inheritPermissions?: SpecificPermissionKey[];
   fullName: string;
@@ -66,6 +69,157 @@ export interface CreateUserAccessInput {
   specificPermissions?: SpecificPermissionState;
   positionCatalog?: OrganizationPosition[];
   createdAt: string;
+}
+
+export type AccountOperation = "bloquear" | "desbloquear" | "desactivar" | "reactivar";
+export const operationLabels = {
+  bloquear: "Bloquear", desbloquear: "Desbloquear", desactivar: "Dar de baja", reactivar: "Reactivar",
+} as const;
+
+export function accountOperations(account: UserAccessAccount, session: ActiveSession) {
+  if (session.userType !== "Administrador" || !session.authUserId || session.authUserId === account.authUserId ||
+      !account.stateManaged || !session.specificPermissions?.["usuarios.ver"] ||
+      !session.specificPermissions["usuarios.editar"] || !session.specificPermissions["usuarios.administrar_permisos"]) return [];
+  const options: AccountOperation[] = account.status === "active" ? ["bloquear","desactivar"]
+    : account.blocked ? ["desbloquear","desactivar"] : ["reactivar"];
+  return options.filter(action => session.specificPermissions?.[`usuarios.${action}`] === true);
+}
+
+export function accountActions(account?: UserAccessAccount | null) {
+  const actions = [...(account?.moduleActionPermissions ?? [])];
+  for (const moduleId of account?.assignedModuleIds ?? []) {
+    if (!hasModuleAction(actions,moduleId,"view")) actions.push({moduleId,action:"view"});
+  }
+  return actions;
+}
+
+export function changedModules(before: ModuleActionPermission[], after: ModuleActionPermission[]) {
+  return [...new Set([...before,...after].filter(({moduleId,action}) =>
+    hasModuleAction(before,moduleId,action) !== hasModuleAction(after,moduleId,action)).map(a => a.moduleId))];
+}
+
+export function specificChanges(before: SpecificPermissionState, after: SpecificPermissionState) {
+  const decisions: SpecificPermissionState = {};
+  const inherit: SpecificPermissionKey[] = [];
+  for (const key of editableSpecificPermissionKeys) {
+    if (before[key] === after[key]) continue;
+    if (after[key] === undefined) inherit.push(key);
+    else decisions[key] = after[key];
+  }
+  return { decisions, inherit };
+}
+
+type PermissionRow = {
+  label: string;
+  specific?: SpecificPermissionKey;
+  action?: ModuleActionPermission;
+  enabled: boolean;
+  disabled: boolean;
+  hint?: string;
+};
+
+const groupModules: Record<string, WorkspaceModuleId> = {
+  usuarios:"access", proveedores:"suppliers", clientes:"customers", rncp:"suppliers",
+  titularidad_proveedores:"suppliers", portal_clientes:"customer-portal", portal_proveedores:"supplier-portal",
+  revision_direccion:"management-review", organigrama:"organization",
+};
+const equivalent: Record<string, ModuleActionPermission["action"]> = {
+  "usuarios.ver":"view", "usuarios.crear":"create", "usuarios.editar":"update", "usuarios.administrar_permisos":"manage",
+  "proveedores.acceder":"view", "proveedores.crear":"create", "proveedores.editar":"update", "proveedores.administrar":"manage",
+  "clientes.acceder":"view", "clientes.crear":"create", "clientes.editar":"update", "clientes.administrar":"manage",
+  "portal_clientes.acceder":"view", "portal_proveedores.acceder":"view",
+};
+
+// One presentation for the file and the editor. The server supplies inheritance
+// and prerequisites. Unsaved module dependencies are previewed separately.
+export function accountPermissionGroups(
+  account: UserAccessAccount | null, type: UserType, actions: ModuleActionPermission[], choices: SpecificPermissionState,
+) {
+  const admin = type === "Administrador";
+  const active = !account || account.status === "active";
+  const base = type === account?.userType ? account.permissionBasis : undefined;
+  const has = (id: WorkspaceModuleId, action: ModuleActionPermission["action"]="view") =>
+    admin || hasModuleAction(actions,id,action);
+  const pending = !account || type !== account.userType ||
+    changedModules(accountActions(account),actions).length !== 0 ||
+    editableSpecificPermissionKeys.some(key => choices[key] !== account.specificPermissions?.[key]);
+  const granted = (key: SpecificPermissionKey) => {
+    if (choices[key] !== undefined) return choices[key];
+    if (pending && key === "rncp.crear_rncp") return has("suppliers","create");
+    if (pending && key === "rncp.editar_rncp") return has("suppliers","update");
+    if (base?.[key]) return base[key].inherited;
+    // An administrator being created has no server snapshot yet.
+    return admin && (!account || type !== account.userType) &&
+      (!key.startsWith("rncp.") || /^rncp\.(consultar_|descargar_|exportar|reabrir_|configurar_)/.test(key));
+  };
+  const allowed = (key: SpecificPermissionKey, moduleId?: WorkspaceModuleId) => {
+    if (key.startsWith("usuarios.") && key !== "usuarios.ver" && !admin) return false;
+    if (key === "proveedores.regularizar_titularidad" && !admin) return false;
+    if (key.startsWith("usuarios.") && key !== "usuarios.ver" && !granted("usuarios.ver")) return false;
+    if (["usuarios.bloquear","usuarios.desbloquear","usuarios.desactivar","usuarios.reactivar"].includes(key) &&
+        (!granted("usuarios.editar") || !granted("usuarios.administrar_permisos"))) return false;
+    for (const family of ["proveedores","clientes"] as const) {
+      if (key.startsWith(family + ".") && key !== family + ".acceder" && !granted(`${family}.acceder`)) return false;
+      if (key.startsWith(family + ".") && !key.endsWith(".acceder") && !key.endsWith(".ver") &&
+          !granted(`${family}.ver`)) return false;
+    }
+    if (!pending && base?.[key]) return base[key].available;
+    if (key === "organigrama.ver") return has("organization") || choices[key] === true;
+    if (key === "evidencias.ver") return true;
+    if (moduleId && !has(moduleId) && equivalent[key] !== "view") return false;
+    if (key.startsWith("portal_") && !key.endsWith(".acceder")) {
+      const supplier = key.startsWith("portal_proveedores.");
+      return has(supplier ? "suppliers" : "customers") &&
+        granted(supplier ? "portal_proveedores.acceder" : "portal_clientes.acceder") &&
+        choices[supplier ? "proveedores.ver" : "clientes.ver"] !== false &&
+        choices[supplier ? "proveedores.acceder" : "clientes.acceder"] !== false;
+    }
+    if (key.startsWith("rncp.")) {
+      if (!granted("proveedores.acceder") || !granted("proveedores.ver")) return false;
+      if (key === "rncp.consultar_evidencias" && choices["evidencias.ver"] === false) return false;
+      if (key === "rncp.crear_rncp") return has("suppliers","create");
+      if (key === "rncp.editar_rncp") return has("suppliers","update");
+      if (key === "rncp.configurar_modulo" && admin) return true;
+      if (!/^rncp\.(consultar_|descargar_|exportar|reabrir_)/.test(key))
+        return has("suppliers","update") && account?.confirmed === true;
+    }
+    return true;
+  };
+  const groups = new Map<string,{label:string;rows:PermissionRow[]}>();
+  for (const group of editableModulePermissionGroups) {
+    const rows: PermissionRow[] = [];
+    groups.set(group.moduleId,{label:group.label,rows});
+    for (const cap of group.capabilities) {
+      const moduleId=group.moduleId;
+      if (Object.entries(equivalent).some(([key,value]) =>
+        groupModules[key.split(".")[0]] === moduleId && value === cap.action)) continue;
+      const requiresView = cap.action !== "view" && !has(moduleId);
+      const depends = cap.action === "view" && actions.some(a => a.moduleId === moduleId && a.action !== "view");
+      rows.push({label:cap.label, action:{moduleId,action:cap.action},
+        enabled:active && has(moduleId,cap.action), disabled:!active || admin || requiresView || depends,
+        hint:admin ? "Rol de administrador" : depends ? "Retira primero las acciones que requieren consulta." :
+          requiresView ? "Requiere consulta" : cap.description});
+    }
+  }
+  for (const group of editableSpecificPermissionGroups) {
+    if (group.id === "titularidad_proveedores" && !admin) continue;
+    const moduleId=groupModules[group.id];
+    const id=moduleId ?? group.id;
+    const bucket=groups.get(id) ?? {label:group.label, rows:[] as PermissionRow[]};
+    groups.set(id,bucket);
+    for (const [key,label] of group.permissions) {
+      const paired = equivalent[key];
+      const action = paired && moduleId && !admin ? {moduleId, action:paired} : undefined;
+      const available = allowed(key,moduleId);
+      const enabled = active && available && granted(key) && (!action || has(action.moduleId,action.action));
+      const disabled = !active || (!available && key !== "organigrama.ver" && !(action?.action==="view" && !has(action.moduleId))) ||
+        (!!action && action.action!=="view" && !has(action.moduleId));
+      bucket.rows.push({label:group.id==="rncp" ? "RNCP · "+label : label, specific:key,action,enabled,disabled,
+        hint:!active ? "Cuenta sin acceso" : disabled ? "Requiere autorización previa" :
+          choices[key] === undefined ? "Rol base" : "Excepción individual"});
+    }
+  }
+  return Array.from(groups,([id,group])=>({id,...group}));
 }
 
 export const documentAccessRoleLabels: Record<DocumentAccessRole, string> = {

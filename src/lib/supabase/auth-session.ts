@@ -88,6 +88,7 @@ export async function getVerifiedSessionContext(timing?: (phase: string, ms: num
     .eq("id", claims.sub)
     .eq("modules.can_view", true)
     .maybeSingle();
+  if (profileError?.code === "PT401") return { session: null, supabase, profile: null, failure: "inactive" as const };
   if (profileError) throw new Error("No fue posible verificar los permisos de la sesión.");
   const processData: { process_id: string; document_role: string }[] | undefined = profileData?.processes;
   const moduleData: { module_id: string }[] | undefined = profileData?.modules;

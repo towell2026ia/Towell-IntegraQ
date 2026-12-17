@@ -1,5 +1,6 @@
 "use client";
 
+import "./user-access.css";
 import { applySupplierLevel, supplierLevels } from "@/lib/rncp/permission-presets";
 
 import {
@@ -17,7 +18,6 @@ import {
   RefreshCw,
   Search,
   ShieldCheck,
-  SlidersHorizontal,
   TrendingUp,
   UserPlus,
   Users,
@@ -50,7 +50,6 @@ import {
 import {
   editableModulePermissionGroups,
   hasModuleAction,
-  normalizeModulePermissions,
 } from "@/lib/module-permissions";
 import type {
   ActiveSession,
@@ -62,6 +61,8 @@ import type {
 } from "@/lib/session-data";
 import {
   createUserAccessAccount,
+  accountActions, accountOperations, accountPermissionGroups, changedModules, operationLabels, specificChanges,
+  type AccountOperation,
   derivePositionAccess,
   documentAccessRoleLabels,
   getAccountScopeLabel,
@@ -160,20 +161,20 @@ export function AccessModule({session}:{session:ActiveSession}) {
   );
   const activeAccounts = accounts.filter((account) => account.status === "active").length;
 
-  async function saveAccount(account: UserAccessAccount) {
+  async function saveAccount(account: UserAccessAccount, action?: AccountOperation, reason?: string) {
     const creating = !account.authUserId;
     setActionNotice("");
     const response = await fetch("/api/admin/users", {
       method: account.authUserId ? "PATCH" : "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(account),
+      body: JSON.stringify(action ? {action,reason,authUserId:account.authUserId,revision:account.revision} : account),
       signal: AbortSignal.timeout(35000),
     });
     const payload = await readApiPayload<{ ok?: boolean; userId?: string; revision?: string; error?: string; message?: string }>(response);
     if (!response.ok || payload.ok !== true || !payload.userId || !payload.revision) {
       throw new Error(payload.error ?? "No fue posible confirmar el guardado del usuario.");
     }
-    notifyPositionsChanged();
+    if (!action) notifyPositionsChanged();
     await loadAccounts(payload.userId, payload.revision);
     setActionNotice(
       payload.message ??
@@ -231,10 +232,9 @@ export function AccessModule({session}:{session:ActiveSession}) {
             : loadError ? <div className="access-empty"><LockKeyhole size={24} /><h3>No fue posible consultar los usuarios</h3><p>{loadError}</p><button className="button button-secondary" type="button" onClick={() => void loadAccounts()}><RefreshCw size={15} /> Reintentar</button></div>
               : <UserAccountsWorkspace
                   accounts={visibleAccounts}
-                  allAccounts={accounts}
                   selectedUserId={selectedUserId}
                   onSelect={setSelectedUserId}
-                  canEdit={account=>canAdminister && session.specificPermissions?.["usuarios.editar"] === true && account.authUserId!==session.authUserId}
+                  canEdit={account=>account.stateManaged === true && canAdminister && session.specificPermissions?.["usuarios.editar"] === true && account.authUserId!==session.authUserId}
                   onEdit={(account) => setEditingAccount(account)}
                   onChange={async account=>{try{await saveAccount(account);}catch(cause){setLoadError(cause instanceof Error ? cause.message : "No se pudo guardar el cambio.");}}}
                   positions={positions}
@@ -245,6 +245,8 @@ export function AccessModule({session}:{session:ActiveSession}) {
       {editingAccount !== undefined ? (
         <UserAccountModal
           account={editingAccount}
+          session={session}
+          onState={saveAccount}
           companies={companyDirectory.companies}
           onCompaniesChange={companyDirectory.refresh}
           positions={positions}
@@ -276,9 +278,12 @@ async function readApiPayload<T extends { error?: string }>(response: Response):
   }
 }
 
+function accountStatus(account: UserAccessAccount) {
+  return account.status==="active" ? "Activo" : account.blocked ? "Bloqueado" : "Baja";
+}
+
 function UserAccountsWorkspace({
   accounts,
-  allAccounts,
   canEdit,
   selectedUserId,
   onSelect,
@@ -287,7 +292,6 @@ function UserAccountsWorkspace({
   positions,
 }: {
   accounts: UserAccessAccount[];
-  allAccounts: UserAccessAccount[];
   canEdit:(account:UserAccessAccount)=>boolean;
   selectedUserId: string;
   onSelect: (id: string) => void;
@@ -295,23 +299,23 @@ function UserAccountsWorkspace({
   onChange: (account: UserAccessAccount) => Promise<void>;
   positions: OrganizationPosition[];
 }) {
-  const selected = allAccounts.find((account) => account.id === selectedUserId) ?? accounts[0] ?? null;
+  const selected = accounts.find((account) => account.id === selectedUserId) ?? accounts[0] ?? null;
   return (
     <div className="user-access-layout">
       <div className="user-account-list">
-        <div className="user-account-list-heading"><strong>{accounts.length} usuarios</strong><span>Selecciona para revisar el cruce</span></div>
+        <div className="user-account-list-heading"><strong>{accounts.length} usuarios</strong><span>Selecciona un usuario</span></div>
         {accounts.map((account) => (
           <button className={account.id === selected?.id ? "selected" : ""} key={account.id} type="button" onClick={() => onSelect(account.id)}>
             <span className="user-account-avatar">{getInitials(account.fullName)}</span>
             <span><strong>{account.fullName}</strong><small>{account.positionName ?? account.companyName ?? account.userType}</small></span>
-            <span className={`user-account-state ${account.status}`}>{account.status === "active" ? "Activo" : "Inactivo"}</span>
+            <span className={`user-account-state ${account.status}`}>{accountStatus(account)}</span>
             <ChevronRight size={15} />
           </button>
         ))}
         {accounts.length === 0 ? <div className="access-empty compact"><Users size={22} /><p>No hay usuarios que coincidan con la búsqueda.</p></div> : null}
       </div>
       {selected ? (
-        <UserAccessDetail editable={canEdit(selected)} account={selected} positions={positions} onEdit={() => onEdit(selected)} onChange={onChange} />
+        <UserAccessDetail key={selected.id} editable={canEdit(selected)} account={selected} positions={positions} onEdit={() => onEdit(selected)} onChange={onChange} />
       ) : (
         <div className="access-empty"><Users size={24} /><h3>Sin usuarios configurados</h3><p>Utiliza Nuevo usuario para iniciar la carga.</p></div>
       )}
@@ -330,7 +334,6 @@ function UserAccessDetail({ account, positions, onEdit, onChange, editable }: { 
         <p><Mail size={13} /> {account.email || "Correo pendiente"}</p>
         <div className="user-detail-actions">
           <button disabled={!editable} className="icon-button" type="button" title="Editar usuario" aria-label="Editar usuario" onClick={onEdit}><Pencil size={16} /></button>
-          <button disabled={!editable} className="icon-button" type="button" title={account.status === "active" ? "Desactivar usuario" : "Reactivar usuario"} aria-label={account.status === "active" ? "Desactivar usuario" : "Reactivar usuario"} onClick={() => void onChange({ ...account, status: account.status === "active" ? "inactive" : "active" })}><Power size={16} /></button>
         </div>
       </header>
       <div className="user-access-facts">
@@ -341,7 +344,7 @@ function UserAccessDetail({ account, positions, onEdit, onChange, editable }: { 
       </div>
 
       {account.userType === "Usuario interno" ? (
-        <button disabled={!editable} className="organization-refresh" type="button" onClick={() => void onChange(refreshAccountFromOrganization(account, positions))}>
+        <button disabled={!editable || account.status!=="active"} className="organization-refresh" type="button" onClick={() => void onChange(refreshAccountFromOrganization(account, positions))}>
           <RefreshCw size={15} /><span><strong>Restablecer desde organigrama</strong><small>Vuelve a aplicar la propuesta de procesos y permisos del puesto {account.positionId}.</small></span>
         </button>
       ) : null}
@@ -358,31 +361,11 @@ function UserAccessDetail({ account, positions, onEdit, onChange, editable }: { 
         {!account.documentAccess.length && account.userType !== "Administrador" ? <div className="user-access-empty"><LockKeyhole size={16} /> Sin acceso a documentación interna.</div> : null}
       </section>
 
-      {(account.userType === "Administrador" || account.userType === "Usuario interno") ? (
-        <section className="user-access-section">
-          <div className="section-title-row"><h4>Acciones por módulo</h4><span className="count-badge">{account.userType === "Administrador" ? "Todas" : account.moduleActionPermissions.length}</span></div>
-          {account.userType === "Administrador" ? <div className="user-full-access"><SlidersHorizontal size={17} /> Visibilidad global y administración del sistema. Las facultades de negocio se evalúan por operación.</div> : (
-            <div className="user-capability-summary">
-              {editableModulePermissionGroups.map((group) => {
-                const enabled = group.capabilities.filter((capability) => hasModuleAction(account.moduleActionPermissions, group.moduleId, capability.action));
-                if (!enabled.length) return null;
-                return <div key={group.moduleId}><strong>{group.label}</strong><span>{enabled.map((capability) => capability.label).join(" · ")}</span></div>;
-              })}
-            </div>
-          )}
-        </section>
-      ) : null}
-
-      <section className="user-access-section">
-        <div className="section-title-row"><h4>Roles y permisos específicos</h4><span className="count-badge">{Object.values(account.specificPermissions ?? {}).filter(Boolean).length}</span></div>
-        <div className="user-capability-summary">
-          {editableSpecificPermissionGroups.map((group) => {
-            const enabled = group.permissions.filter(([key]) => account.specificPermissions?.[key]);
-            if (!enabled.length) return null;
-            return <div key={group.id}><strong>{group.label}</strong><span>{enabled.map(([, label]) => label).join(" · ")}</span></div>;
-          })}
-        </div>
-      </section>
+      {(account.userType === "Administrador" || account.userType === "Usuario interno") &&
+        <div className="user-permission-editor only-permissions">
+          <AccountPermissions account={account} type={account.userType} actions={accountActions(account)}
+            decisions={account.specificPermissions ?? {}} />
+        </div>}
 
       <section className="user-access-section">
         <div className="section-title-row"><h4>Menús visibles</h4><span className="count-badge">{account.assignedModuleIds.length}</span></div>
@@ -399,7 +382,38 @@ function UserAccessDetail({ account, positions, onEdit, onChange, editable }: { 
   );
 }
 
-function UserAccountModal({ account, companies, onCompaniesChange, positions, onClose, onSave }: { account: UserAccessAccount | null; companies: ExternalCompany[]; onCompaniesChange: () => Promise<ExternalCompany[]>; positions: OrganizationPosition[]; onClose: () => void; onSave: (account: UserAccessAccount) => Promise<void> }) {
+function AccountPermissions({account, type, actions, decisions, onChange}: {
+  account: UserAccessAccount | null;
+  type: UserType;
+  actions: ModuleActionPermission[];
+  decisions: SpecificPermissionState;
+  onChange?: (specific?: SpecificPermissionKey, action?: ModuleActionPermission, enabled?: boolean) => void;
+}) {
+  const groups = accountPermissionGroups(account,type,actions,decisions);
+  return <section className="module-permission-editor">
+    <header><h4>Permisos por módulo</h4></header>
+    <div className="module-permission-groups">
+      {groups.map(group=><details key={group.id}>
+        <summary>{group.label} <span className="count-badge">{group.rows.filter(r=>r.enabled).length} / {group.rows.length}</span></summary>
+        {group.rows.map(row=><div key={row.specific ?? row.action?.action} className="access-choice">
+          <label className={row.enabled ? "enabled" : ""}>
+            <input type="checkbox" aria-label={row.label} checked={row.enabled} disabled={!onChange || row.disabled}
+              onChange={e=>onChange?.(row.specific,row.action,e.target.checked)} />
+            <span><strong>{row.label}</strong>{row.hint && <small>{row.hint}</small>}</span>
+          </label>
+          {onChange && row.specific && decisions[row.specific] !== undefined && <button type="button" className="button button-secondary"
+            title="Restablecer al rol base" aria-label={"Restablecer al rol base · "+row.label}
+            onClick={()=>onChange(row.specific,row.action)}><RefreshCw size={13}/> Rol base</button>}
+        </div>)}
+      </details>)}
+    </div>
+  </section>;
+}
+
+function UserAccountModal({ account, companies, onCompaniesChange, positions, session, onState, onClose, onSave }: {
+  session: ActiveSession;
+  onState: (account: UserAccessAccount, action: AccountOperation, reason: string) => Promise<void>;
+  account: UserAccessAccount | null; companies: ExternalCompany[]; onCompaniesChange: () => Promise<ExternalCompany[]>; positions: OrganizationPosition[]; onClose: () => void; onSave: (account: UserAccessAccount) => Promise<void> }) {
   const [fullName, setFullName] = useState(account?.fullName ?? "");
   const [email, setEmail] = useState(account?.email ?? "");
   const [userType, setUserType] = useState<UserType>(account?.userType ?? "Usuario interno");
@@ -409,9 +423,8 @@ function UserAccountModal({ account, companies, onCompaniesChange, positions, on
   const [showCompanyCreator, setShowCompanyCreator] = useState(false);
   const [companyCreatorError, setCompanyCreatorError] = useState("");
   const [documentAccess, setDocumentAccess] = useState<ProcessDocumentAccess[]>(account?.documentAccess ?? []);
-  const [moduleActionPermissions, setModuleActionPermissions] = useState<ModuleActionPermission[]>(() => normalizeModulePermissions([...(account?.moduleActionPermissions ?? []),...(account?.assignedModuleIds ?? []).map(moduleId => ({ moduleId, action:"view" as const }))]));
+  const [moduleActionPermissions, setModuleActionPermissions] = useState(() => accountActions(account));
   const [moduleAssignmentsTouched, setModuleAssignmentsTouched] = useState(false);
-  const [individualDecisions,setIndividualDecisions] = useState<SpecificPermissionState>(account?.specificPermissions ?? {});
   const [specificPermissions, setSpecificPermissions] = useState<SpecificPermissionState>(account?.specificPermissions ?? {});
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
@@ -466,49 +479,77 @@ function UserAccountModal({ account, companies, onCompaniesChange, positions, on
     ));
   }
 
-  function toggleModuleAction(permission: ModuleActionPermission) {
-    setModuleAssignmentsTouched(true);
-    setModuleActionPermissions((current) => {
-      const enabled = hasModuleAction(
-        current,
-        permission.moduleId,
-        permission.action,
-      );
-      if (enabled) {
-        return permission.action === "view"
-          ? current.filter((item) => item.moduleId !== permission.moduleId)
-          : current.filter((item) =>
-              item.moduleId !== permission.moduleId ||
-              item.action !== permission.action,
-            );
+  const [template,setTemplate] = useState("");
+  const [operation,setOperation] = useState<AccountOperation>();
+  const [reason,setReason] = useState("");
+  const operations = account ? accountOperations(account,session) : [];
+  const initialActions = accountActions(account);
+  const profileChanged = !account || account.userType!==userType || account.positionId!==(positionId||undefined) ||
+    account.companyId!==(companyId||undefined) || account.siteId!==(siteId||undefined) ||
+    account.fullName!==fullName.trim() || account.email.toLowerCase()!==email.trim().toLowerCase();
+  const changes = specificChanges(account?.specificPermissions ?? {},specificPermissions);
+  const actionChanges = changedModules(initialActions,moduleActionPermissions);
+  const dirty = profileChanged || !!changes.inherit.length || !!Object.keys(changes.decisions).length ||
+    !!actionChanges.length || JSON.stringify(account?.documentAccess)!==JSON.stringify(documentAccess);
+
+  function changePermission(key?: SpecificPermissionKey, action?: ModuleActionPermission, enabled?: boolean) {
+    setTemplate("");
+    setSaveError("");
+    // A specific denial must not erase an existing module assignment. Undo
+    // only the prerequisite just added by this editor.
+    const addedHere = action && !hasModuleAction(initialActions,action.moduleId,action.action);
+    const hasDependents = action?.action === "view" &&
+      moduleActionPermissions.some(a=>a.moduleId===action.moduleId && a.action!=="view");
+    if (action && enabled !== undefined && (!key || enabled || (addedHere && !hasDependents))) {
+      const current = hasModuleAction(moduleActionPermissions,action.moduleId,action.action);
+      if (current !== enabled) {
+        setModuleAssignmentsTouched(true);
+        setModuleActionPermissions(enabled ? [...moduleActionPermissions,action] :
+          moduleActionPermissions.filter(item=>item.moduleId!==action.moduleId || item.action!==action.action));
       }
-      return normalizeModulePermissions([...current, permission]);
-    });
+    }
+    if (key) {
+      const next = {...specificPermissions};
+      if (enabled===undefined || (enabled===false && addedHere && !hasDependents && account?.specificPermissions?.[key] === undefined) ||
+          (account?.permissionBasis?.[key]?.inherited === enabled &&
+          account.specificPermissions?.[key] === undefined)) delete next[key];
+      else next[key]=enabled;
+      setSpecificPermissions(next);
+    }
   }
 
-  function applySupplierPreset(level: string) {
-    const selected = supplierLevels.find(item => item === level);
-    if (!selected) return;
-    const updated = applySupplierLevel(selected, specificPermissions, moduleActionPermissions, individualDecisions);
-    setModuleAssignmentsTouched(true);
-    setSpecificPermissions(updated.permissions);
-    setModuleActionPermissions(updated.modules);
+  function supplierPreview() {
+    const level = supplierLevels.find(item => item === template);
+    if (!level) return;
+    const updated = applySupplierLevel(level,specificPermissions,moduleActionPermissions);
+    const lines: string[] = [];
+    for (const group of editableSpecificPermissionGroups) for (const [key,label] of group.permissions) {
+      const value = updated.permissions[key];
+      if (specificPermissions[key]===value) continue;
+      if (specificPermissions[key]===undefined && account?.permissionBasis?.[key]?.inherited===value) {
+        delete updated.permissions[key];
+      } else lines.push((value ? "Permitir · " : "Denegar · ")+group.label+" · "+label);
+    }
+    for (const group of editableModulePermissionGroups) for (const cap of group.capabilities) {
+      const enabled = hasModuleAction(updated.modules,group.moduleId,cap.action);
+      if (enabled!==hasModuleAction(moduleActionPermissions,group.moduleId,cap.action))
+        lines.push((enabled ? "Activar · " : "Retirar · ")+group.label+" · "+cap.label);
+    }
+    return {...updated,lines};
   }
-
-  function setPermissionDecision(key: SpecificPermissionKey, value: string) {
-    const decision = value === "inherit" ? undefined : value === "true";
-    const update = (current: SpecificPermissionState) => {
-      const next = { ...current };
-      if (decision === undefined) delete next[key];
-      else next[key] = decision;
-      return next;
-    };
-    setIndividualDecisions(update);
-    setSpecificPermissions(update);
+  const preview = supplierPreview();
+  async function confirmState() {
+    if (!account || !operation || dirty || !reason.trim() || saving) return;
+    setSaveError("");
+    setSaving(true);
+    try { await onState(account,operation,reason.trim()); }
+    catch (err) { setSaveError(err instanceof Error ? err.message : "No se pudo confirmar la operación."); }
+    finally { setSaving(false); }
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (operation || saving || !dirty || account?.status==="inactive") return;
     setSaveError("");
     const company = companyCatalog.find((item) => item.id === companyId);
     const site = company?.sites.find((item) => item.id === siteId);
@@ -538,11 +579,16 @@ function UserAccountModal({ account, companies, onCompaniesChange, positions, on
     try {
       await onSave(account ? {
         ...built,
+        ...(userType === "Usuario interno" ? {
+          moduleActionPermissions,
+          assignedModuleIds: moduleActionPermissions.filter(a=>a.action==="view").map(a=>a.moduleId),
+        } : {}),
+        specificPermissions: changes.decisions,
         id: account.id,
         authUserId: account.authUserId,
         revision: account.revision,
         preserveModuleAssignments: !moduleAssignmentsTouched,
-        inheritPermissions: (Object.keys(account.specificPermissions ?? {}) as SpecificPermissionKey[]).filter(key => specificPermissions[key] === undefined),
+        inheritPermissions: changes.inherit,
         status: account.status,
       } : built);
     } catch (error) {
@@ -557,6 +603,21 @@ function UserAccountModal({ account, companies, onCompaniesChange, positions, on
         <header><div><span>Usuario · Puesto · Permisos</span><h3 id="user-account-title">{account ? "Editar usuario" : "Nuevo usuario"}</h3></div><button className="icon-button" type="button" title="Cerrar" aria-label="Cerrar" onClick={onClose}><X size={17} /></button></header>
         <form onSubmit={submit}>
           <div className="user-account-scroll">
+          {account && operations.length>0 && <section className="user-inheritance-preview account-state-actions">
+            <div><ShieldCheck size={16}/><strong>Estado · {accountStatus(account)}</strong></div>
+            {!operation ? <div className="module-heading-actions">{operations.map(action=>
+              <button type="button" className="button button-secondary" key={action} disabled={dirty || saving}
+                onClick={()=>{setOperation(action);setReason("");setSaveError("");}}>{operationLabels[action]}</button>)}</div> :
+              <div className="user-account-form-grid">
+                <label className="wide">{operationLabels[operation]} a {account.fullName} · Motivo
+                  <textarea autoFocus value={reason} maxLength={500} onChange={e=>setReason(e.target.value)} disabled={saving} /></label>
+                <button type="button" disabled={saving} className="button button-secondary" onClick={()=>setOperation(undefined)}>Volver</button>
+                <button type="button" className="button button-primary" disabled={!reason.trim() || saving}
+                  onClick={()=>void confirmState()}>Confirmar · {operationLabels[operation]}</button>
+              </div>}
+            {dirty && <small>Guarda o descarta los cambios antes de cambiar el estado.</small>}
+          </section>}
+          <fieldset className="account-settings" disabled={!!operation || saving || account?.status==="inactive"}>
           <div className="user-account-form-grid">
             <label className="wide">Nombre completo<input required value={fullName} onChange={(event) => setFullName(event.target.value)} /></label>
             <label className="wide">Correo de acceso<input required type="email" value={email} onChange={(event) => setEmail(event.target.value)} /></label>
@@ -594,64 +655,40 @@ function UserAccountModal({ account, companies, onCompaniesChange, positions, on
                 </div>
               </section>
 
-              <section className="module-permission-editor">
-                <header><div><span>Capacidades</span><h4>Acciones por módulo</h4></div><strong>{moduleActionPermissions.length}</strong></header>
-                <div className="module-permission-groups">
-                  {editableModulePermissionGroups.map((group) => <fieldset key={group.moduleId}>
-                    <legend>{group.label}</legend>
-                    {group.capabilities.map((capability) => {
-                      const checked = hasModuleAction(moduleActionPermissions, group.moduleId, capability.action);
-                      return <label className={checked ? "enabled" : ""} key={capability.action}><input type="checkbox" checked={checked} onChange={() => toggleModuleAction({ moduleId: group.moduleId, action: capability.action })} /><span><strong>{capability.label}</strong><small>{capability.description}</small></span></label>;
-                    })}
-                  </fieldset>)}
-                </div>
-              </section>
+              <AccountPermissions account={account} type={userType} actions={moduleActionPermissions}
+                decisions={specificPermissions} onChange={changePermission}/>
+            </div>
+          ) : userType === "Administrador" ? (
+            <div className="user-permission-editor only-permissions">
+              <AccountPermissions account={account} type={userType} actions={moduleActionPermissions}
+                decisions={specificPermissions} onChange={changePermission}/>
             </div>
           ) : null}
-
-          {internal ? (
-            <section className="specific-permission-editor">
-              <header><div><span>Rol base + excepciones</span><h4>Roles y permisos</h4></div><strong>{Object.values(specificPermissions).filter(Boolean).length}</strong></header>
-              <p>Los controles muestran la configuración real guardada. Puedes agregar o retirar permisos sin recrear al usuario.</p>
-              {userType === "Usuario interno" && <label>Aplicar plantilla de proveedores
-                <select value="" onChange={event => applySupplierPreset(event.target.value)}>
+          {userType==="Usuario interno" && <details className="access-advanced">
+            <summary>Opciones avanzadas</summary>
+            <div className="user-account-form-grid">
+              <label className="wide">Plantilla de proveedores
+                <select value={template} onChange={event=>setTemplate(event.target.value)}>
                   <option value="">Seleccionar plantilla</option>
-                  {supplierLevels.map(level => <option key={level}>{level}</option>)}
-                </select></label>}
-              <div className="specific-permission-scroll">
-              <div className="specific-permission-groups">
-                {editableSpecificPermissionGroups.filter(group => group.id !== "titularidad_proveedores" || userType === "Administrador").map((group) => (
-                  <fieldset key={group.id}>
-                    <legend>{group.label}</legend>
-                    {group.permissions.map(([key, label]) => {
-                      const basis = !moduleAssignmentsTouched && userType === account?.userType && positionId === (account?.positionId ?? "") ? account?.permissionBasis?.[key] : undefined;
-                      const inherited = basis?.inherited;
-                      const individual = specificPermissions[key];
-                      const effective = basis ? basis.available && (individual ?? basis.inherited) : undefined;
-                      return <label key={key}>
-                        <span><strong>{label}</strong><small>
-                          Heredado del rol: {inherited === undefined ? "pendiente de confirmar" : inherited ? "permitido" : "sin concesión"}.
-                          {" "}Permiso efectivo: {effective === undefined ? "pendiente" : effective ? "permitido" : "denegado"}
-                          {" "}({basis?.available === false ? "requisito de acceso pendiente" : individual === undefined ? "herencia" : "decisión individual"}).
-                        </small></span>
-                        <select aria-label={label} value={individual === undefined ? "inherit" : String(individual)}
-                          onChange={event => setPermissionDecision(key, event.target.value)}>
-                          <option value="inherit">Heredar</option>
-                          <option value="true">Permitir individualmente</option>
-                          <option value="false">Denegar individualmente</option>
-                        </select>
-                      </label>;
-                    })}
-                  </fieldset>
-                ))}
-              </div>
-              </div>
-            </section>
-          ) : null}
+                  {supplierLevels.map(level=><option key={level}>{level}</option>)}
+                </select>
+              </label>
+              {preview && <div className="wide">
+                {preview.lines.length ? <><strong>Cambios propuestos</strong><ul>
+                  {preview.lines.map(line=><li key={line}>{line}</li>)}</ul>
+                  <button type="button" className="button button-secondary" onClick={()=>{
+                    setModuleAssignmentsTouched(true);
+                    setSpecificPermissions(preview.permissions);
+                    setModuleActionPermissions(preview.modules);
+                    setTemplate("");
+                  }}>Aplicar al borrador</button></> : <small>Sin cambios.</small>}
+              </div>}
+            </div>
+          </details>}
+          </fieldset>
 
-          {saveError ? <div className="form-error" role="alert">{saveError}</div> : null}
           </div>
-          <footer><button className="button button-secondary" disabled={saving} type="button" onClick={onClose}>Cancelar</button><button className="button button-primary" disabled={saving} type="submit">{saving ? <RefreshCw className="spin" size={16} /> : <UserPlus size={16} />} {saving ? "Guardando..." : account ? "Guardar cambios" : "Crear usuario"}</button></footer>
+          <footer>{saveError ? <div className="form-error" role="alert">{saveError}</div> : null}<button className="button button-secondary" disabled={saving} type="button" onClick={onClose}>Cancelar</button><button className="button button-primary" disabled={saving || !dirty || !!operation || account?.status==="inactive"} type="submit">{saving ? <RefreshCw className="spin" size={16} /> : <UserPlus size={16} />} {saving ? "Guardando..." : account ? "Guardar cambios" : "Crear usuario"}</button></footer>
         </form>
       </section>
     </div>

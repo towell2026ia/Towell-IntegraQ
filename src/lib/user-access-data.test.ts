@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  accountActions, accountOperations, accountPermissionGroups, changedModules, specificChanges,
+  type UserAccessAccount,
   buildSessionFromAccount,
   createUserAccessAccount,
   derivePositionAccess,
@@ -156,5 +158,61 @@ describe("organization-driven user access", () => {
     });
     const session = buildSessionFromAccount(account!);
     expect(session.externalParty).toMatchObject({ companyId: "company-anahuac", siteId: "site-035-a", siteCode: "035-A" });
+  });
+});
+
+describe("Usuarios y acceso · IQ-UX-05", () => {
+  const subject: UserAccessAccount = {
+    ...createUserAccessAccount({
+      id:"USR-LOCAL",fullName:"Cuenta de prueba",email:"local@example.invalid",
+      userType:"Usuario interno",positionId:"PU-12",createdAt:"2026-12-17",
+    })!,
+    authUserId:"target", stateManaged:true, confirmed:true,
+    assignedModuleIds:["suppliers"], moduleActionPermissions:[{moduleId:"suppliers",action:"update"}],
+    permissionBasis:{
+      "proveedores.acceder":{inherited:true,available:true},
+      "proveedores.ver":{inherited:true,available:true},
+      "proveedores.editar":{inherited:true,available:true},
+      "rncp.cerrar_rncp":{inherited:false,available:true},
+      "rncp.editar_rncp":{inherited:true,available:true},
+    },
+    specificPermissions:{"proveedores.editar":false,"rncp.cerrar_rncp":true},
+  };
+  const groups = (a=subject, decisions=a.specificPermissions!) =>
+    accountPermissionGroups(a,a.userType,accountActions(a),decisions);
+
+  it("combines equivalent controls and preserves inheritance, denials and dependencies", () => {
+    const all = groups();
+    expect(new Set(all.map(g=>g.id)).size).toBe(all.length);
+    const suppliers = all.find(g=>g.id==="suppliers")!.rows;
+    expect(suppliers.filter(r=>r.action?.action==="update")).toHaveLength(1);
+    expect(suppliers.find(r=>r.specific==="proveedores.acceder")?.enabled).toBe(true);
+    expect(suppliers.find(r=>r.specific==="proveedores.editar")?.enabled).toBe(false);
+    expect(suppliers.find(r=>r.specific==="rncp.cerrar_rncp")?.enabled).toBe(true);
+    const denied = groups(subject,{...subject.specificPermissions,"proveedores.ver":false});
+    expect(denied.flatMap(g=>g.rows).find(r=>r.specific==="rncp.cerrar_rncp")).toMatchObject({enabled:false,disabled:true});
+    expect(groups({...subject,status:"inactive"}).flatMap(g=>g.rows).every(r=>!r.enabled && r.disabled)).toBe(true);
+  });
+
+  it("sends no unchanged assignments and only resets a selected exception", () => {
+    const before = subject.specificPermissions!;
+    expect(specificChanges(before,{...before})).toEqual({decisions:{},inherit:[]});
+    expect(specificChanges(before,{"rncp.cerrar_rncp":true})).toEqual({decisions:{},inherit:["proveedores.editar"]});
+    expect(specificChanges(before,{...before,"usuarios.ver":false})).toEqual({decisions:{"usuarios.ver":false},inherit:[]});
+    const actions=accountActions(subject);
+    expect(changedModules(actions,[...actions].reverse())).toEqual([]);
+    expect(changedModules(actions,[...actions,{moduleId:"forms",action:"view"}])).toEqual(["forms"]);
+  });
+
+  it("limits actions by actor, state and explicit authorization", () => {
+    const session = {...buildSessionFromAccount(subject),authUserId:"actor",userType:"Administrador" as const,
+      specificPermissions:{"usuarios.ver":true,"usuarios.editar":true,"usuarios.administrar_permisos":true,
+        "usuarios.bloquear":true,"usuarios.desbloquear":true,"usuarios.desactivar":false,"usuarios.reactivar":true}};
+    expect(accountOperations(subject,session)).toEqual(["bloquear"]);
+    expect(accountOperations({...subject,status:"inactive",blocked:true},session)).toEqual(["desbloquear"]);
+    expect(accountOperations({...subject,status:"inactive"},session)).toEqual(["reactivar"]);
+    expect(accountOperations(subject,{...session,authUserId:"target"})).toEqual([]);
+    expect(accountOperations(subject,{...session,userType:"Usuario interno"})).toEqual([]);
+    expect(accountOperations({...subject,stateManaged:false},session)).toEqual([]);
   });
 });
