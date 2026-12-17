@@ -26,8 +26,9 @@ async function parseResponse<T>(response: Response): Promise<T> {
   return payload;
 }
 
-export async function loadSupplierAssessments() {
-  const response = await fetch("/api/suppliers/assessments", { cache: "no-store" });
+export async function loadSupplierAssessments(supplierId?: string) {
+  const scope = supplierId ? "?supplier=" + encodeURIComponent(supplierId) : "";
+  const response = await fetch("/api/suppliers/assessments" + scope, { cache: "no-store" });
   return parseResponse<{ assessments: SupplierAssessment[] }>(response);
 }
 

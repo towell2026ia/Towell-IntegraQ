@@ -43,7 +43,8 @@ import type { SupplierAuditFile } from "@/lib/supplier-audits/model";
 import type { ActiveSession } from "@/lib/session-data";
 import { RncpEvidenceFile } from "./rncp-evidence-file";
 import { saveRncpResponseAction, uploadRncpEvidence, type RncpReport } from "@/lib/rncp-data";
-import { getSupplierAssessmentFileUrl, supplierAssessmentTypeLabel } from "@/lib/supplier-assessment-data";
+import { supplierAssessmentTypeLabel } from "@/lib/supplier-assessment-data";
+import { useAssessmentAttachment } from "./supplier-assessment-attachment";
 import type { CorrectiveAction } from "@/lib/types";
 import { loadPublishedCorrectiveActions, type PublishedCorrectiveAction } from "@/lib/root-cause-publication";
 import portalStyles from "@/components/modules/stakeholder-portal.module.css";
@@ -349,6 +350,7 @@ function SupplierPortal({
     [a.auditDate ?? a.plannedDate].filter((d): d is string => !!d)
   );
   const assessmentDirectory = useSupplierAssessments(true);
+  const { openFile, downloadFile, viewer } = useAssessmentAttachment(setError);
   const allReports = rncpDirectory.reports.filter(
     (report) =>
       !report.deletedAt &&
@@ -589,20 +591,6 @@ function SupplierPortal({
     }
   }
 
-  async function openAssessmentFile(assessmentId: string, download = false) {
-    setError("");
-    try {
-      const result = await getSupplierAssessmentFileUrl(assessmentId, download);
-      window.open(result.signedUrl, "_blank", "noopener,noreferrer");
-    } catch (cause) {
-      setError(
-        cause instanceof Error
-          ? cause.message
-          : "No fue posible abrir el archivo.",
-      );
-    }
-  }
-
   function addFiles(selected: FileList | File[] | null) {
     if (!selected) return;
     const added = Array.from(selected);
@@ -731,18 +719,19 @@ function SupplierPortal({
             )}
             {assessments.filter((a) => a.sourceFile).map((a) => (
               <div className="configuration-actions" key={a.id}>
-                <strong>{a.sourceFile?.name}</strong>
+                <div>
+                  <strong>{a.sourceFile?.name}</strong>
+                  <small>{supplierAssessmentTypeLabel(a.assessmentType)} · {formatDate(a.assessmentDate)}{a.siteName && ` · ${a.siteName}`}</small>
+                </div>
                 <button
                   className="button button-secondary"
-                  onClick={() =>
-                    void openAssessmentFile(a.id)}
+                  onClick={() => openFile(a)}
                 >
                   Ver documento
                 </button>
                 <button
                   className="button button-secondary"
-                  onClick={() =>
-                    void openAssessmentFile(a.id, true)}
+                  onClick={() => void downloadFile(a)}
                 >
                   Descargar
                 </button>
@@ -925,6 +914,7 @@ function SupplierPortal({
                                 {supplierAssessmentTypeLabel(
                                   assessment.assessmentType,
                                 ) ?? "Sin tipo registrado"}
+                                {assessment.siteName && <small>{assessment.siteName}</small>}
                               </td>
                               <td role="cell"><span aria-hidden="true" className={supplierStyles.mobileField}>Resultado</span>
                                 <strong>
@@ -943,10 +933,7 @@ function SupplierPortal({
                                     <div className={supplierStyles.fileControls}>
                                       <button
                                         className="evidence-link"
-                                        onClick={() =>
-                                          void openAssessmentFile(
-                                            assessment.id,
-                                          )}
+                                        onClick={() => openFile(assessment)}
                                         type="button"
                                       >
                                         <FileText size={14} /> Ver archivo
@@ -954,11 +941,7 @@ function SupplierPortal({
                                       <button
                                         type="button"
                                         className="evidence-link"
-                                        onClick={() =>
-                                          void openAssessmentFile(
-                                            assessment.id,
-                                            true,
-                                          )}
+                                        onClick={() => void downloadFile(assessment)}
                                       >
                                         Descargar
                                       </button>
@@ -983,7 +966,8 @@ function SupplierPortal({
                       : null}
                   </div>
                 )}
-              {error || assessmentDirectory.error
+              {error && <p role="alert">{error}</p>}
+              {assessmentDirectory.error
                 ? (
                   <div className="form-error" role="alert">
                     No se pudieron consultar los resultados.{" "}
@@ -1048,6 +1032,7 @@ function SupplierPortal({
             )
         )
         : null}
+      {viewer}
     </PortalFrame>
   );
 }

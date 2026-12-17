@@ -22,7 +22,7 @@ type CompanyRow = { id: string; code: string; name: string; kind: string; active
 type SiteRow = { id: string; company_id: string; name: string; active: boolean };
 type FileRow = { id: string; original_name: string; mime_type: string | null; size_bytes: number | null };
 
-export async function GET() {
+export async function GET(request: Request) {
   const session = await getAuthenticatedSession();
   if (!session) return NextResponse.json({ error: "Sesión no válida." }, { status: 401 });
   const internalAccess = canPerformModuleAction(session, "suppliers", "view");
@@ -34,6 +34,9 @@ if (internalAccess && !mayReadSupplier(session,"consultar_expedientes","consulta
   // The caller's RLS must scope managed audit results, including administrators.
   const scoped = await createClient();
   let builder = scoped.from("supplier_assessments").select("id,supplier_id,site_id,assessment_type,assessment_date,evaluator_name,score,classification,observations,source_file_id,portal_visible,created_at").is("audit_event_id", null).order("assessment_date", { ascending: false }).order("created_at", { ascending: false });
+  // The dossier filter can only narrow the rows accessible to the caller.
+  const supplierId = new URL(request.url).searchParams.get("supplier");
+  if (supplierId) builder = builder.eq("supplier_id", supplierId);
   if (supplierAccess) {
     builder = builder.eq("supplier_id", session.externalParty!.companyId).eq("portal_visible", true);
     if (session.externalParty?.siteId) builder = builder.or(`site_id.is.null,site_id.eq.${session.externalParty.siteId}`);
@@ -47,13 +50,24 @@ if (internalAccess && !mayReadSupplier(session,"consultar_expedientes","consulta
   const [companiesResult, sitesResult, filesResult] = await Promise.all([
     supplierIds.length ? admin.from("organizations").select("id,code,name,kind,active").in("id", supplierIds) : Promise.resolve({ data: [], error: null }),
     siteIds.length ? admin.from("external_company_sites").select("id,company_id,name,active").in("id", siteIds) : Promise.resolve({ data: [], error: null }),
-    fileIds.length ? admin.from("file_objects").select("id,original_name,mime_type,size_bytes").in("id", fileIds).is("deleted_at", null) : Promise.resolve({ data: [], error: null }),
+    fileIds.length ? scoped.from("file_objects").select("id,original_name,mime_type,size_bytes,resource_id,external_organization_id,external_site_id")
+      .in("id", fileIds).eq("resource_type", resourceType).eq("bucket_id", privateBucket).is("deleted_at", null) : Promise.resolve({ data: [], error: null }),
   ]);
   if (companiesResult.error || sitesResult.error || filesResult.error) return NextResponse.json({ error: "No fue posible completar el histórico de evaluaciones." }, { status: 500 });
   const companies = new Map(((companiesResult.data ?? []) as CompanyRow[]).map((row) => [row.id, row]));
   const sites = new Map(((sitesResult.data ?? []) as SiteRow[]).map((row) => [row.id, row]));
-  const files = new Map(((filesResult.data ?? []) as FileRow[]).map((row) => [row.id, row]));
-  return NextResponse.json({ assessments: rows.map((row) => mapAssessment(row, companies, sites, files)) });
+  const byId = new Map(rows.map(row => [row.id, row]));
+  const files = new Map<string, FileRow>();
+  for (const file of filesResult.data ?? []) {
+    const row = byId.get(file.resource_id);
+    if (row && row.source_file_id === file.id && row.supplier_id === file.external_organization_id &&
+        row.site_id === file.external_site_id) files.set(file.id, file);
+  }
+  const assessments = rows
+    .filter(row => companies.get(row.supplier_id)?.kind === "supplier" &&
+      (!row.site_id || sites.get(row.site_id)?.company_id === row.supplier_id))
+    .map(row => mapAssessment(row, companies, sites, files));
+  return NextResponse.json({ assessments }, { headers: { "Cache-Control": "private, no-store" } });
 }
 
 export async function POST(request: Request) {

@@ -23,7 +23,7 @@ import {
   Upload,
   X,
 } from "lucide-react";
-import { FormEvent, useCallback, useMemo, useState, useRef, useEffect, useSyncExternalStore } from "react";
+import { FormEvent, useMemo, useState, useRef, useEffect, useSyncExternalStore } from "react";
 
 import { useExternalCompanies } from "@/hooks/use-external-companies";
 import { useRncpInitialPhotos } from "@/hooks/use-rncp-initial-photos";
@@ -43,8 +43,9 @@ import { supplierRncpEffectiveness } from "@/lib/rncp/effectiveness";
 import { generateStoredRncpPdf } from "@/lib/rncp-data";
 import { RNCP_CLASSIFICATIONS, isRncpClassification, reportOperationalState, reportStateLabel } from "@/lib/rncp/flow";
 import { rncpIdFromSearch } from "@/lib/rncp/link";
-import { Modal, RncpMatrixDashboard } from "./rncp-matrix-dashboard";
-import { DocumentPreviewViewer, triggerDownload } from "./document-preview-viewer";
+import { RncpMatrixDashboard } from "./rncp-matrix-dashboard";
+import { useAssessmentAttachment } from "./supplier-assessment-attachment";
+import { mayReadSupplier } from "@/lib/rncp/read-access";
 import { NewSupplierDialog } from "./new-supplier-dialog";
 import { saveExternalCompany, type ExternalCompany } from "@/lib/external-company-data";
 import { canPerformModuleAction } from "@/lib/module-permissions";
@@ -57,7 +58,7 @@ import {
 } from "@/lib/quality-parties-data";
 import { isAdministrator, isDemoSession, type ActiveSession } from "@/lib/session-data";
 import { saveRncpReport, type RncpDraftInput, type RncpReport } from "@/lib/rncp-data";
-import { createSupplierAssessment, getSupplierAssessmentFileUrl, getSupplierAssessmentOriginal, supplierAssessmentTypeLabel, type SupplierAssessment, type SupplierAssessmentType } from "@/lib/supplier-assessment-data";
+import { createSupplierAssessment, supplierAssessmentTypeLabel, type SupplierAssessment, type SupplierAssessmentType } from "@/lib/supplier-assessment-data";
 
 
 type SupplierView = "directory" | "audits" | "dashboard" | "rncp" | "results";
@@ -264,7 +265,11 @@ function SupplierWorkspace({ session, initialYear }: { session: ActiveSession; i
               <div><small><CalendarClock size={15} aria-hidden="true" />Tardíos</small><strong>{effectivenessUnavailable ? "—" : selected.rncpLate}</strong></div>
               <div><small><ChartNoAxesCombined size={15} aria-hidden="true" />Efectividad RNCP</small><strong>{effectivenessUnavailable ? (rncpDirectory.loading ? <span role="status" aria-label="Cargando efectividad">…</span> : "No disponible") : <EffectivenessValue percent={selected.effectiveness} />}</strong></div>
             </div>}
-            {!demo ? <SupplierAuditProfile supplierId={selected.id} directory={auditDirectory} onOpen={setAuditFocus} /> : <section className="party-detail-section">
+            {!demo ? <>
+              <SupplierAuditProfile supplierId={selected.id} directory={auditDirectory} onOpen={setAuditFocus} />
+              {mayReadSupplier(session, "consultar_expedientes", "consultar_historicos") &&
+                <SupplierAssessmentHistory key={selected.id} supplierId={selected.id} canOpen={mayReadSupplier(session, "consultar_documentos", "descargar_documentos")} />}
+            </> : <section className="party-detail-section">
               <div className="section-title-row"><h4>Clasificación de auditoría</h4><span className={selected.auditRequired ? "quality-state warning" : "quality-state success"}>{selected.auditRequired ? "Auditable" : "Alto desempeño"}</span></div>
               <div className="supplier-audit-decision">
                 <CalendarDays size={20} />
@@ -779,9 +784,9 @@ function SupplierAssessmentResults({ canUpdate, companies }: { canUpdate: boolea
   const [file, setFile] = useState<File | undefined>();
   const sourceInput = useRef<HTMLInputElement>(null);
   const [preview, setPreview] = useState<SupplierAssessment | null>(null);
-  const [viewing, setViewing] = useState<SupplierAssessment | null>(null);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
+  const { openFile, downloadFile, viewer } = useAssessmentAttachment(setError);
   const [saving, setSaving] = useState(false);
   const supplier = companies.find((company) => company.id === supplierId);
   const suppliers = companies.filter((company) => company.kind === "supplier" && company.active);
@@ -805,23 +810,6 @@ function SupplierAssessmentResults({ canUpdate, companies }: { canUpdate: boolea
       await directory.refresh(); element.reset(); setSupplierId(""); closeCapture(); setNotice("Resultado registrado y añadido al histórico del proveedor.");
     } catch (cause) { setError(cause instanceof Error ? cause.message : "No fue posible registrar el resultado."); }
     finally { setSaving(false); }
-  }
-
-  function openFile(assessment: SupplierAssessment) {
-    setError("");
-    setViewing(assessment);
-  }
-
-  async function downloadFile(assessment: SupplierAssessment) {
-    const file = assessment.sourceFile;
-    if (!file) return;
-    setError("");
-    try {
-      const original = await getSupplierAssessmentOriginal(assessment.id, file.sizeBytes);
-      triggerDownload(original, file.name);
-    } catch {
-      setError("No fue posible descargar el informe. Comprueba tu acceso y la disponibilidad del archivo.");
-    }
   }
 
   return <section className="audit-results-panel supplier-assessments-panel">
@@ -853,28 +841,42 @@ function SupplierAssessmentResults({ canUpdate, companies }: { canUpdate: boolea
     {notice ? <div className="form-success"><CheckCircle2 size={16} /> {notice}</div> : null}
     {!preview && (error || directory.error) ? <div className="form-error" role="alert">{error || directory.error}</div> : null}
     {directory.loading ? <div className="access-empty"><CalendarClock size={22} /><p>Consultando evaluaciones y auditorías…</p></div> : <div className="quality-table-wrap"><table className="quality-table"><thead><tr><th>Fecha / tipo</th><th>Proveedor</th><th>Resultado</th><th>Evaluador</th><th>Archivo fuente</th><th>Portal</th></tr></thead><tbody>{directory.assessments.map((assessment) => <tr key={assessment.id}><td><strong>{formatDate(assessment.assessmentDate)}</strong><small>{supplierAssessmentTypeLabel(assessment.assessmentType)}</small></td><td>{assessment.supplierName}<small>{assessment.siteName ?? assessment.supplierCode}</small></td><td><strong>{assessment.score === undefined ? "Sin puntuación" : `${assessment.score}%`}</strong><small>{assessment.classification ?? "Sin clasificación"}</small></td><td>{assessment.evaluatorName ?? "No especificado"}</td><td><div className="assessment-file-actions"><button className="evidence-link" onClick={() => { setError(""); setPreview(assessment); }} type="button"><FileText size={14} /> Vista previa</button>{assessment.sourceFile ? <><button className="evidence-link" onClick={() => openFile(assessment)} type="button"><Eye size={14} /> Ver</button><button className="evidence-link" onClick={() => void downloadFile(assessment)} type="button"><Download size={14} /> Descargar</button></> : null}</div><small>{assessment.sourceFile?.name ?? "Sin archivo"}</small></td><td><span className={`quality-state ${assessment.portalVisible ? "success" : "neutral"}`}>{assessment.portalVisible ? "Visible" : "Interno"}</span></td></tr>)}{!directory.assessments.length ? <tr><td colSpan={6}><div className="access-empty"><FileSpreadsheet size={22} /><p>No hay resultados registrados.</p></div></td></tr> : null}</tbody></table></div>}
-    {preview && !viewing ? <div className="quality-modal-backdrop" role="presentation" onMouseDown={() => setPreview(null)}><section className="quality-modal assessment-preview-modal" role="dialog" aria-modal="true" aria-labelledby="assessment-preview-title" onMouseDown={(event) => event.stopPropagation()}><header><div><span>{preview.supplierCode}</span><h3 id="assessment-preview-title">{supplierAssessmentTypeLabel(preview.assessmentType)}</h3></div><button className="icon-button" onClick={() => setPreview(null)} title="Cerrar" type="button"><X size={16} /></button></header><div className="assessment-preview-content"><dl><div><dt>Proveedor</dt><dd>{preview.supplierName}{preview.siteName ? ` · ${preview.siteName}` : ""}</dd></div><div><dt>Fecha</dt><dd>{formatDate(preview.assessmentDate)}</dd></div><div><dt>Resultado</dt><dd>{preview.score === undefined ? "Sin puntuación" : `${preview.score}%`}</dd></div><div><dt>Clasificación</dt><dd>{preview.classification ?? "Sin clasificación"}</dd></div><div><dt>Evaluador</dt><dd>{preview.evaluatorName ?? "No especificado"}</dd></div><div><dt>Archivo</dt><dd>{preview.sourceFile?.name ?? "Sin archivo"}</dd></div></dl>{preview.observations ? <p>{preview.observations}</p> : null}</div>{error ? <div className="form-error" role="alert">{error}</div> : null}<footer>{preview.sourceFile ? <><button className="button button-secondary" onClick={() => openFile(preview)} type="button"><Eye size={14} /> Ver</button><button className="button button-secondary" onClick={() => void downloadFile(preview)} type="button"><Download size={14} /> Descargar</button></> : null}<button className="button button-primary" onClick={() => setPreview(null)} type="button">Cerrar</button></footer></section></div> : null}
-    {viewing?.sourceFile ? <AssessmentAttachment key={viewing.id} assessmentId={viewing.id} file={viewing.sourceFile} onClose={() => setViewing(null)} /> : null}
+    {preview && !viewer ? <div className="quality-modal-backdrop" role="presentation" onMouseDown={() => setPreview(null)}><section className="quality-modal assessment-preview-modal" role="dialog" aria-modal="true" aria-labelledby="assessment-preview-title" onMouseDown={(event) => event.stopPropagation()}><header><div><span>{preview.supplierCode}</span><h3 id="assessment-preview-title">{supplierAssessmentTypeLabel(preview.assessmentType)}</h3></div><button className="icon-button" onClick={() => setPreview(null)} title="Cerrar" type="button"><X size={16} /></button></header><div className="assessment-preview-content"><dl><div><dt>Proveedor</dt><dd>{preview.supplierName}{preview.siteName ? ` · ${preview.siteName}` : ""}</dd></div><div><dt>Fecha</dt><dd>{formatDate(preview.assessmentDate)}</dd></div><div><dt>Resultado</dt><dd>{preview.score === undefined ? "Sin puntuación" : `${preview.score}%`}</dd></div><div><dt>Clasificación</dt><dd>{preview.classification ?? "Sin clasificación"}</dd></div><div><dt>Evaluador</dt><dd>{preview.evaluatorName ?? "No especificado"}</dd></div><div><dt>Archivo</dt><dd>{preview.sourceFile?.name ?? "Sin archivo"}</dd></div></dl>{preview.observations ? <p>{preview.observations}</p> : null}</div>{error ? <div className="form-error" role="alert">{error}</div> : null}<footer>{preview.sourceFile ? <><button className="button button-secondary" onClick={() => openFile(preview)} type="button"><Eye size={14} /> Ver</button><button className="button button-secondary" onClick={() => void downloadFile(preview)} type="button"><Download size={14} /> Descargar</button></> : null}<button className="button button-primary" onClick={() => setPreview(null)} type="button">Cerrar</button></footer></section></div> : null}
+    {viewer}
   </section>;
 }
 
-function AssessmentAttachment({ assessmentId, file, onClose }: {
-  assessmentId: string;
-  file: NonNullable<SupplierAssessment["sourceFile"]>;
-  onClose: () => void;
-}) {
-  const sourceUrl = useCallback(async () => {
-    const { signedUrl } = await getSupplierAssessmentFileUrl(assessmentId);
-    return signedUrl;
-  }, [assessmentId]);
-  const version = useMemo(() => ({
-    id: file.id, fileName: file.name, mimeType: file.mimeType, sizeBytes: file.sizeBytes,
-    revision: 0, status: "current" as const, validator: "", uploadedBy: "", modifiedAt: "", changeReason: "",
-  }), [file]);
-  const ready = useCallback(() => undefined, []);
-  return <Modal title={file.name} onClose={onClose} wide>
-    <DocumentPreviewViewer code={file.name} version={version} sourceUrl={sourceUrl} onReadyChange={ready} allowCsv />
-  </Modal>;
+function SupplierAssessmentHistory({ supplierId, canOpen }: { supplierId: string; canOpen: boolean }) {
+  const directory = useSupplierAssessments(true, supplierId);
+  const [error, setError] = useState("");
+  const { openFile, downloadFile, viewer } = useAssessmentAttachment(setError);
+  const records = directory.assessments.filter(record => record.supplierId === supplierId);
+
+  return <section className="party-detail-section">
+    <h4>Evaluaciones registradas</h4>
+    {error && <p className="form-error" role="alert">{error}</p>}
+    {directory.error ? <p role="alert">{directory.error}</p>
+      : directory.loading ? <p>Consultando evaluaciones…</p>
+      : !records.length ? <p>Sin evaluaciones registradas.</p>
+      : <div className="quality-table-wrap">
+        <table className="quality-table">
+          <thead><tr><th>Fecha / tipo</th><th>Proveedor</th><th>Resultado</th><th>Informe</th></tr></thead>
+          <tbody>{records.map(record => <tr key={record.id}>
+            <td><strong>{formatDate(record.assessmentDate)}</strong><small>{supplierAssessmentTypeLabel(record.assessmentType)}</small></td>
+            <td>{record.supplierName}{record.siteName && <small>{record.siteName}</small>}</td>
+            <td><strong>{record.score == null ? "Sin puntuación" : `${record.score}%`}</strong><small>{record.classification ?? "Sin clasificación"}</small></td>
+            <td>{!canOpen ? "—" : record.sourceFile ? <>
+              <div className="assessment-file-actions">
+                <button className="evidence-link" type="button" onClick={() => openFile(record)}><Eye size={14} /> Ver</button>
+                <button className="evidence-link" type="button" onClick={() => void downloadFile(record)}><Download size={14} /> Descargar</button>
+              </div>
+              <small>{record.sourceFile.name}</small>
+            </> : "Sin archivo"}</td>
+          </tr>)}</tbody>
+        </table>
+      </div>}
+    {viewer}
+  </section>;
 }
 
 function officialReport(report: RncpReport) {

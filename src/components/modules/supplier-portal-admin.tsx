@@ -3,7 +3,8 @@ import { useEffect, useState } from "react";
 import type { InvitationPermissions } from "@/lib/portal-staff-permissions";
 import { SupplierActionEvidence } from "./supplier-action-evidence";
 import { invitationStatus, SupplierInvitationDialog, type PortalContact, type PortalInvitation } from "./supplier-invitation-dialog";
-import { getSupplierAssessmentFileUrl } from "@/lib/supplier-assessment-data";
+import { supplierAssessmentTypeLabel, type SupplierAssessment } from "@/lib/supplier-assessment-data";
+import { useAssessmentAttachment } from "./supplier-assessment-attachment";
 import dynamic from "next/dynamic";
 import { deriveLifecycle } from "@/lib/rncp/analytics";
 import { rncpEffectiveness } from "@/lib/rncp/effectiveness";
@@ -58,7 +59,9 @@ type Detail = {
   }[];
   assessments: {
     id: string;
-    source_file_id?: string | null;
+    assessment_type: SupplierAssessment["assessmentType"];
+    site_id: string | null;
+    sourceFile?: SupplierAssessment["sourceFile"];
     assessment_date: string;
     classification: string;
     score: number | null;
@@ -154,6 +157,7 @@ function CompanyPortal({
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
   const [links, setLinks] = useState<Record<string, { path: string; code: string; email: string }>>({});
+  const { openFile, downloadFile, viewer } = useAssessmentAttachment(setError);
   useEffect(() => {
     const c = new AbortController();
     access<Detail>("?supplier=" + encodeURIComponent(company.id), {
@@ -229,18 +233,6 @@ function CompanyPortal({
     }
     return issued;
   }
-  async function openAssessment(id: string, download: boolean) {
-    try {
-      const { signedUrl } = await getSupplierAssessmentFileUrl(id, download);
-      const anchor = document.createElement("a");
-      anchor.href = signedUrl;
-      anchor.target = "_blank";
-      anchor.rel = "noopener noreferrer";
-      anchor.click();
-    } catch {
-      setError("No se pudo abrir el informe.");
-    }
-  }
   async function change(action: string, id: string) {
     if (
       !window.confirm("¿Confirmar el cambio de acceso para este proveedor?")
@@ -296,6 +288,7 @@ function CompanyPortal({
     .filter((y) => y !== "all")
     .sort()
     .reverse();
+  const siteName = (siteId: string | null) => data.sites.find(site => site.id === siteId)?.name;
   const currentReports = data.reports.filter((r) => match(r.reportDate));
   const records = currentReports.map((r) => ({
     id: r.id,
@@ -444,8 +437,12 @@ function CompanyPortal({
           <Panel title="Evaluaciones F-CO-05">
             {assessments.map((a) => (
               <div key={a.id} className={css.record}>
-                {a.assessment_date} · {a.classification}
-                <strong>{a.score ?? "—"}</strong>
+                <div>
+                  {supplierAssessmentTypeLabel(a.assessment_type)} · {a.assessment_date}
+                  {siteName(a.site_id) && ` · ${siteName(a.site_id)}`}
+                  <small>{a.classification}</small>
+                </div>
+                <strong>{a.score == null ? "—" : `${a.score}%`}</strong>
               </div>
             ))}
             {!assessments.length && (
@@ -473,26 +470,28 @@ function CompanyPortal({
             contacts={data.contacts}
           />
           <Panel title="Documentos del expediente">
-            {data.assessments.filter((a) => a.source_file_id).map((a) => (
+            {data.assessments.filter((a) => a.sourceFile).map((a) => (
               <div className={css.record} key={a.id}>
-                <span>Informe · {a.assessment_date}</span>
+                <span>
+                  {supplierAssessmentTypeLabel(a.assessment_type)} · {a.assessment_date}
+                  {siteName(a.site_id) && ` · ${siteName(a.site_id)}`}
+                  <small>{a.sourceFile?.name}</small>
+                </span>
                 <button
                   className="button button-secondary"
-                  onClick={() =>
-                    void openAssessment(a.id, false)}
+                  onClick={() => openFile(a)}
                 >
                   Ver documento
                 </button>
                 <button
                   className="button button-secondary"
-                  onClick={() =>
-                    void openAssessment(a.id, true)}
+                  onClick={() => void downloadFile(a)}
                 >
                   Descargar
                 </button>
               </div>
             ))}
-            {!data.assessments.some((a) => a.source_file_id) && (
+            {!data.assessments.some((a) => a.sourceFile) && (
               <Empty>Sin informes de evaluación vinculados.</Empty>
             )}
             {error && <p role="alert">{error}</p>}
@@ -667,6 +666,7 @@ function CompanyPortal({
           {error && !invite && <p role="alert">{error}</p>}
         </Panel>
       )}
+      {viewer}
     </PortalFrame>
   );
 }

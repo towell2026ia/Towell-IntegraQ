@@ -214,12 +214,13 @@ export async function GET(request: Request) {
         )
         .eq("organization_id", ctx.organizationId)
         .eq("supplier_id", id),
-      !canReviewAudits ? {data:[],error:null} : ctx.admin
+      !canReviewAudits ? {data:[],error:null} : ctx.supabase
         .from("supplier_assessments")
         .select(
-          "id,assessment_date,score,classification,portal_visible,source_file_id",
+          "id,assessment_date,assessment_type,site_id,score,classification,portal_visible,source_file_id,source:file_objects!supplier_assessments_source_file_id_fkey(id,resource_id,resource_type,external_organization_id,external_site_id,original_name,mime_type,size_bytes)",
         )
         .eq("supplier_id", id)
+        .eq("portal_visible", true)
         .is("audit_event_id", null),
     ]);
     if (audits.error || assessments.error) throw new RncpError("Consulta", 503);
@@ -263,7 +264,18 @@ export async function GET(request: Request) {
           }),
         ),
       })),
-      assessments: (assessments.data ?? []).map(a => mayReadSupplier(ctx.session,"consultar_documentos") ? a : {...a,source_file_id:null}),
+      assessments: (assessments.data ?? []).map(({ source, source_file_id, ...assessment }) => {
+        const file = Array.isArray(source) ? source[0] : source;
+        const canOpen = mayReadSupplier(ctx.session, "consultar_documentos", "descargar_documentos");
+        return {
+          ...assessment,
+          sourceFile: canOpen && file && file.id === source_file_id &&
+            file.resource_type === "supplier_assessment_source" && file.resource_id === assessment.id &&
+            file.external_organization_id === id && file.external_site_id === assessment.site_id
+            ? { id: file.id, name: file.original_name, mimeType: file.mime_type, sizeBytes: file.size_bytes }
+            : undefined,
+        };
+      }),
     });
   } catch (e) {
     return failed(e);
