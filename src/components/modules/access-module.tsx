@@ -78,7 +78,7 @@ export function AccessModule({session}:{session:ActiveSession}) {
   const [query, setQuery] = useState("");
   const [accounts, setAccounts] = useState<UserAccessAccount[]>([]);
   const [selectedUserId, setSelectedUserId] = useState("");
-  const [editingAccount, setEditingAccount] = useState<UserAccessAccount | null | undefined>(undefined);
+  const [editingAccount, setEditingAccount] = useState<(UserAccessAccount & { pendingState?: AccountOperation }) | null | undefined>(undefined);
   const [loadingAccounts, setLoadingAccounts] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [actionNotice, setActionNotice] = useState("");
@@ -86,7 +86,7 @@ export function AccessModule({session}:{session:ActiveSession}) {
   const companyDirectory = useExternalCompanies();
 
   useEffect(() => {
-    void loadAccounts();
+    void loadAccounts(undefined,undefined,true);
   }, []);
 
   const refreshPositions = useCallback(async () => {
@@ -109,13 +109,14 @@ export function AccessModule({session}:{session:ActiveSession}) {
     };
   }, [refreshPositions]);
 
-  async function loadAccounts(preferredUserId?: string, revision?: string) {
+  async function loadAccounts(preferredUserId?: string, revision?: string, resumeState = false) {
     setLoadingAccounts(true);
     setLoadError("");
     try {
-      const response = await fetch("/api/admin/users", { cache: "no-store", signal: AbortSignal.timeout(25000) });
+      const response = await fetch(resumeState ? "/api/admin/users?resumeState=1" : "/api/admin/users", { cache: "no-store", signal: AbortSignal.timeout(25000) });
       const payload = await readApiPayload<{
         accounts?: UserAccessAccount[];
+        pendingState?: { userId:string; action:AccountOperation };
         error?: string;
       }>(response);
       if (!response.ok || !payload.accounts) {
@@ -123,6 +124,16 @@ export function AccessModule({session}:{session:ActiveSession}) {
       }
       if (revision && !payload.accounts.some(item => item.authUserId === preferredUserId && item.revision === revision)) throw new Error("El servidor guardó la solicitud pero no se pudo verificar la cuenta. Recarga antes de repetirla.");
       setAccounts(payload.accounts);
+      const pending = resumeState && payload.pendingState;
+      if (pending) {
+        const target = payload.accounts.find(item => item.authUserId === pending.userId);
+        if (target) {
+          setActiveTab("users");
+          setSelectedUserId(target.id);
+          setEditingAccount(current => current === undefined ? {...target,pendingState:pending.action} : current);
+          return;
+        }
+      }
       setSelectedUserId((current) =>
         preferredUserId && payload.accounts?.some((item) => item.id === preferredUserId || item.authUserId === preferredUserId)
           ? payload.accounts.find(item => item.id === preferredUserId || item.authUserId === preferredUserId)!.id
@@ -167,7 +178,7 @@ export function AccessModule({session}:{session:ActiveSession}) {
     const response = await fetch("/api/admin/users", {
       method: account.authUserId ? "PATCH" : "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(action ? {action,reason,authUserId:account.authUserId,revision:account.revision} : account),
+      body: JSON.stringify(action ? {action,reason,stateConfirmed:true,authUserId:account.authUserId,revision:account.revision} : account),
       signal: AbortSignal.timeout(35000),
     });
     const payload = await readApiPayload<{ ok?: boolean; userId?: string; revision?: string; error?: string; message?: string }>(response);
@@ -245,6 +256,7 @@ export function AccessModule({session}:{session:ActiveSession}) {
       {editingAccount !== undefined ? (
         <UserAccountModal
           account={editingAccount}
+          initialOperation={editingAccount?.pendingState}
           session={session}
           onState={saveAccount}
           companies={companyDirectory.companies}
@@ -410,8 +422,9 @@ function AccountPermissions({account, type, actions, decisions, onChange}: {
   </section>;
 }
 
-function UserAccountModal({ account, companies, onCompaniesChange, positions, session, onState, onClose, onSave }: {
+function UserAccountModal({ account, initialOperation, companies, onCompaniesChange, positions, session, onState, onClose, onSave }: {
   session: ActiveSession;
+  initialOperation?: AccountOperation;
   onState: (account: UserAccessAccount, action: AccountOperation, reason: string) => Promise<void>;
   account: UserAccessAccount | null; companies: ExternalCompany[]; onCompaniesChange: () => Promise<ExternalCompany[]>; positions: OrganizationPosition[]; onClose: () => void; onSave: (account: UserAccessAccount) => Promise<void> }) {
   const [fullName, setFullName] = useState(account?.fullName ?? "");
@@ -480,9 +493,11 @@ function UserAccountModal({ account, companies, onCompaniesChange, positions, se
   }
 
   const [template,setTemplate] = useState("");
-  const [operation,setOperation] = useState<AccountOperation>();
-  const [reason,setReason] = useState("");
   const operations = account ? accountOperations(account,session) : [];
+  const [operation,setOperation] = useState<AccountOperation | undefined>(
+    initialOperation && operations.includes(initialOperation) ? initialOperation : undefined,
+  );
+  const [reason,setReason] = useState("");
   const initialActions = accountActions(account);
   const profileChanged = !account || account.userType!==userType || account.positionId!==(positionId||undefined) ||
     account.companyId!==(companyId||undefined) || account.siteId!==(siteId||undefined) ||

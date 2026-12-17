@@ -1,4 +1,5 @@
-import { NextResponse } from "next/server";
+import { createHash } from "node:crypto";
+import { NextResponse, type NextRequest } from "next/server";
 
 import { processCatalog } from "@/lib/configuration-data";
 import { normalizeModulePermissions } from "@/lib/module-permissions";
@@ -79,9 +80,27 @@ async function requireUserPermission(...permissions: SpecificPermissionKey[]) {
     ? {id:userData.user.id,global:profile.user_type === "administrator",org:profile.organization_id} : null;
 }
 
-export async function GET() {
+// The already published client can display only an error string. Carry a
+// short-lived selection across a reload, never a grant, draft or confirmation.
+const stateHint = "iq-user-state-review";
+const hintOptions = { path:"/api/admin/users",httpOnly:true,sameSite:"strict",secure:process.env.NODE_ENV==="production" } as const;
+
+function legacyAction(account: UserAccessAccount): AccountOperation {
+  if (account.status === "active") return "desactivar";
+  return account.blocked ? "desbloquear" : "reactivar";
+}
+
+function reviewKey(actor: {id:string;org:string}, account: UserAccessAccount) {
+  return createHash("sha256").update(JSON.stringify([
+    actor.id,actor.org,account.authUserId,account.revision,legacyAction(account),
+  ])).digest("hex");
+}
+
+export async function GET(request?: NextRequest) {
   try {
-    return await listAccounts();
+    const hint = request?.nextUrl.searchParams.get("resumeState") === "1"
+      ? request.cookies.get(stateHint)?.value : undefined;
+    return await listAccounts(undefined,hint);
   } catch (error) {
     console.error("No fue posible consultar las cuentas de acceso.", error);
     return NextResponse.json(
@@ -91,7 +110,7 @@ export async function GET() {
   }
 }
 
-async function listAccounts(target?: string) {
+async function listAccounts(target?: string, hint?: string) {
   const actor = await requireUserPermission("usuarios.ver");
   if (!actor) {
     return NextResponse.json({ error: "Acceso exclusivo para administrador." }, { status: 403 });
@@ -220,7 +239,16 @@ async function listAccounts(target?: string) {
     } satisfies UserAccessAccount;
   });
 
-  return NextResponse.json({ accounts },{headers:{"Cache-Control":"private, no-store"}});
+  const pending = hint && actor.global ? accounts.find(account =>
+    account.stateManaged && account.authUserId !== actor.id && reviewKey(actor,account) === hint
+  ) : undefined;
+  const canResume = pending && await requireUserPermission("usuarios.editar","usuarios.administrar_permisos",`usuarios.${legacyAction(pending)}`);
+  const response = NextResponse.json({
+    accounts,
+    ...(pending && canResume?.id === actor.id && {pendingState:{userId:pending.authUserId,action:legacyAction(pending)}}),
+  },{headers:{"Cache-Control":"private, no-store"}});
+  if (hint) response.cookies.set(stateHint,"",{...hintOptions,maxAge:0});
+  return response;
 }
 
 export async function POST(request: Request) {
@@ -231,13 +259,35 @@ export async function PATCH(request: Request) {
   return handleAccountRequest(request, false);
 }
 
-async function changeAccountState(input: { action: AccountOperation; reason?: string; authUserId?: string; revision?: string }) {
-  if (!Object.hasOwn(operationLabels,input.action) || !isUuid(input.authUserId) || !input.revision ||
-      typeof input.reason !== "string" || !input.reason.trim() || input.reason.length > 500)
-    return NextResponse.json({error:"Confirma la acción y escribe un motivo válido."},{status:400});
+type StateConfirmation = { reason?: string; stateConfirmed?: boolean };
+
+async function changeAccountState(
+  input: StateConfirmation & { action: AccountOperation; authUserId?: string; revision?: string },
+  legacy?: { previous: UserAccessAccount; hasEdits: boolean },
+) {
+  if (typeof input.action !== "string" || !Object.hasOwn(operationLabels,input.action) ||
+      !isUuid(input.authUserId) || !input.revision)
+    return NextResponse.json({error:"Revisa la cuenta y la operación solicitada."},{status:400});
   const actor = await requireUserPermission("usuarios.ver","usuarios.administrar_permisos","usuarios.editar",`usuarios.${input.action}`);
-  if (!actor?.global || actor.id === input.authUserId)
+  if (!actor?.global || !actor.org || actor.id === input.authUserId)
     return NextResponse.json({error:"No tienes permiso para esta operación."},{status:403});
+
+  if (legacy?.hasEdits) {
+    return NextResponse.json({
+      code:"SAVE_EDITS_FIRST",
+      error:"Conserva la captura abierta. Guarda primero los datos y permisos sin cambiar el estado. Después confirma el cambio de estado con un motivo.",
+    },{status:409});
+  }
+  // 'confirmed' on the old account is an email flag, never consent.
+  if (input.stateConfirmed !== true || typeof input.reason !== "string" || !input.reason.trim() || input.reason.length > 500) {
+    if (!legacy) return NextResponse.json({error:"Confirma la acción y escribe un motivo válido."},{status:400});
+    const response = NextResponse.json({
+      code:"STATE_CONFIRMATION_REQUIRED",action:input.action,
+      error:`«${operationLabels[input.action]}» sigue pendiente. Actualiza la página y abre Usuarios y acceso para escribir el motivo y confirmar. El estado no cambió.`,
+    },{status:409,headers:{"Cache-Control":"private, no-store"}});
+    response.cookies.set(stateHint,reviewKey(actor,legacy.previous),{...hintOptions,maxAge:600});
+    return response;
+  }
   // Use the caller's JWT. The database checks the actor, organization and revision under lock.
   const client = await createClient();
   const { data, error } = await client.rpc("iq_change_account_state",{
@@ -250,13 +300,24 @@ async function changeAccountState(input: { action: AccountOperation; reason?: st
       "No se pudo confirmar el cambio de estado. Revisa la cuenta.";
     return NextResponse.json({error:message},{status:409});
   }
+  const {data:stored,error:readError} = await createAdminClient().from("profiles")
+    .select("id,status,access_blocked,updated_at").eq("id",input.authUserId).maybeSingle();
+  const expected = input.action === "bloquear" || input.action === "desactivar" ? "inactive" : "active";
+  if (readError || !stored || stored.id !== input.authUserId || stored.status !== expected ||
+      stored.access_blocked !== (input.action === "bloquear") || stored.updated_at !== data || data === input.revision) {
+    return NextResponse.json({error:"No se pudo verificar el nuevo estado. Consulta la cuenta antes de repetir la operación."},{status:409});
+  }
   return NextResponse.json({ok:true,userId:input.authUserId,revision:data,message:"Estado del usuario actualizado."});
 }
 
 async function handleAccountRequest(request: Request, create: boolean) {
   try {
     const input = await request.json();
-    if (!create && input && Object.hasOwn(input,"action")) return await changeAccountState(input);
+    if (!create && input && Object.hasOwn(input,"action")) {
+      if ("status" in input || "specificPermissions" in input || "documentAccess" in input || "moduleActionPermissions" in input)
+        return NextResponse.json({error:"Guarda los cambios de la cuenta por separado."},{status:409});
+      return await changeAccountState(input);
+    }
     return await saveAccount(request, create, input);
   } catch (error) {
     console.error("No fue posible guardar la cuenta de acceso.", error);
@@ -269,7 +330,11 @@ async function handleAccountRequest(request: Request, create: boolean) {
   }
 }
 
-async function saveAccount(request: Request, create: boolean, account: UserAccessAccount) {
+function processRoles(account: UserAccessAccount) {
+  return JSON.stringify(account.documentAccess.map(p=>[p.processId,p.role]).sort());
+}
+
+async function saveAccount(request: Request, create: boolean, account: UserAccessAccount & StateConfirmation) {
   const actor = await requireUserPermission(
     "usuarios.administrar_permisos", create ? "usuarios.crear" : "usuarios.editar",
   );
@@ -300,7 +365,26 @@ async function saveAccount(request: Request, create: boolean, account: UserAcces
     previous = (await response.json()).accounts[0];
     if (!previous || previous.revision !== account.revision)
       return NextResponse.json({error:"La cuenta cambió. Recarga antes de guardar."},{status:409});
-    if (previous.status !== account.status || previous.status !== "active" || !previous.stateManaged)
+    if (!previous.stateManaged)
+      return NextResponse.json({error:"La cuenta está fuera de tu alcance."},{status:403});
+    if (previous.status !== account.status) {
+      if (account.status !== "active" && account.status !== "inactive")
+        return NextResponse.json({error:"Estado no válido."},{status:400});
+      // The legacy power button submits the entire stored account with only
+      // status inverted. Never replay that snapshot as a permissions update.
+      const hasEdits = previous.fullName !== account.fullName || previous.email !== account.email ||
+        previous.userType !== account.userType || previous.positionId !== account.positionId ||
+        previous.companyId !== account.companyId || previous.siteId !== account.siteId ||
+        changedModules(accountActions(previous),accountActions(account)).length > 0 ||
+        processRoles(previous) !== processRoles(account) || inherited.length > 0 ||
+        Object.entries(account.specificPermissions ?? {}).some(([key,value]) =>
+          previous?.specificPermissions?.[key as SpecificPermissionKey] !== value);
+      return changeAccountState({
+        authUserId:previous.authUserId,revision:previous.revision,action:legacyAction(previous),
+        reason:account.reason,stateConfirmed:account.stateConfirmed,
+      },{previous,hasEdits});
+    }
+    if (previous.status !== "active")
       return NextResponse.json({error:"Utiliza la acción de estado correspondiente."},{status:403});
   } else if (account.status !== "active" || account.authUserId) {
     return NextResponse.json({error:"Alta de usuario inválida."},{status:400});
@@ -403,12 +487,17 @@ async function saveAccount(request: Request, create: boolean, account: UserAcces
   const specific: Record<string,boolean | null> = Object.fromEntries(Object.entries(account.specificPermissions ?? {})
     .filter(([key,value])=>previous?.specificPermissions?.[key as SpecificPermissionKey]!==value));
   for (const key of inherited) if (previous?.specificPermissions?.[key] !== undefined) specific[key]=null;
-  const processRoles = (a: UserAccessAccount) => JSON.stringify(a.documentAccess.map(p=>[p.processId,p.role]).sort());
   const writeProcesses = reassigned || !previous || processRoles(previous)!==processRoles(account);
   const writeProfile = reassigned || previous?.fullName !== profile.full_name || previous?.siteId !== account.siteId ||
     previous?.companyId !== account.companyId;
-  const profileChanges = writeProfile ? profile : changed.includes("continuous-improvement")
-    ? {continuous_improvement_role:profile.continuous_improvement_role} : {};
+  // A legacy name edit also sends derived position and role defaults.
+  // Keep those assignments untouched unless the administrator changed them.
+  const profileChanges = reassigned || (external && writeProfile) ? profile : {
+    ...(previous?.fullName !== profile.full_name && {
+      full_name:profile.full_name,short_name:profile.short_name,initials:profile.initials,
+    }),
+    ...(changed.includes("continuous-improvement") && {continuous_improvement_role:profile.continuous_improvement_role}),
+  };
   if (previous && !writeProfile && !writeModules && !writeProcesses && !emailChanged && !Object.keys(specific).length)
     return NextResponse.json({ok:true,userId,revision:previous.revision,message:"Sin cambios."});
   const result = await admin.rpc("iq_save_account_permissions",{
