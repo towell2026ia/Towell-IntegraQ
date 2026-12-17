@@ -1,4 +1,6 @@
 "use client";
+
+import "./audit-program.css";
 import { displayNotice } from "@/lib/operation-message";
 
 import { Building2, Check, ChevronRight, FileCheck2, Network, Pencil, Plus, RefreshCw, Search, ShieldCheck, Trash2, UserRound, Users, X } from "lucide-react";
@@ -6,8 +8,8 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { processCatalog } from "@/lib/configuration-data";
 import { computeHierarchyLevels } from "@/lib/organization-chart-data";
-import { loadOrganizationPositions, positionsChangedEvent } from "@/lib/organization-position-client";
-import { type OrganizationPosition, organizationPositions as fallbackPositions, processRelationshipLabels, type ProcessRelationship } from "@/lib/organization-data";
+import { loadOrganizationPositions, onDirectoryChange, notifyPositionsChanged } from "@/lib/organization-position-client";
+import { titular, type OrganizationPosition, organizationPositions as fallbackPositions, processRelationshipLabels, type ProcessRelationship } from "@/lib/organization-data";
 import { normalizePositionName } from "@/lib/organization-position-data";
 import { isAdministrator, type ActiveSession } from "@/lib/session-data";
 import { createClient } from "@/lib/supabase/client";
@@ -34,7 +36,7 @@ export function OrganizationModule({ session, demoMode = false }: { session: Act
     try {
       const supabase = createClient();
       const [loaded, sourceResult] = await Promise.all([
-        loadOrganizationPositions(),
+        loadOrganizationPositions(!demoMode),
         supabase.from("file_objects").select("process_id").eq("resource_type", "process_organization_chart"),
       ]);
       setUpdated(loaded.length > 0 && !sourceResult.error);
@@ -48,12 +50,15 @@ export function OrganizationModule({ session, demoMode = false }: { session: Act
     } finally { setLoading(false); }
   }, [demoMode]);
 
-  useEffect(() => { void Promise.resolve().then(loadPositions); }, [loadPositions]);
+  useEffect(() => {
+    void Promise.resolve().then(loadPositions);
+    return onDirectoryChange(loadPositions);
+  }, [loadPositions]);
 
   const availableLevels = useMemo(() => [...new Set(positions.map((position) => position.level))].sort((a, b) => a - b), [positions]);
   const filtered = useMemo(() => {
     const normalized = query.trim().toLocaleLowerCase("es");
-    return positions.filter((position) => (!normalized || [position.id, position.name, position.branch].some((value) => value.toLocaleLowerCase("es").includes(normalized))) && (level === "all" || position.level === Number(level)));
+    return positions.filter((position) => (!normalized || [position.id, position.name, position.branch, titular(position)].some((value) => value.toLocaleLowerCase("es").includes(normalized))) && (level === "all" || position.level === Number(level)));
   }, [level, positions, query]);
   const selected = positions.find((position) => position.id === selectedId) ?? positions[0];
   const parent = positions.find((position) => position.id === selected?.parentId);
@@ -85,7 +90,7 @@ export function OrganizationModule({ session, demoMode = false }: { session: Act
       }
       setEditorMode(null);
       await loadPositions();
-      window.dispatchEvent(new Event(positionsChangedEvent));
+      notifyPositionsChanged();
     } catch (error) {
       setFeedback(displayNotice(error instanceof Error ? error.message : "", "No fue posible guardar el puesto."));
     } finally { setSaving(false); }
@@ -101,7 +106,7 @@ export function OrganizationModule({ session, demoMode = false }: { session: Act
       setSelectedId(selected.parentId ?? "PU-01");
       setFeedback("Puesto eliminado del organigrama.");
       await loadPositions();
-      window.dispatchEvent(new Event(positionsChangedEvent));
+      notifyPositionsChanged();
     } catch (error) {
       setFeedback(displayNotice(error instanceof Error ? error.message : "", "No fue posible eliminar el puesto."));
     } finally { setSaving(false); }
@@ -114,8 +119,8 @@ export function OrganizationModule({ session, demoMode = false }: { session: Act
     {feedback ? <div className="organization-feedback" role="status">{feedback}</div> : null}
     <section className="organization-workspace">
       <div className="organization-view-toolbar"><div className="organization-view-switch" aria-label="Cambiar vista"><button className={view === "chart" ? "active" : ""} onClick={() => setView("chart")} type="button"><Network size={14} /> Organigrama</button><button className={view === "list" ? "active" : ""} onClick={() => setView("list")} type="button"><Users size={14} /> Lista</button></div><label className="panel-search"><Search size={16} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Buscar puesto" /></label><select aria-label="Filtrar por nivel jerárquico" value={level} onChange={(event) => setLevel(event.target.value)}><option value="all">Todos los niveles</option>{availableLevels.map((item) => <option key={item} value={item}>Nivel {item}</option>)}</select></div>
-      {view === "chart" ? <div className="organization-chart-scroll"><div className="organization-chart" aria-label="Organigrama interactivo">{availableLevels.map((currentLevel) => { const items = filtered.filter((position) => position.level === currentLevel); return items.length ? <div className="organization-chart-level" key={currentLevel}><div className="organization-chart-level-label">Nivel {currentLevel}</div><div className="organization-chart-nodes">{items.map((position) => <button className={`organization-node ${currentLevel <= 4 ? `organization-node-${currentLevel}` : "organization-node-deep"} ${selected?.id === position.id ? "selected" : ""}`} key={position.id} onClick={() => setSelectedId(position.id)} type="button"><span>{position.id}</span><strong>{position.name}</strong><small>{position.branch}</small></button>)}</div></div> : null; })}</div></div> : <div className="organization-list organization-list-wide">{filtered.map((position) => <button className={`organization-row ${position.id === selected?.id ? "organization-row-selected" : ""}`} key={position.id} type="button" onClick={() => setSelectedId(position.id)}><span className="organization-level">N{position.level}</span><span className="organization-row-copy"><strong>{position.name}</strong><small>{position.branch} · {position.id}</small></span><span className="organization-link-count">{position.processLinks.length}</span><ChevronRight size={15} /></button>)}</div>}
-      {selected ? <div className="organization-live-detail"><header><span className="detail-eyebrow"><UserRound size={14} /> {selected.id}</span>{canManage ? <div className="organization-detail-actions">{selected.level >= 4 ? <button className="button button-primary" type="button" onClick={() => setEditorMode("create")}><Plus size={14} /> Agregar puesto debajo</button> : null}<button className="button button-secondary" type="button" onClick={() => setEditorMode("edit")}><Pencil size={14} /> Editar</button><button className="button button-danger" disabled={saving} type="button" onClick={() => void deleteSelected()}><Trash2 size={14} /> Eliminar</button></div> : null}<h3>{selected.name}</h3><div className="detail-status-row"><span className="status-badge status-open">Nivel {selected.level}</span><span className="scope-badge">{selected.branch}</span></div></header><div className="organization-facts"><div><small>Reporta a</small><strong>{parent?.name ?? "Máxima autoridad"}</strong></div><div><small>Reportes directos</small><strong>{reports.length}</strong></div><div><small>Procesos vinculados</small><strong>{selected.processLinks.length}</strong></div></div><div className="organization-live-columns"><section className="organization-section"><div className="section-title-row"><h4>Permisos desde procesos</h4><span className="count-badge">{selected.processLinks.length}</span></div>{selected.processLinks.length ? <div className="position-process-list">{selected.processLinks.map((link) => { const process = processCatalog.find((item) => item.id === link.processId); return <div key={`${link.processId}-${link.relationship}`}><span><strong>{link.processId}</strong><small>{process?.name ?? "Proceso por confirmar"}</small></span><span className={`relationship-badge relationship-${link.relationship}`}>{processRelationshipLabels[link.relationship]}</span></div>; })}</div> : <div className="organization-gap"><ShieldCheck size={18} /><span><strong>Sin proceso directo</strong><small>Este puesto requiere asignación para derivar permisos.</small></span></div>}</section><section className="organization-section"><div className="section-title-row"><h4>Reportes directos</h4><span className="count-badge">{reports.length}</span></div><div className="direct-reports-list">{reports.length ? reports.map((report) => <button key={report.id} type="button" onClick={() => setSelectedId(report.id)}><span className="organization-level">N{report.level}</span><span><strong>{report.name}</strong><small>{report.id}</small></span><ChevronRight size={15} /></button>) : <p className="organization-empty-copy">Este puesto no tiene reportes directos.</p>}</div></section></div></div> : null}
+      {view === "chart" ? <div className="organization-chart-scroll"><div className="organization-chart" aria-label="Organigrama interactivo">{availableLevels.map((currentLevel) => { const items = filtered.filter((position) => position.level === currentLevel); return items.length ? <div className="organization-chart-level" key={currentLevel}><div className="organization-chart-level-label">Nivel {currentLevel}</div><div className="organization-chart-nodes">{items.map((position) => <button className={`organization-node ${currentLevel <= 4 ? `organization-node-${currentLevel}` : "organization-node-deep"} ${selected?.id === position.id ? "selected" : ""}`} key={position.id} onClick={() => setSelectedId(position.id)} type="button"><span>{position.id}</span><strong>{position.name}</strong>{position.holders && <span className="position-holder">{titular(position)}</span>}<small>{position.branch}</small></button>)}</div></div> : null; })}</div></div> : <div className="organization-list organization-list-wide">{filtered.map((position) => <button className={`organization-row ${position.id === selected?.id ? "organization-row-selected" : ""}`} key={position.id} type="button" onClick={() => setSelectedId(position.id)}><span className="organization-level">N{position.level}</span><span className="organization-row-copy"><strong>{position.name}</strong>{position.holders && <span className="position-holder">{titular(position)}</span>}<small>{position.branch} · {position.id}</small></span><span className="organization-link-count">{position.processLinks.length}</span><ChevronRight size={15} /></button>)}</div>}
+      {selected ? <div className="organization-live-detail"><header><span className="detail-eyebrow"><UserRound size={14} /> {selected.id}</span>{canManage ? <div className="organization-detail-actions">{selected.level >= 4 ? <button className="button button-primary" type="button" onClick={() => setEditorMode("create")}><Plus size={14} /> Agregar puesto debajo</button> : null}<button className="button button-secondary" type="button" onClick={() => setEditorMode("edit")}><Pencil size={14} /> Editar</button><button className="button button-danger" disabled={saving} type="button" onClick={() => void deleteSelected()}><Trash2 size={14} /> Eliminar</button></div> : null}<h3>{selected.name}</h3>{selected.holders && <p className="position-holder">{titular(selected)}</p>}<div className="detail-status-row"><span className="status-badge status-open">Nivel {selected.level}</span><span className="scope-badge">{selected.branch}</span></div></header><div className="organization-facts"><div><small>Reporta a</small><strong>{parent?.name ?? "Máxima autoridad"}</strong></div><div><small>Reportes directos</small><strong>{reports.length}</strong></div><div><small>Procesos vinculados</small><strong>{selected.processLinks.length}</strong></div></div><div className="organization-live-columns"><section className="organization-section"><div className="section-title-row"><h4>Permisos desde procesos</h4><span className="count-badge">{selected.processLinks.length}</span></div>{selected.processLinks.length ? <div className="position-process-list">{selected.processLinks.map((link) => { const process = processCatalog.find((item) => item.id === link.processId); return <div key={`${link.processId}-${link.relationship}`}><span><strong>{link.processId}</strong><small>{link.processName ?? process?.name ?? "Proceso por confirmar"}</small></span><span className={`relationship-badge relationship-${link.relationship}`}>{processRelationshipLabels[link.relationship]}</span></div>; })}</div> : <div className="organization-gap"><ShieldCheck size={18} /><span><strong>Sin proceso directo</strong><small>Este puesto requiere asignación para derivar permisos.</small></span></div>}</section><section className="organization-section"><div className="section-title-row"><h4>Reportes directos</h4><span className="count-badge">{reports.length}</span></div><div className="direct-reports-list">{reports.length ? reports.map((report) => <button key={report.id} type="button" onClick={() => setSelectedId(report.id)}><span className="organization-level">N{report.level}</span><span><strong>{report.name}</strong>{report.holders && <span className="position-holder">{titular(report)}</span>}<small>{report.id}</small></span><ChevronRight size={15} /></button>) : <p className="organization-empty-copy">Este puesto no tiene reportes directos.</p>}</div></section></div></div> : null}
     </section>
     {editorMode ? <PositionEditor mode={editorMode} selected={selected} positions={positions} saving={saving} onClose={() => setEditorMode(null)} onSave={savePosition} /> : null}
   </>;

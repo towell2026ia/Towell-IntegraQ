@@ -18,9 +18,11 @@ type DrawioMessage = {
 };
 
 export function MetroMapEditor({
+  selected,
   onClose,
   onSaved,
 }: {
+  selected: {id: string; name: string; owner?: string};
   onClose: () => void;
   onSaved: (savedAt: string) => void;
 }) {
@@ -193,6 +195,7 @@ export function MetroMapEditor({
             </small>
           </div>
         </div>
+        <div className="position-holder">{selected.id} · {selected.name} · Responsable · {selected.owner || "Por asignar"}</div>
         <div className="metromap-editor-actions">
           <button className="icon-button" type="button" title="Descargar copia editable" onClick={downloadCurrentCopy}>
             <Download size={18} />

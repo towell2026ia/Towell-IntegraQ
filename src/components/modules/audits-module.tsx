@@ -1,15 +1,18 @@
 "use client";
 
+import "./audit-program.css";
+
 import {
   AlertTriangle,
   ArrowLeft,
   CalendarRange,
   CalendarDays,
   Check,
-  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Clock3,
+  Download,
+  Printer,
   FileText,
   History,
   Paperclip,
@@ -19,10 +22,19 @@ import {
   X,
 } from "lucide-react";
 import { useIntake } from "@/lib/module-intake";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import {
   auditDateLabel,
+  auditPerson,
+  auditsForYear,
+  auditProgramBook,
+  auditTeam,
+  validateTeam,
+  withAuditTeam,
+  type AuditAccount,
+  type AuditPerson,
+  type AuditProgram,
   auditOccupiesDate,
   auditOriginLabels,
   auditPeriodOptions,
@@ -42,6 +54,7 @@ import {
   type AuditOccurrence,
   type AuditStatus,
 } from "@/lib/audit-data";
+import { useLiveDirectory } from "@/lib/organization-position-client";
 import { processCatalog } from "@/lib/configuration-data";
 import { canPerformModuleAction } from "@/lib/module-permissions";
 import { isAdministrator, isDemoSession, type ActiveSession } from "@/lib/session-data";
@@ -56,14 +69,6 @@ const demoCustomers = [
   { id: "costco", name: "Costco" },
   { id: "amazon", name: "Amazon" },
   { id: "liverpool", name: "Liverpool" },
-];
-
-const auditUsers = [
-  { id: "team-quality", name: "Coordinación de Calidad" },
-  { id: "team-production", name: "Responsable de Producción" },
-  { id: "team-hr", name: "Responsable de Recursos Humanos" },
-  { id: "team-maintenance", name: "Responsable de Mantenimiento" },
-  { id: "team-safety", name: "Responsable de Seguridad" },
 ];
 
 export function AuditsModule({
@@ -87,6 +92,12 @@ export function AuditsModule({
     ...local.filter(item=>!intake.items.some(row=>row.id===item.id)).map(item=>item.status==="draft"?{...item,code:""}:item)
   ],[local,intake.items,session.name]);
   const [view, setView] = useState<AuditView>("calendar");
+  const [yearDirty,setYearDirty] = useState(false);
+  function leaveYear() {
+    if (yearDirty && !window.confirm("Hay cambios sin guardar en el programa anual. ¿Descartarlos?")) return false;
+    setYearDirty(false);
+    return true;
+  }
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<AuditStatus | "all">("all");
   const [created, setCreated] = useState<AuditOccurrence | null>(null);
@@ -107,6 +118,7 @@ export function AuditsModule({
   }, [occurrences, query, statusFilter]);
 
   const beginCreate = () => {
+    if (!leaveYear()) return;
     setEditing(undefined);
     setCaptureId(crypto.randomUUID());
     setCreated(null);
@@ -124,14 +136,14 @@ export function AuditsModule({
     const revision=intake.items.find(row=>row.id===captureId)?.revision??0;
     const saved=remote?await intake.send(captureId,revision,confirmed?"register":"save",draft):null;
     if(remote && !saved)return;
-    const occurrence={...createAuditOccurrence(draft,local,session.name,confirmed,new Date(),saved?.code??undefined),id:captureId};
+    const occurrence={...createAuditOccurrence(saved?.payload ?? draft,local,session.name,confirmed,new Date(),saved?.code??undefined),id:captureId};
     const remaining=local.filter(row=>row.id!==captureId);
     onOccurrencesChange(remote?remaining:[occurrence,...remaining]);
     setCreated(occurrence);
     setView(confirmed ? "success" : "registry");
   };
 
-  if (view === "create") {
+  if (view === "create" && canCreate) {
     return <AuditCreateForm initial={editing} busy={intake.busy} error={intake.error} customers={customerOptions} existing={occurrences.filter(a=>a.id!==captureId)} onCancel={() => setView("calendar")} onSave={save} session={session} />;
   }
 
@@ -174,7 +186,7 @@ export function AuditsModule({
           <div>
             <div className="audit-view-switch" aria-label="Vista de auditorías">
               <button aria-pressed={view === "calendar"} className={view === "calendar" ? "active" : ""} type="button" onClick={() => setView("calendar")}><CalendarDays size={15} /> Calendario</button>
-              <button aria-pressed={view === "registry"} className={view === "registry" ? "active" : ""} type="button" onClick={() => setView("registry")}><FileText size={15} /> Registro</button>
+              <button aria-pressed={view === "registry"} className={view === "registry" ? "active" : ""} type="button" onClick={() => { if (leaveYear()) setView("registry"); }}><FileText size={15} /> Registro</button>
             </div>
             <p>{view === "calendar" ? "Las franjas muestran la duración real de cada ventana." : "El histórico permanece intacto; cada revisión genera un folio nuevo."}</p>
           </div>
@@ -190,14 +202,125 @@ export function AuditsModule({
           <AuditCalendar
             audits={filtered}
             month={calendarMonth}
-            onMonthChange={setCalendarMonth}
+            onMonthChange={month => { if (month.year === calendarMonth.year || leaveYear()) setCalendarMonth(month); }}
             onSelect={setSelectedAudit}
             selected={selectedAudit}
           />
         ) : <AuditRegistry audits={filtered} canEdit={canCreate} onRemove={isAdministrator(session) ? remove : undefined} onEdit={audit=>{setEditing(audit);setCaptureId(audit.id);setView("create");}} />}
       </section>
+      {view === "calendar" && !isDemoSession(session) && calendarMonth.year >= 2020 && calendarMonth.year <= 2200 &&
+        <AuditYearPanel key={calendarMonth.year} year={calendarMonth.year} audits={occurrences} session={session} onDirty={setYearDirty} />}
     </div>
   );
+}
+
+function AuditYearPanel({ year, audits, session, onDirty }: {
+  year: number; audits: AuditOccurrence[]; session: ActiveSession; onDirty: (flag:boolean) => void;
+}) {
+  const [program,setProgram] = useState<AuditProgram>();
+  const [notice,setNotice] = useState("");
+  const [busy,setBusy] = useState(false);
+  const [dirty,setDirty] = useState(false);
+  const canEdit = canPerformModuleAction(session,"audits","manage");
+  const canExport = canPerformModuleAction(session,"audits","export") || canEdit;
+  const url = "/api/audits/program?year=" + year;
+  const rows = auditsForYear(audits,year);
+  useEffect(() => {
+    const controller = new AbortController();
+    async function load() {
+      try {
+        const res = await fetch(url,{cache:"no-store",signal:controller.signal});
+        const data = await res.json();
+        if (!res.ok || data.year !== year) throw Error();
+        if (!controller.signal.aborted) setProgram(data);
+      } catch {
+        if (!controller.signal.aborted) setNotice("No se pudo consultar el programa anual.");
+      }
+    }
+    void load();
+    return () => controller.abort();
+  }, [url,year]);
+
+  function change(value: AuditProgram) {
+    setProgram(value);
+    setDirty(true);
+    onDirty(true);
+    setNotice("Cambios pendientes de guardar");
+  }
+
+  async function save() {
+    if (!program || busy) return;
+    setBusy(true);
+    setNotice("Guardando…");
+    try {
+      const response = await fetch(url,{method:"PUT",headers:{"Content-Type":"application/json"},
+        body:JSON.stringify(program), signal:AbortSignal.timeout(30000)});
+      const saved = await response.json();
+      if (!response.ok || saved.year !== year || saved.revision !== program.revision + 1) {
+        setNotice(saved.error || "No se pudo confirmar el guardado.");
+        return;
+      }
+      setProgram(saved);
+      setDirty(false);
+      onDirty(false);
+      setNotice("Programa guardado.");
+    } catch {
+      setNotice("No se pudo confirmar el guardado. Tus cambios siguen aquí.");
+    } finally { setBusy(false); }
+  }
+
+  async function exportProgram() {
+    if (!program || !canExport) return;
+    try {
+      const { utils, writeFile } = await import("xlsx");
+      const book = auditProgramBook(utils,program,audits);
+      writeFile(book,"Programa-auditorias-" + year + ".xlsx");
+    } catch { setNotice("No se pudo exportar el programa."); }
+  }
+
+  const editable = canEdit && !busy;
+  return <section className="audit-form-section audit-annual">
+    <header>
+      <div><h3>Programa de auditorías {year}</h3><p>Riesgos, oportunidades y recursos del año seleccionado.</p></div>
+      {canExport && program && <div className="module-heading-actions">
+        <button className="button button-secondary" type="button" disabled={dirty || busy} onClick={() => window.print()}><Printer size={15} /> Imprimir</button>
+        <button className="button button-secondary" type="button" disabled={dirty || busy} onClick={() => void exportProgram()}><Download size={15} /> Exportar Excel</button>
+      </div>}
+    </header>
+    <div className="audit-form-grid">
+      {program && <>
+        <div className="audit-annual-print" aria-label="Auditorías del programa">
+          {rows.map(a => <p key={a.id}><strong>{a.code} · {a.title}</strong> · {auditDateLabel(a)} · {a.processIds.join(", ")} · {a.standards.join(", ")} · {a.responsibleName} {a.participantNames.join(", ")}</p>)}
+        </div>
+        <div className="wide audit-table-wrap"><table className="audit-table">
+          <thead><tr><th>Riesgos / oportunidades</th><th>Acciones para mitigar el riesgo o aprovechar la oportunidad</th>
+            {canEdit && <th aria-label="Quitar fila" />}</tr></thead>
+          <tbody>{program.risks.map((row,index) => <tr key={index}>
+            {(["risk","action"] as const).map(key => <td key={key}>
+              {canEdit && <div className="audit-field"><textarea rows={2} disabled={busy} maxLength={10000}
+                aria-label={(key === "risk" ? "Riesgo u oportunidad " : "Acción ") + (index+1)}
+                value={row[key]} onChange={event => change({...program, risks:program.risks.map((r,i) =>
+                  i === index ? {...r,[key]:event.target.value} : r)})} /></div>}
+              <span className={canEdit ? "audit-annual-print" : ""}>{row[key]}</span>
+            </td>)}
+            {canEdit && <td><button className="icon-button" type="button" disabled={busy} aria-label={"Quitar fila " + (index+1)}
+              onClick={() => change({...program,risks:program.risks.filter((_,i) => i !== index)})}><X size={15} /></button></td>}
+          </tr>)}</tbody>
+        </table></div>
+        {canEdit && <div className="wide"><button type="button" className="button button-secondary"
+          disabled={!editable || program.risks.length >= 200}
+          onClick={() => change({...program,risks:[...program.risks,{risk:"",action:""}]})}><Plus size={15} /> Agregar fila</button></div>}
+        <Field label="Recursos para lograr el cumplimiento del programa" wide>
+          {canEdit && <textarea disabled={busy} rows={3} maxLength={20000} value={program.resources}
+            onChange={e => change({...program,resources:e.target.value})} />}
+          <span className={canEdit ? "audit-annual-print" : ""}>{program.resources}</span>
+        </Field>
+        {canEdit && <div><button type="button" className="button button-primary" disabled={!dirty || busy}
+          onClick={() => void save()}>Guardar programa</button></div>}
+      </>}
+      {(notice || !program) && <small role="status">{notice || "Consultando programa…"}</small>}
+    </div>
+  </section>;
 }
 
 function AuditRegistry({ audits,canEdit,onEdit,onRemove }: { audits: AuditOccurrence[];canEdit:boolean;onEdit:(audit:AuditOccurrence)=>void;onRemove?:(audit:AuditOccurrence)=>void }) {
@@ -212,7 +335,7 @@ function AuditRegistry({ audits,canEdit,onEdit,onRemove }: { audits: AuditOccurr
               <td><strong>{audit.auditType ? auditTypeLabels[audit.auditType] : "Por definir"}</strong><small>{audit.origin ? auditOriginLabels[audit.origin] : "Origen pendiente"}</small></td>
               <td><strong>{audit.customerName || audit.organizationName || (audit.entityKind === "internal" ? "Interna" : "Por definir")}</strong><small>{audit.contactName || "Sin contacto externo"}</small></td>
               <td><strong>{auditDateLabel(audit)}</strong><small>{audit.scheduleType === "window" ? "Ventana de auditoría" : audit.scheduleType === "periodic" ? "Auditoría periódica" : audit.scheduleType === "pending" ? "Fecha pendiente" : "Fecha confirmada"}</small></td>
-              <td><strong>{audit.responsibleName || "Por asignar"}</strong><small>{audit.participantNames.length} participantes</small></td>
+              <td><strong>{audit.responsibleName || "Por asignar"}</strong><small>{audit.participantNames.join(" · ") || "Sin participantes"}</small></td>
               <td><span className={`audit-status audit-status-${audit.status}`}>{auditStatusLabels[audit.status]}</span>{canEdit && audit.status==="draft" && <><button type="button" className="button button-secondary" onClick={()=>onEdit(audit)}>Editar</button>{onRemove && <button type="button" className="button button-secondary" onClick={()=>onRemove(audit)}>Eliminar</button>}</>}</td>
             </tr>
           ))}
@@ -335,6 +458,8 @@ function AuditCalendarDetail({ audit, onClose }: { audit: AuditOccurrence; onClo
       <dl>
         <div><dt>Entidad</dt><dd>{audit.customerName || audit.organizationName || (audit.entityKind === "internal" ? "Interna" : "Por definir")}</dd></div>
         <div><dt>Responsable</dt><dd>{audit.responsibleName || "Por asignar"}</dd></div>
+        {!!audit.participantNames.length && <div><dt>Participantes</dt><dd>{audit.participantNames.join(" · ")}</dd></div>}
+        <div><dt>Procesos</dt><dd>{audit.processIds.join(", ")}</dd></div>
       </dl>
       <span className={`audit-status audit-status-${audit.status}`}>{auditStatusLabels[audit.status]}</span>
     </section>
@@ -380,6 +505,55 @@ function getCalendarCells(year: number, month: number) {
   });
 }
 
+type AuditDirectory = {
+  users: AuditAccount[];
+  processes: Array<{ id: string; name: string; level: string; parentId?: string }>;
+};
+
+function AuditPersonFields({ label, person, accounts, error, onChange, onRemove }: {
+  label: string;
+  person: AuditPerson;
+  accounts: AuditAccount[];
+  error?: string;
+  onChange: (person: AuditPerson) => void;
+  onRemove?: () => void;
+}) {
+  const manual = person.mode === "manual";
+  const account = accounts.find(a => a.id === person.userId);
+  const stale = !manual && !!person.userId && (!account || account.position !== person.position ||
+    account.name !== person.name || account.organization !== person.organization);
+  return <fieldset className="wide audit-person">
+    <legend className="audit-label">{label}</legend>
+    <div className="audit-pill-options">
+      <button type="button" aria-pressed={!manual} className={!manual ? "selected" : ""}
+        onClick={() => { if (manual) onChange({...auditPerson(), role:person.role}); }}>Usuario existente</button>
+      <button type="button" aria-pressed={manual} className={manual ? "selected" : ""}
+        onClick={() => { if (!manual) onChange({...auditPerson(),mode:"manual",role:person.role}); }}>Captura libre</button>
+      {onRemove && <button type="button" aria-label={"Quitar " + label} onClick={onRemove}><X size={14} /> Quitar</button>}
+    </div>
+    <div className="audit-form-grid">
+      {manual ? <Field label="Nombre completo *"><input maxLength={500} value={person.name}
+        onChange={e => onChange({...person,name:e.target.value})} /></Field>
+        : <Field label="Usuario *"><select value={stale ? "" : person.userId} onChange={e => {
+          const chosen = accounts.find(a => a.id === e.target.value);
+          onChange({...auditPerson(chosen),role:person.role});
+        }}>
+          <option value="">{stale ? person.name + " · revisar selección" : "Seleccionar usuario"}</option>
+          {accounts.map(user => <option key={user.id} value={user.id}>{user.name}{user.position && " · " + user.position}</option>)}
+        </select>{person.name && <small>{person.name}</small>}</Field>}
+      <Field label="Puesto o cargo"><input maxLength={500} value={person.position} readOnly={!manual}
+        onChange={e => onChange({...person,position:e.target.value})} /></Field>
+      <Field label="Responsabilidad o función"><input maxLength={500} value={person.role}
+        onChange={e => onChange({...person,role:e.target.value})} /></Field>
+      <Field label="Organización"><input maxLength={500} value={person.organization} readOnly={!manual}
+        onChange={e => onChange({...person,organization:e.target.value})} /></Field>
+      <Field label="Correo electrónico (opcional)"><input type="email" maxLength={254} value={person.email}
+        onChange={e => onChange({...person,email:e.target.value})} /></Field>
+    </div>
+    {error && <FieldError text={error} />}
+  </fieldset>;
+}
+
 function AuditCreateForm({
   initial,busy,error,
   customers,
@@ -400,7 +574,18 @@ function AuditCreateForm({
   const [duplicates, setDuplicates] = useState<AuditOccurrence[]>([]);
   const [showDuplicates, setShowDuplicates] = useState(false);
   const [activeSection, setActiveSection] = useState("identity");
-  const allUsers = useMemo(() => [{ id: session.userId, name: session.name }, ...auditUsers.filter((user) => user.name !== session.name)], [session]);
+  const demo = isDemoSession(session);
+  const directory = useLiveDirectory<AuditDirectory>(demo ? "" : "/api/audits/program?directory=1", {
+    users: demo ? [{ id:session.userId, name:session.name, position:session.position, organization:session.company }] : [],
+    processes: demo ? processCatalog : [],
+  });
+  const { users, processes } = directory.data;
+  const { responsible, participants } = auditTeam(draft);
+  const changeTeam = (person: AuditPerson, team: AuditPerson[]) => {
+    setDraft(withAuditTeam(draft,person,team));
+    setErrors(current => Object.fromEntries(Object.entries(current).filter(([key]) =>
+      key !== "responsibleUserId" && !key.startsWith("participant"))));
+  };
 
   const update = <K extends keyof AuditDraft>(key: K, value: AuditDraft[K]) => {
     const next = normalizeAuditRules({ ...draft, [key]: value });
@@ -408,19 +593,19 @@ function AuditCreateForm({
     if (errors[key]) setErrors((current) => { const copy = { ...current }; delete copy[key]; return copy; });
   };
 
-  const toggle = (key: "processIds" | "standards" | "participantIds", value: string) => {
+  const toggle = (key: "processIds" | "standards", value: string) => {
     const current = draft[key];
-    const selected = current.includes(value) ? current.filter((item) => item !== value) : [...current, value];
-    if (key === "participantIds") {
-      const names = selected.map((id) => allUsers.find((user) => user.id === id)?.name).filter((name): name is string => Boolean(name));
-      setDraft({ ...draft, participantIds: selected, participantNames: names });
-    } else update(key, selected);
+    update(key, current.includes(value) ? current.filter(item => item !== value) : [...current, value]);
   };
 
-  const saveDraft = () => onSave(draft, false);
+  const saveDraft = () => {
+    const validation = validateTeam(draft, false, users);
+    setErrors(validation);
+    if (!Object.keys(validation).length) onSave(draft,false);
+  };
   const confirm = (ignoreDuplicates = false) => {
     const normalized = normalizeAuditRules(draft);
-    const validation = validateAuditDraft(normalized, true);
+    const validation = {...validateAuditDraft(normalized,true), ...validateTeam(normalized,true,users)};
     setDraft(normalized);
     setErrors(validation);
     if (Object.keys(validation).length) {
@@ -518,7 +703,13 @@ function AuditCreateForm({
           <AuditSection id="scope" number="03" title="Alcance, procesos y requisitos" subtitle="Relaciona la ocurrencia con el mapa de procesos y el marco aplicable.">
             <Field label="Alcance de auditoría *" error={errors.scope} wide><textarea rows={4} value={draft.scope} onChange={(event) => update("scope", event.target.value)} placeholder="Describe sedes, procesos, productos y límites de la revisión" /></Field>
             <div className="audit-field wide"><span className="audit-label">Procesos involucrados *</span><div className="audit-check-grid">
-              {processCatalog.filter((process) => process.level === "process").map((process) => <CheckboxChip key={process.id} checked={draft.processIds.includes(process.id)} label={process.name} onClick={() => toggle("processIds", process.id)} />)}
+              {processes.map(process => <CheckboxChip key={process.id} checked={draft.processIds.includes(process.id)}
+                label={process.id + " · " + process.name + (process.parentId ? " (" + process.parentId + ")" : "")}
+                onClick={() => toggle("processIds",process.id)} />)}
+              {!directory.pending && draft.processIds.filter(id => !processes.some(p => p.id === id)).map(id =>
+                <CheckboxChip key={id} checked label={id + " · asociado previamente"} onClick={() => toggle("processIds",id)} />)}
+              {directory.pending && <span>Consultando procesos…</span>}
+              {directory.error && <p role="alert">{directory.error}</p>}
             </div>{errors.processIds ? <FieldError text={errors.processIds} /> : null}</div>
             <div className="audit-field wide"><span className="audit-label">Norma, estándar o requisito *</span><div className="audit-check-grid standards">
               {auditStandardOptions.map((standard) => <CheckboxChip key={standard} checked={draft.standards.includes(standard)} label={standard} onClick={() => toggle("standards", standard)} />)}
@@ -566,11 +757,19 @@ function AuditCreateForm({
             </div>{draft.origin === "notice" ? <p className="audit-rule-note"><ShieldCheck size={15} /> La recurrencia automática está desactivada para auditorías por aviso.</p> : null}</div> : null}
           </AuditSection>
 
-          <AuditSection id="team" number="05" title="Responsable y participantes" subtitle="Los usuarios asignados recibirán las notificaciones iniciales.">
-            <Field label="Responsable de auditoría *" error={errors.responsibleUserId} wide><select value={draft.responsibleUserId} onChange={(event) => { const user = allUsers.find((item) => item.id === event.target.value); setDraft({ ...draft, responsibleUserId: event.target.value, responsibleName: user?.name ?? "" }); }}><option value="">Seleccionar responsable</option>{allUsers.map((user) => <option key={user.id} value={user.id}>{user.name}</option>)}</select></Field>
-            <div className="audit-field wide"><span className="audit-label">Participantes</span><div className="audit-team-grid">
-              {allUsers.map((user) => <button className={draft.participantIds.includes(user.id) ? "selected" : ""} key={user.id} type="button" onClick={() => toggle("participantIds", user.id)}><span className="audit-avatar">{user.name.split(/\s+/).slice(0, 2).map((part) => part[0]).join("")}</span><span><strong>{user.name}</strong><small>{user.id === session.userId ? session.position : "Participante interno"}</small></span>{draft.participantIds.includes(user.id) ? <CheckCircle2 size={17} /> : null}</button>)}
-            </div></div>
+          <AuditSection id="team" number="05" title="Responsable y participantes" subtitle="La captura libre no crea cuentas ni envía notificaciones.">
+            <AuditPersonFields label="Responsable de auditoría *" person={responsible} accounts={users}
+              error={errors.responsibleUserId} onChange={person => changeTeam(person,participants)} />
+            {participants.map((person,index) => <AuditPersonFields key={index} label={"Participante " + (index + 1)}
+              person={person} accounts={users} error={errors["participant"+index]}
+              onChange={value => changeTeam(responsible,participants.map((p,i) => i === index ? value : p))}
+              onRemove={() => changeTeam(responsible,participants.filter((_,i) => i !== index))} />)}
+            <div className="wide">
+              <button className="button button-secondary" type="button" disabled={participants.length >= 200}
+                onClick={() => changeTeam(responsible,[...participants,auditPerson()])}>
+                <Plus size={15} /> Agregar participante
+              </button>
+            </div>
           </AuditSection>
 
           <AuditSection id="documents" number="06" title="Documentación inicial" subtitle="Adjunta cartas, correos, agendas, protocolos o requisitos disponibles.">
@@ -581,7 +780,7 @@ function AuditCreateForm({
           {error && <p role="alert">{error}</p>}
           <div className="audit-form-footer">
             <button className="button button-secondary" type="button" onClick={onCancel}>Cancelar</button>
-            <div><button className="button button-secondary" type="button" disabled={busy} onClick={saveDraft}>Guardar borrador</button><button className="button button-primary" type="button" disabled={busy} onClick={() => confirm()}><ShieldCheck size={17} /> Crear auditoría</button></div>
+            <div><button className="button button-secondary" type="button" disabled={busy} onClick={saveDraft}>Guardar borrador</button><button className="button button-primary" type="button" disabled={busy || directory.pending || !!directory.error} onClick={() => confirm()}><ShieldCheck size={17} /> Crear auditoría</button></div>
           </div>
         </div>
       </div>

@@ -1,4 +1,6 @@
 import { NextResponse } from "next/server";
+import { canPerformModuleAction } from "@/lib/module-permissions";
+import { loadDirectory } from "@/lib/audits/directory";
 
 import { authorize } from "@/lib/access/authorize";
 import type { ProcessRelationship } from "@/lib/organization-data";
@@ -40,8 +42,19 @@ async function canImportProcess(actor: Actor, processId: string) {
   return !result.error && Boolean(result.data?.length);
 }
 
-export async function GET() {
+export async function GET(request: Request) {
   try {
+    const view = new URL(request.url).searchParams.get("view");
+    if (view === "processes" || view === "organization") {
+      const session = await getAuthenticatedSession();
+      if (!session?.authUserId || !session.organizationId || session.workspaceMode !== "production" ||
+          !["Administrador", "Usuario interno"].includes(session.userType) || !canPerformModuleAction(session,view,"view"))
+        return NextResponse.json({ error: "Acceso denegado." }, { status: 403 });
+      const actor = await getActor();
+      const canRead = actor?.id === session.authUserId && actor.organizationId === session.organizationId;
+      if (!canRead && view === "organization") return NextResponse.json({ error: "Acceso denegado." }, { status: 403 });
+      return NextResponse.json(await loadDirectory(session, view, canRead), { headers: { "Cache-Control": "private, no-store" } });
+    }
     const actor = await getActor();
     if (!actor) return NextResponse.json({ error: "Acceso interno requerido." }, { status: 403 });
     const admin = createAdminClient();

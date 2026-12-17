@@ -16,7 +16,7 @@ import {
   type ProcessOrganizationSource,
   uploadProcessOrganizationChart,
 } from "@/lib/organization-chart-storage";
-import type { OrganizationPosition } from "@/lib/organization-data";
+import { processRelationshipLabels, processTree, titular, type OrganizationPosition } from "@/lib/organization-data";
 import { normalizePositionName } from "@/lib/organization-position-data";
 import { createClient } from "@/lib/supabase/client";
 
@@ -29,6 +29,31 @@ type ReviewPosition = {
   parentRef: string;
   include: boolean;
 };
+
+// The document importer below may suggest parents for human review. A live
+// chart can only traverse parent IDs that have already been assigned.
+export function ProcessPositionTree({ processId, positions }: { processId: string; positions: OrganizationPosition[] }) {
+  const tree = processTree(positions,processId);
+  function branch(id: string): React.ReactNode {
+    const children = tree.get(id);
+    if (!children) return null;
+    return <ul>{children.map(node => (
+      <li key={node.id}>
+        <div className={`organization-node organization-node-${Math.min(4,node.level)}`}>
+          <span>{node.id}</span>
+          <strong>{node.name}</strong>
+          <span className="position-holder">{titular(node)}</span>
+          {node.processLinks.filter(link => link.processId === processId).map(link =>
+            <small key={link.relationship}>{processRelationshipLabels[link.relationship]}</small>)}
+        </div>
+        {branch(node.id)}
+      </li>
+    ))}</ul>;
+  }
+  return tree.has("")
+    ? <div className="organization-chart-scroll process-position-tree" aria-label="Organigrama del proceso">{branch("")}</div>
+    : <p>Sin puestos relacionados disponibles.</p>;
+}
 
 export function ProcessOrganizationChart({
   process,

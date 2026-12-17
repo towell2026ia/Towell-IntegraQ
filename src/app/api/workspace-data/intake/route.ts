@@ -1,9 +1,13 @@
 import { NextResponse } from "next/server";
 import {
+  auditTeam,
+  withAuditTeam,
+  validateTeam,
   normalizeAuditRules,
   validateAuditDraft,
   type AuditDraft,
 } from "@/lib/audit-data";
+import { loadDirectory } from "@/lib/audits/directory";
 import { canPerformModuleAction } from "@/lib/module-permissions";
 import { isAdministrator } from "@/lib/session-data";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -98,13 +102,24 @@ export async function POST(request: Request) {
       return denied();
     if (moduleId === "audits") {
       try {
-        const draft = normalizeAuditRules(payload as AuditDraft);
-        if (
-          Object.keys(validateAuditDraft(draft, command === "register"))
-            .length &&
-          command === "register"
-        )
-          return invalid();
+        const current = normalizeAuditRules(payload as AuditDraft);
+        if (!Array.isArray(current.participantIds) || !Array.isArray(current.participantNames) ||
+            !Array.isArray(current.standards) || !Array.isArray(current.attachments) ||
+            new Set(processes).size !== processes.length || processes.some(p => typeof p !== "string" || !p)) return invalid();
+        const { users, processes: directory } = await loadDirectory(session,"audits");
+        if (!users || !directory || processes.some(id => !directory.some(p => p.id === id))) return denied();
+        // Bind the snapshots to the actual profile, never to a name or a declared email.
+        const team = auditTeam(current);
+        const errors = validateTeam(current, command === "register", users);
+        const message = Object.values(errors)[0];
+        if (message) return NextResponse.json({error: message}, {status:400});
+        const snapshot = (p: typeof team.responsible) => ({
+          mode: p.mode, userId: p.userId, name: p.name, position: p.position,
+          role: p.role, organization: p.organization, email: p.email,
+        });
+        const draft = withAuditTeam(current,snapshot(team.responsible),team.participants.map(snapshot));
+        if (command === "register" && Object.keys(validateAuditDraft(draft,true)).length) return invalid();
+        Object.assign(payload, draft);
       } catch {
         return invalid();
       }
@@ -175,6 +190,8 @@ export async function POST(request: Request) {
       p_payload: payload,
     })
     .single();
+  if (moduleId === "audits" && error?.message?.includes("AUDIT_PROCESS_UNAVAILABLE"))
+    return NextResponse.json({error:"Un proceso dejó de estar disponible. Revisa la selección."}, {status:409});
   if (error || !data)
     return NextResponse.json(
       { error: "No se pudo guardar. Revisa si la captura ya cambió." },

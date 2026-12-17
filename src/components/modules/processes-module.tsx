@@ -1,5 +1,7 @@
 "use client";
 
+import "./audit-program.css";
+
 import {
   Building2,
   CircleDot,
@@ -15,12 +17,39 @@ import { useMemo, useState } from "react";
 
 import { MetroMapEditor } from "@/components/modules/metromap-editor";
 import { processCatalog } from "@/lib/configuration-data";
-import {
-  getPositionsForProcess,
-  processRelationshipLabels,
-} from "@/lib/organization-data";
+import { organizationPositions, type OrganizationPosition, type ProcessEntry } from "@/lib/organization-data";
+import { notifyPositionsChanged, useLiveDirectory } from "@/lib/organization-position-client";
+import { isAdministrator, isDemoSession, type ActiveSession } from "@/lib/session-data";
+import { canPerformModuleAction } from "@/lib/module-permissions";
+import { ProcessPositionTree } from "./process-organization-chart";
 
-export function ProcessesModule() {
+export function ProcessesModule({session}: {session: ActiveSession}) {
+  const demo = isDemoSession(session);
+  const { data, setData, pending, error } = useLiveDirectory<{processes:ProcessEntry[]; positions:OrganizationPosition[]}>(
+    demo ? "" : "/api/organization/positions?view=processes",
+    { processes: demo ? processCatalog.map(p => ({...p, included:true})) : [], positions: demo ? organizationPositions : [] },
+  );
+  const { processes, positions } = data;
+  const canManage = !demo && isAdministrator(session) && canPerformModuleAction(session,"processes","manage");
+  const [saving,setSaving] = useState(false);
+  const [notice,setNotice] = useState("");
+
+  async function include(id: string, included: boolean) {
+    if (!canManage || saving) return;
+    setSaving(true);
+    setNotice("");
+    try {
+      const response = await fetch("/api/processes/" + encodeURIComponent(id) + "/relations", {
+        method:"PATCH", headers:{"Content-Type":"application/json"}, body:JSON.stringify({included}),
+      });
+      const saved = await response.json();
+      if (!response.ok || saved.id !== id || saved.included !== included) throw Error();
+      notifyPositionsChanged();
+      setData(current => ({ ...current, processes:current.processes.map(p => p.id === id ? {...p,included} : p) }));
+    } catch {
+      setNotice("No se pudo confirmar el cambio. Actualiza el proceso antes de continuar.");
+    } finally { setSaving(false); }
+  }
   const [query, setQuery] = useState("");
   const [level, setLevel] = useState("all");
   const [selectedId, setSelectedId] = useState("P-01");
@@ -29,32 +58,33 @@ export function ProcessesModule() {
 
   const filtered = useMemo(() => {
     const normalized = query.trim().toLocaleLowerCase("es");
-    return processCatalog.filter((process) => {
+    return processes.filter((process) => {
       const matchesQuery =
         !normalized ||
-        [process.id, process.name, process.sourceLabel].some((value) =>
+        [process.id, process.name, process.sourceLabel, process.owner ?? ""].some((value) =>
           value.toLocaleLowerCase("es").includes(normalized),
         );
       const matchesLevel = level === "all" || process.level === level;
       return matchesQuery && matchesLevel;
     });
-  }, [level, query]);
+  }, [level, query, processes]);
 
   const selected =
-    processCatalog.find((process) => process.id === selectedId) ?? processCatalog[0];
+    processes.find((process) => process.id === selectedId) ?? processes[0];
+  if (!selected) return <p role="status">{error || (pending ? "Consultando procesos…" : "Sin procesos disponibles.")}</p>;
   const parent = selected.parentId
-    ? processCatalog.find((process) => process.id === selected.parentId)
+    ? processes.find((process) => process.id === selected.parentId)
     : undefined;
-  const children = processCatalog.filter(
+  const children = processes.filter(
     (process) => process.parentId === selected.id,
   );
-  const positionLinks = getPositionsForProcess(selected.id);
-  const processCount = processCatalog.filter((process) => process.level === "process").length;
-  const subprocessCount = processCatalog.length - processCount;
-  const hierarchyCount = processCatalog.filter((process) =>
-    processCatalog.some((candidate) => candidate.parentId === process.id),
+
+  const processCount = processes.filter((process) => process.level === "process").length;
+  const subprocessCount = processes.length - processCount;
+  const hierarchyCount = processes.filter((process) =>
+    processes.some((candidate) => candidate.parentId === process.id),
   ).length;
-  const draftCount = processCatalog.filter((process) => process.status === "Borrador").length;
+  const draftCount = processes.filter((process) => process.status === "Borrador").length;
 
   return (
     <>
@@ -98,7 +128,8 @@ export function ProcessesModule() {
         </a>
       </section>
 
-      <section className="configuration-layout">
+      {(notice || error) && <p role="alert" className="form-error">{notice || error}</p>}
+      <section className="configuration-layout process-directory">
         <div className="configuration-list-panel">
           <div className="configuration-toolbar">
             <label className="panel-search">
@@ -129,7 +160,7 @@ export function ProcessesModule() {
                 } ${process.level === "subprocess" ? "process-row-child" : ""}`}
                 key={process.id}
                 type="button"
-                onClick={() => setSelectedId(process.id)}
+                onClick={() => { setSelectedId(process.id); setNotice(""); }}
               >
                 <span className="process-row-icon">
                   {process.level === "subprocess" ? (
@@ -140,6 +171,7 @@ export function ProcessesModule() {
                 </span>
                 <span className="process-row-copy">
                   <strong>{process.name}</strong>
+                  {process.owner && <span className="position-holder">{process.owner}</span>}
                   <small>{process.id}{process.parentId ? ` · ${process.parentId}` : ""}</small>
                 </span>
                 <span className={`level-badge level-${process.level}`}>
@@ -158,7 +190,7 @@ export function ProcessesModule() {
             <h3>{selected.name}</h3>
             <div className="detail-status-row">
               <span className="status-badge status-open">{selected.status}</span>
-              <span className="scope-badge">{selected.scope}</span>
+              <span className="scope-badge">Alcance · {selected.scope}</span>
             </div>
           </div>
 
@@ -177,11 +209,11 @@ export function ProcessesModule() {
             </div>
             <div>
               <span><Building2 size={16} /></span>
-              <div><small>Área</small><strong>Por asignar</strong></div>
+              <div><small>Área</small><strong>{selected.area || "Por asignar"}</strong></div>
             </div>
             <div>
               <span><UserRound size={16} /></span>
-              <div><small>Responsable</small><strong>Por asignar</strong></div>
+              <div><small>Responsable</small><strong>{selected.owner || "Por asignar"}</strong></div>
             </div>
           </div>
 
@@ -190,27 +222,18 @@ export function ProcessesModule() {
               <h4>Nombre en Metro Map</h4>
             </div>
             <p>{selected.sourceLabel}</p>
+            <label className="process-audit-setting">
+              <input type="checkbox" checked={selected.included} disabled={!canManage || saving}
+                onChange={event => void include(selected.id,event.target.checked)} />
+              Incluir en el programa de auditorías
+            </label>
           </section>
 
           <section className="configuration-section">
             <div className="section-title-row">
-              <h4>Puestos relacionados</h4>
-              <span className="count-badge">{positionLinks.length}</span>
+              <h4>Organigrama del proceso</h4>
             </div>
-            {positionLinks.length > 0 ? (
-              <div className="process-position-list">
-                {positionLinks.map(({ position, relationship }) => (
-                  <div key={`${position.id}-${relationship}`}>
-                    <span><strong>{position.name}</strong><small>{position.id}</small></span>
-                    <span className={`relationship-badge relationship-${relationship}`}>
-                      {processRelationshipLabels[relationship]}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <p>Sin puesto relacionado; requiere validación organizacional.</p>
-            )}
+            <ProcessPositionTree processId={selected.id} positions={positions} />
           </section>
 
           {children.length > 0 ? (
@@ -243,6 +266,7 @@ export function ProcessesModule() {
 
       {editorOpen ? (
         <MetroMapEditor
+          selected={selected}
           onClose={() => setEditorOpen(false)}
           onSaved={setLastSavedAt}
         />

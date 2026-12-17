@@ -32,7 +32,7 @@ import {
   userTypeCatalog,
 } from "@/lib/configuration-data";
 import { organizationPositions as fallbackPositions, type OrganizationPosition } from "@/lib/organization-data";
-import { loadOrganizationPositions, positionsChangedEvent } from "@/lib/organization-position-client";
+import { loadOrganizationPositions, positionsChangedEvent, notifyPositionsChanged } from "@/lib/organization-position-client";
 import { useExternalCompanies } from "@/hooks/use-external-companies";
 import {
   saveExternalCompany,
@@ -173,6 +173,7 @@ export function AccessModule({session}:{session:ActiveSession}) {
     if (!response.ok || payload.ok !== true || !payload.userId || !payload.revision) {
       throw new Error(payload.error ?? "No fue posible confirmar el guardado del usuario.");
     }
+    notifyPositionsChanged();
     await loadAccounts(payload.userId, payload.revision);
     setActionNotice(
       payload.message ??

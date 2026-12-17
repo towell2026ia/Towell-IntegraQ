@@ -2,6 +2,7 @@ export type ProcessRelationship = "owner" | "approver" | "participant" | "suppor
 
 export type ProcessLink = {
   processId: string;
+  processName?: string;
   relationship: ProcessRelationship;
 };
 
@@ -12,7 +13,59 @@ export type OrganizationPosition = {
   parentId?: string;
   branch: string;
   processLinks: ProcessLink[];
+  holders?: string[];
 };
+
+export type ProcessEntry = {
+  id: string;
+  name: string;
+  level: "process" | "subprocess";
+  parentId?: string;
+  sourceLabel: string;
+  representation: string;
+  status: string;
+  scope: string;
+  area?: string;
+  owner?: string;
+  included: boolean;
+};
+
+export function processScope(value: string) {
+  const labels: Record<string, string> = { included: "Incluido", reference: "Solo referencia", integration: "Integración", excluded: "Excluido" };
+  return labels[value] ?? "Por definir";
+}
+
+export function titular(position: OrganizationPosition) {
+  return position.holders?.join(" · ") || (position.holders ? "Vacante" : "");
+}
+
+// Include only real ancestors. Different roots remain independent.
+export function processTree(positions: OrganizationPosition[], processId: string) {
+  const indexed = new Map(positions.map(position => [position.id, position]));
+  const included = new Set<string>();
+  const parents = new Map<string, string>();
+  for (const position of positions) {
+    if (!position.processLinks.some(link => link.processId === processId)) continue;
+    let current: OrganizationPosition | undefined = position;
+    const path = new Set<string>();
+    while (current && !path.has(current.id)) {
+      path.add(current.id);
+      included.add(current.id);
+      const parent: OrganizationPosition | undefined = current.parentId ? indexed.get(current.parentId) : undefined;
+      if (parent && !path.has(parent.id)) parents.set(current.id, parent.id);
+      else parents.delete(current.id);
+      current = parent;
+    }
+  }
+  const children = new Map<string, OrganizationPosition[]>();
+  for (const position of positions) {
+    if (!included.has(position.id)) continue;
+    const key = parents.get(position.id) ?? "";
+    if (!children.has(key)) children.set(key, []);
+    children.get(key)!.push(position);
+  }
+  return children;
+}
 
 export const processRelationshipLabels: Record<ProcessRelationship, string> = {
   owner: "Responsable",

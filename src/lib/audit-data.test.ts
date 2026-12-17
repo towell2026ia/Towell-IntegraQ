@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  auditPerson,
+  auditTeam,
+  auditsForYear,
+  auditProgramBook,
+  validAuditProgram,
+  validateTeam,
+  withAuditTeam,
   auditOccupiesDate,
   auditOccursInPeriod,
   auditPeriodicLabel,
@@ -14,6 +21,76 @@ import {
   normalizeAuditRules,
   validateAuditDraft,
 } from "./audit-data";
+
+describe("Programa de auditoría", () => {
+  const account = {id:"u1", name:"Prueba equipo", organization:"Prueba", position:"Responsable"};
+  const manual = {...auditPerson(),mode:"manual" as const, name:"Persona externa",role:"Observador",email:"prueba@example.org"};
+  const assigned = auditPerson(account);
+  const draft = withAuditTeam(emptyAuditDraft(),manual,[assigned,{...manual,name:"Persona adicional"}]);
+
+  it("preserva nombres y funciones sin incorporar a personas libres como cuentas", () => {
+    expect(draft.responsibleUserId).toBe("");
+    expect(draft.participantIds).toEqual(["u1"]);
+    expect(draft.participantNames).toEqual([account.name,"Persona adicional"]);
+    expect(validateTeam(draft,true,[account])).toEqual({});
+    expect(validateAuditDraft(draft,true)).not.toHaveProperty("responsibleUserId");
+    const saved = createAuditOccurrence(draft,[],"Autor",false);
+    expect(saved.code).toBe("");
+    expect(auditTeam(JSON.parse(JSON.stringify(saved))).responsible).toEqual(manual);
+    const changed = withAuditTeam(draft,assigned,[]);
+    expect(changed.participantNames).toEqual([]);
+    expect(changed.responsibleUserId).toBe("u1");
+    expect(draft.participants).toHaveLength(2);
+  });
+
+  it("rechaza alteraciones de identidad, duplicados, cuentas inactivas y correos inválidos", () => {
+    expect(validateTeam(draft,true,[])).toHaveProperty("participant0");
+    expect(validateTeam(draft,true,[{...account,position:"Otro"}])).toHaveProperty("participant0");
+    expect(validateTeam(withAuditTeam(draft,assigned,[assigned]),true,[account])).toHaveProperty("participant0");
+    for (const change of [{name:" "},{userId:"u1"},{email:"dato incorrecto"}]) {
+      expect(validateTeam(withAuditTeam(draft,{...manual,...change},[]),true)).toHaveProperty("responsibleUserId");
+    }
+    expect(validateTeam(withAuditTeam(draft,{...manual,email:""},[]),true)).toEqual({});
+  });
+
+  it("no reinterpreta asignaciones históricas ni incorpora borradores al programa anual", () => {
+    const prior = {...emptyAuditDraft(),responsibleName:"Titular histórico",responsibleUserId:"old",
+      participantIds:["team-hr"],participantNames:["Original"],startDate:"2026-01-03",scheduleType:"exact" as const};
+    const audit = createAuditOccurrence(prior,[],"Autor",true);
+    expect(auditTeam(audit).participants[0].name).toBe("Original");
+    expect(auditsForYear([audit,createAuditOccurrence(prior,[],"Autor",false)],2026)).toEqual([audit]);
+    expect(auditsForYear([audit],2025)).toEqual([]);
+    const periodic = {...audit,scheduleType:"periodic" as const,periodicStart:"2025-04",periodicEndMode:"until" as const,periodicUntil:"2026-05"};
+    expect(auditsForYear([periodic],2026)).toHaveLength(1);
+    expect(auditsForYear([periodic],2027)).toEqual([]);
+  });
+
+  it("recupera el Excel anual con filas, recursos y saltos de línea, sin borradores ni fórmulas",async () => {
+    const xlsx=await import("xlsx");
+    const annual={year:2026,revision:1,risks:[{risk:"=1+2",action:"Probar"}],resources:"Personal\nSala"};
+    const draft={...emptyAuditDraft(),title:"Sin confirmar",scheduleType:"exact" as const,startDate:"2026-10-15"};
+    const book=auditProgramBook(xlsx.utils,annual,[createAuditOccurrence(draft,[],"Actor",false),
+      createAuditOccurrence({...draft,title:"Confirmada"},[],"Actor",true)]);
+    const bytes=xlsx.write(book,{bookType:"xlsx",type:"buffer"});
+    const restored=xlsx.read(bytes,{type:"buffer"}).Sheets["Programa 2026"];
+    const values=xlsx.utils.sheet_to_json(restored,{header:1}).flat();
+    expect(values).toContain("Confirmada");
+    expect(values).not.toContain("Sin confirmar");
+    expect(values).toContain("=1+2");
+    expect(values).toContain("Probar");
+    expect(values).toContain("Personal\nSala");
+    expect(restored.A6.f).toBeUndefined();
+  });
+
+  it("valida riesgos, acciones, año y recursos sin completar datos ausentes", () => {
+    const annual = {year:2026, revision:0, risks:[{risk:"Demora",action:"Reprogramar"}],resources:"Tiempo\nEquipo"};
+    expect(validAuditProgram(annual)).toBe(true);
+    expect(validAuditProgram({...annual,risks:[],resources:""})).toBe(true);
+    for (const change of [{year:1},{revision:-1},{resources:"a".repeat(20001)},{risks:[{risk:""}]}]) {
+      expect(validAuditProgram({...annual,...change} as typeof annual)).toBe(false);
+    }
+  });
+});
 
 describe("audit occurrence rules", () => {
   it("forces customer audits to notice origin without recurrence", () => {

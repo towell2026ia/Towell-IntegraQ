@@ -48,6 +48,40 @@ export interface AuditAttachment {
   comment?: string;
 }
 
+export type AuditAccount = { id: string; name: string; position: string; organization: string };
+export type AuditPerson = {
+  mode: "account" | "manual";
+  userId: string;
+  name: string;
+  position: string;
+  role: string;
+  organization: string;
+  email: string;
+};
+
+export type AuditProgram = {
+  year: number;
+  revision: number;
+  risks: { risk: string; action: string }[];
+  resources: string;
+};
+
+export function validAuditProgram(data: AuditProgram) {
+  return Boolean(data && Number.isInteger(data.year) && data.year >= 2020 && data.year <= 2200 &&
+    Number.isSafeInteger(data.revision) && data.revision >= 0 &&
+    typeof data.resources === "string" && data.resources.length <= 20000 &&
+    Array.isArray(data.risks) && data.risks.length <= 200 &&
+    data.risks.every(row => row && typeof row.risk === "string" && typeof row.action === "string" &&
+      row.risk.length <= 10000 && row.action.length <= 10000));
+}
+
+export function auditPerson(account?: AuditAccount): AuditPerson {
+  return {
+    mode: "account", userId: account?.id ?? "", name: account?.name ?? "",
+    position: account?.position ?? "", organization: account?.organization ?? "", role: "", email: "",
+  };
+}
+
 export interface AuditDraft {
   title: string;
   description: string;
@@ -81,11 +115,62 @@ export interface AuditDraft {
   periodicUntil: string;
   periodicCount: number;
   recurrence: AuditRecurrence;
+  // Snapshots belong to this occurrence. Foreign people never become account IDs.
+  responsible?: AuditPerson;
+  participants?: AuditPerson[];
   responsibleUserId: string;
   responsibleName: string;
   participantIds: string[];
   participantNames: string[];
   attachments: AuditAttachment[];
+}
+
+export function auditTeam(draft: AuditDraft) {
+  const legacy = (id: string, name: string): AuditPerson => ({
+    ...auditPerson(), userId: id, name,
+  });
+  return {
+    responsible: draft.responsible ?? legacy(draft.responsibleUserId, draft.responsibleName),
+    participants: draft.participants ?? draft.participantIds.map((id, i) => legacy(id, draft.participantNames[i] ?? "")),
+  };
+}
+
+export function withAuditTeam(draft: AuditDraft, responsible: AuditPerson, participants: AuditPerson[]): AuditDraft {
+  return {
+    ...draft, responsible, participants,
+    responsibleUserId: responsible.mode === "account" ? responsible.userId : "",
+    responsibleName: responsible.name,
+    participantIds: participants.filter(p => p.mode === "account" && p.userId).map(p => p.userId),
+    participantNames: participants.map(p => p.name),
+  };
+}
+
+export function validateTeam(draft: AuditDraft, confirm: boolean, accounts?: AuditAccount[]) {
+  const { responsible, participants } = auditTeam(draft);
+  const errors: Record<string, string> = {};
+  const ids = new Set<string>();
+  if (!Array.isArray(participants) || participants.length > 200) return { team: "Revisa la cantidad de participantes." };
+  [responsible, ...participants].forEach((p, i) => {
+    const key = i === 0 ? "responsibleUserId" : "participant" + (i - 1);
+    if (!p || !["account", "manual"].includes(p.mode) ||
+        [p.name,p.position,p.organization,p.role,p.userId,p.email].some(v => typeof v !== "string" || v.length > 500)) {
+      errors[key] = "Revisa los datos de esta persona.";
+    } else if (p.email && (p.email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(p.email))) {
+      errors[key] = "Escribe un correo válido o deja el campo vacío.";
+    } else if (p.mode === "manual") {
+      if (p.userId || (confirm && !p.name.trim())) errors[key] = "Captura el nombre completo.";
+    } else if (!p.userId) {
+      if (confirm || p.name) errors[key] = "Selecciona un usuario o elige captura libre.";
+    } else if (ids.has(p.userId)) {
+      errors[key] = "Este usuario ya forma parte del equipo.";
+    } else {
+      ids.add(p.userId);
+      if (accounts && !accounts.some(a => a.id === p.userId && a.name === p.name && a.position === p.position && a.organization === p.organization)) {
+        errors[key] = "La asignación cambió o no está disponible. Vuelve a seleccionar al usuario.";
+      }
+    }
+  });
+  return errors;
 }
 
 export interface AuditOccurrence extends AuditDraft {
@@ -199,7 +284,7 @@ export function validateAuditDraft(draft: AuditDraft, confirm: boolean) {
   if (!value.scope.trim()) errors.scope = "Describe el alcance de la auditoría.";
   if (!value.processIds.length) errors.processIds = "Selecciona al menos un proceso.";
   if (!value.standards.length) errors.standards = "Selecciona al menos una norma o requisito.";
-  if (!value.responsibleUserId) errors.responsibleUserId = "Asigna un responsable interno.";
+  Object.assign(errors, validateTeam(value, true));
   if (value.scheduleType === "exact" && !value.startDate) errors.startDate = "Captura la fecha de auditoría.";
   if (value.scheduleType === "range") {
     if (!value.startDate) errors.startDate = "Captura la fecha inicial.";
@@ -279,6 +364,34 @@ export function createAuditOccurrence(
     createdBy: actorName,
     updatedAt: timestamp,
   };
+}
+
+export function auditProgramBook(utils: typeof import("xlsx").utils, program: AuditProgram, audits: AuditOccurrence[]) {
+  const { year } = program;
+  const rows = auditsForYear(audits, year);
+  const book = utils.book_new();
+  const sheet = utils.aoa_to_sheet([
+    ["Programa de auditorías " + year],
+    ["Folio","Auditoría","Programación","Procesos","Normas y requisitos","Responsable","Participantes"],
+    ...rows.map(a => [a.code,a.title,auditDateLabel(a),a.processIds.join(", "),a.standards.join(", "),a.responsibleName,a.participantNames.join(", ")]),
+    [], ["Riesgos / oportunidades","Acciones para mitigar el riesgo o aprovechar la oportunidad"],
+    ...program.risks.map(r => [r.risk,r.action]),
+    [], ["Recursos para lograr el cumplimiento del programa"], [program.resources],
+  ]);
+  sheet["!cols"] = [35,60,28,24,28,35,35].map(wch => ({wch}));
+  utils.book_append_sheet(book,sheet,"Programa " + year);
+  return book;
+}
+
+export function auditsForYear(audits: AuditOccurrence[], year: number) {
+  return audits.filter(a => {
+    if (a.status === "draft") return false;
+    if (a.scheduleType === "pending") return a.code.startsWith("AUD-" + year + "-");
+    if (a.scheduleType === "periodic") return Array.from({ length: 12 }, (_, m) =>
+      auditOccursInPeriod(a, year + "-" + String(m + 1).padStart(2, "0"))).some(Boolean);
+    const [start, end] = auditScheduleBounds(a);
+    return !!start && start <= year + "-12-31" && end >= year + "-01-01";
+  });
 }
 
 export function auditScheduleBounds(audit: AuditDraft) {

@@ -1,0 +1,59 @@
+/* IQ-AUD-01 · Scoped to audit planning and live position information. */
+.process-directory .configuration-facts strong,
+.process-directory .process-row-copy strong,
+.organization-row-copy:has(.position-holder) strong,
+.organization-live-detail .position-process-list small,
+.position-holder, .organization-node > span.position-holder {
+  white-space: normal;
+  overflow: visible;
+  overflow-wrap: anywhere;
+}
+.position-holder, .organization-node > span.position-holder {
+  display: block;
+  margin: 4px 0;
+  color: var(--ink);
+  font-weight: 500;
+  font-size: calc(11px * var(--app-text-scale, 1));
+  line-height: 1.45;
+}
+.metromap-editor-header:has(.position-holder) { flex-wrap: wrap; }
+.metromap-editor-header > .position-holder { flex: 1 1 190px; min-width: 0; }
+.process-audit-setting { display: flex; gap: 8px; align-items: center; margin-top: 12px; }
+.process-position-tree { padding: 12px; }
+.process-position-tree ul { list-style: none; margin: 0; padding: 0; }
+.process-position-tree li { position: relative; padding: 6px 0 0; }
+.process-position-tree ul ul { padding-left: 24px; }
+.process-position-tree ul ul > li::before,
+.process-position-tree ul ul > li::after {
+  content: ""; position: absolute; top: 0; left: -14px; height: 100%; border-left: 1px solid var(--line-strong);
+}
+.process-position-tree ul ul > li::after { height: 24px; width: 14px; border-bottom: 1px solid var(--line-strong); }
+.process-position-tree ul ul > li:last-child::before { display: none; }
+.process-position-tree .organization-node { min-width: 170px; width: 100%; overflow-wrap: anywhere; }
+.process-position-tree .organization-node strong, .process-position-tree .organization-node small { font-size: calc(10px * var(--app-text-scale, 1)); }
+.audit-person { min-inline-size: 0; margin: 0; border: 1px solid var(--line); border-radius: 8px; padding: 12px; }
+.audit-person .audit-form-grid { padding: 12px 0 0; }
+.audit-person .audit-field small, .audit-calendar-detail dd, .audit-annual span { white-space: pre-wrap; overflow-wrap: anywhere; }
+.audit-annual { min-width: 0; }
+.audit-annual > header { align-items: center; justify-content: space-between; flex-wrap: wrap; }
+.audit-annual .module-heading-actions { flex-wrap: wrap; }
+.audit-annual .audit-table { table-layout: fixed; min-width: 0; }
+.audit-annual .audit-table th[aria-label] { width: 62px; }
+.audit-annual .audit-table :is(td, th) { padding: 8px; overflow-wrap: anywhere; }
+.audit-annual-print { display: none; }
+@media (max-width: 580px) {
+  .audit-annual .audit-table, .audit-annual tbody, .audit-annual tr, .audit-annual td { display: block; width: 100%; }
+  .audit-annual .audit-table thead { display: none; }
+  .audit-annual td:first-child::before { content: "Riesgos / oportunidades"; }
+  .audit-annual td:nth-child(2)::before { content: "Acciones para mitigar el riesgo o aprovechar la oportunidad"; }
+  .audit-annual td::before { display: block; margin-bottom: 6px; font-size: inherit; font-weight: 700; }
+  .audit-annual .audit-form-grid, .audit-person .audit-form-grid { grid-template-columns: minmax(0,1fr); }
+  .audit-person .audit-pill-options { flex-wrap: wrap; }
+}
+@media print {
+  body:has(.audit-annual) :is(.audit-annual, .audit-annual *) { visibility: visible !important; }
+  body:has(.audit-annual) :is(.audit-module > :not(.audit-annual), .audit-annual button, .audit-annual textarea, .audit-annual [role="status"], .audit-annual th[aria-label]) { display: none !important; }
+  body:has(.audit-annual) :is(.audit-annual, .audit-annual .audit-form-grid, .audit-annual-print, .audit-annual .audit-table-wrap) { display: block; overflow: visible; }
+  body:has(.audit-annual) .audit-annual { position: absolute; inset: 0 auto auto 0; width: 100%; border: 0; }
+  .audit-annual .audit-table tr { break-inside: avoid; }
+}

@@ -46,6 +46,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Verify annual programming, organization isolation and historic process links
+        run: node scripts/test-audit-program.mjs
       - name: Test supplier audit proposal with deployed RNCP and legacy assessment definitions
         run: node scripts/test-supplier-audit-db.mjs
       - name: Verify supplier portal with concurrent PostgreSQL connections in the same database
