@@ -119,7 +119,7 @@ type PermissionRow = {
 };
 
 const groupModules: Record<string, WorkspaceModuleId> = {
-  usuarios:"access", proveedores:"suppliers", clientes:"customers", rncp:"suppliers",
+  integraciones:"access", usuarios:"access", proveedores:"suppliers", clientes:"customers", rncp:"suppliers",
   titularidad_proveedores:"suppliers", portal_clientes:"customer-portal", portal_proveedores:"supplier-portal",
   revision_direccion:"management-review", organigrama:"organization",
 };
@@ -145,6 +145,7 @@ export function accountPermissionGroups(
     editableSpecificPermissionKeys.some(key => choices[key] !== account.specificPermissions?.[key]);
   const granted = (key: SpecificPermissionKey) => {
     if (choices[key] !== undefined) return choices[key];
+    if (key === "integraciones.administrar") return false;
     if (pending && key === "rncp.crear_rncp") return has("suppliers","create");
     if (pending && key === "rncp.editar_rncp") return has("suppliers","update");
     if (base?.[key]) return base[key].inherited;
@@ -153,6 +154,7 @@ export function accountPermissionGroups(
       (!key.startsWith("rncp.") || /^rncp\.(consultar_|descargar_|exportar|reabrir_|configurar_)/.test(key));
   };
   const allowed = (key: SpecificPermissionKey, moduleId?: WorkspaceModuleId) => {
+    if (key === "integraciones.administrar") return admin && granted("usuarios.ver") && granted("usuarios.administrar_permisos");
     if (key.startsWith("usuarios.") && key !== "usuarios.ver" && !admin) return false;
     if (key === "proveedores.regularizar_titularidad" && !admin) return false;
     if (key.startsWith("usuarios.") && key !== "usuarios.ver" && !granted("usuarios.ver")) return false;
@@ -202,7 +204,7 @@ export function accountPermissionGroups(
     }
   }
   for (const group of editableSpecificPermissionGroups) {
-    if (group.id === "titularidad_proveedores" && !admin) continue;
+    if ((group.id === "integraciones" || group.id === "titularidad_proveedores") && !admin) continue;
     const moduleId=groupModules[group.id];
     const id=moduleId ?? group.id;
     const bucket=groups.get(id) ?? {label:group.label, rows:[] as PermissionRow[]};

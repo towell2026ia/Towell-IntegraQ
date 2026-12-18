@@ -1,6 +1,7 @@
 "use client";
 
 import "./user-access.css";
+import { ReportingIntegrations } from "./reporting-integrations";
 import { applySupplierLevel, supplierLevels } from "@/lib/rncp/permission-presets";
 
 import {
@@ -70,10 +71,12 @@ import {
   type UserAccessAccount,
 } from "@/lib/user-access-data";
 
-type AccessTab = "types" | "permissions" | "rules" | "companies" | "users";
+type AccessTab = "types" | "permissions" | "rules" | "companies" | "users" | "integrations";
 
 export function AccessModule({session}:{session:ActiveSession}) {
   const canAdminister = session.userType === "Administrador" && session.specificPermissions?.["usuarios.administrar_permisos"] === true;
+  const canIntegrate = canAdminister && session.workspaceMode === "production" &&
+    session.specificPermissions?.["usuarios.ver"] === true && session.specificPermissions["integraciones.administrar"] === true;
   const [activeTab, setActiveTab] = useState<AccessTab>("types");
   const [query, setQuery] = useState("");
   const [accounts, setAccounts] = useState<UserAccessAccount[]>([]);
@@ -221,12 +224,13 @@ export function AccessModule({session}:{session:ActiveSession}) {
 
       <section className="access-panel">
         <div className="access-panel-header">
-          <div className="segmented-control" aria-label="Vistas de acceso">
+          <div className="segmented-control" aria-label="Vistas de acceso" style={canIntegrate ? {flexWrap:"wrap"} : undefined}>
             <button className={activeTab === "types" ? "segment-active" : ""} type="button" onClick={() => setActiveTab("types")}>Tipos de usuario</button>
             <button className={activeTab === "permissions" ? "segment-active" : ""} type="button" onClick={() => setActiveTab("permissions")}>Permisos</button>
             <button className={activeTab === "rules" ? "segment-active" : ""} type="button" onClick={() => setActiveTab("rules")}>Reglas</button>
             <button className={activeTab === "companies" ? "segment-active" : ""} type="button" onClick={() => setActiveTab("companies")}>Empresas externas</button>
             <button className={activeTab === "users" ? "segment-active" : ""} type="button" onClick={() => setActiveTab("users")}>Usuarios</button>
+            {canIntegrate && <button className={activeTab === "integrations" ? "segment-active" : ""} type="button" onClick={() => setActiveTab("integrations")}>Integraciones y API</button>}
           </div>
           <label className="panel-search wide">
             <Search size={16} />
@@ -234,6 +238,7 @@ export function AccessModule({session}:{session:ActiveSession}) {
           </label>
         </div>
 
+        {canIntegrate && activeTab === "integrations" && <ReportingIntegrations query={query} />}
         {activeTab === "types" ? <UserTypesTable items={visibleTypes} /> : null}
         {activeTab === "permissions" ? <PermissionMatrix items={visiblePermissionAreas} /> : null}
         {activeTab === "rules" ? <AccessRules items={visibleRules} /> : null}
@@ -526,7 +531,7 @@ function UserAccountModal({ account, initialOperation, companies, onCompaniesCha
     if (key) {
       const next = {...specificPermissions};
       if (enabled===undefined || (enabled===false && addedHere && !hasDependents && account?.specificPermissions?.[key] === undefined) ||
-          (account?.permissionBasis?.[key]?.inherited === enabled &&
+          (key !== "integraciones.administrar" && account?.permissionBasis?.[key]?.inherited === enabled &&
           account.specificPermissions?.[key] === undefined)) delete next[key];
       else next[key]=enabled;
       setSpecificPermissions(next);

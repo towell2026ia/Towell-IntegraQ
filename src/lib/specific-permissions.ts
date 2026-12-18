@@ -1,5 +1,10 @@
 export const editableSpecificPermissionGroups = [
   {
+    id: "integraciones",
+    label: "Integraciones y API",
+    permissions: [["integraciones.administrar", "Administrar integraciones y API"]],
+  },
+  {
     id: "usuarios",
     label: "Usuarios",
     permissions: [

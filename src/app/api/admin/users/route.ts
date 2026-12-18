@@ -352,6 +352,8 @@ async function saveAccount(request: Request, create: boolean, account: UserAcces
   if (account.authUserId === actor.id) return NextResponse.json({error:"No puedes cambiar tus propias autorizaciones."},{status:403});
   if (!create && !account.revision) return NextResponse.json({error:"Recarga la cuenta para editar su versión vigente."},{status:409});
   if (Object.keys(account.specificPermissions ?? {}).some(code => !editableSpecificPermissionKeys.includes(code as SpecificPermissionKey))) return NextResponse.json({error:"Permiso fuera del catálogo."},{status:400});
+  if (account.specificPermissions?.["integraciones.administrar"] && account.userType !== "Administrador")
+    return NextResponse.json({error:"Solo un administrador puede gestionar integraciones."},{status:403});
   const inherited = account.inheritPermissions ?? [];
   if (!Array.isArray(inherited) || inherited.some(key => !editableSpecificPermissionKeys.includes(key) || account.specificPermissions?.[key] !== undefined)
       || Object.values(account.specificPermissions ?? {}).some(value => typeof value !== "boolean")) {

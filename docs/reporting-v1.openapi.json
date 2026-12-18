@@ -1,0 +1,2795 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "IntegraQ Reporting API",
+    "version": "1.0.0",
+    "description": "Solo HTTPS y GET. 60 peticiones por minuto por clave. En fechas de calendario se usa America/Mexico_City. Recorrer nextCursor hasta null antes de avanzar updatedSince a watermark. Mantener el servidor externo como único custodio de la clave."
+  },
+  "servers": [
+    {
+      "url": "https://towell-integraq.netlify.app/api/v1/reporting"
+    }
+  ],
+  "security": [
+    {
+      "integration": []
+    }
+  ],
+  "paths": {
+    "/indicators": {
+      "get": {
+        "operationId": "read_indicators",
+        "summary": "Indicadores y objetivos",
+        "description": "GET /api/v1/reporting/indicators?date=updated&from=2026-04-01&to=2026-06-30&limit=50",
+        "parameters": [
+          { "$ref": "#/components/parameters/from" },
+          { "$ref": "#/components/parameters/to" },
+          { "$ref": "#/components/parameters/date" },
+          { "$ref": "#/components/parameters/organization" },
+          { "$ref": "#/components/parameters/company" },
+          { "$ref": "#/components/parameters/site" },
+          { "$ref": "#/components/parameters/department" },
+          { "$ref": "#/components/parameters/process" },
+          { "$ref": "#/components/parameters/id" },
+          { "$ref": "#/components/parameters/status" },
+          { "$ref": "#/components/parameters/updatedSince" },
+          { "$ref": "#/components/parameters/limit" },
+          { "$ref": "#/components/parameters/cursor" }
+        ],
+        "responses": {
+          "200": {
+            "description": "Página de registros autorizados",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/indicators" },
+                "example": {
+                  "version": "v1",
+                  "module": "indicators",
+                  "items": [],
+                  "page": {
+                    "count": 0,
+                    "nextCursor": null,
+                    "watermark": "2026-06-30T21:00:00Z"
+                  }
+                }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/Error400" },
+          "401": { "$ref": "#/components/responses/Error401" },
+          "403": { "$ref": "#/components/responses/Error403" },
+          "404": { "$ref": "#/components/responses/Error404" },
+          "405": { "$ref": "#/components/responses/Error405" },
+          "413": { "$ref": "#/components/responses/Error413" },
+          "414": { "$ref": "#/components/responses/Error414" },
+          "429": { "$ref": "#/components/responses/Error429" },
+          "503": { "$ref": "#/components/responses/Error503" }
+        }
+      }
+    },
+    "/indicator-results": {
+      "get": {
+        "operationId": "read_indicator_results",
+        "summary": "Resultados de indicadores",
+        "description": "GET /api/v1/reporting/indicator-results?date=updated&from=2026-04-01&to=2026-06-30&limit=50",
+        "parameters": [
+          { "$ref": "#/components/parameters/from" },
+          { "$ref": "#/components/parameters/to" },
+          { "$ref": "#/components/parameters/date" },
+          { "$ref": "#/components/parameters/organization" },
+          { "$ref": "#/components/parameters/company" },
+          { "$ref": "#/components/parameters/site" },
+          { "$ref": "#/components/parameters/department" },
+          { "$ref": "#/components/parameters/process" },
+          { "$ref": "#/components/parameters/id" },
+          { "$ref": "#/components/parameters/status" },
+          { "$ref": "#/components/parameters/updatedSince" },
+          { "$ref": "#/components/parameters/limit" },
+          { "$ref": "#/components/parameters/cursor" }
+        ],
+        "responses": {
+          "200": {
+            "description": "Página de registros autorizados",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/indicator-results" },
+                "example": {
+                  "version": "v1",
+                  "module": "indicator-results",
+                  "items": [],
+                  "page": {
+                    "count": 0,
+                    "nextCursor": null,
+                    "watermark": "2026-06-30T21:00:00Z"
+                  }
+                }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/Error400" },
+          "401": { "$ref": "#/components/responses/Error401" },
+          "403": { "$ref": "#/components/responses/Error403" },
+          "404": { "$ref": "#/components/responses/Error404" },
+          "405": { "$ref": "#/components/responses/Error405" },
+          "413": { "$ref": "#/components/responses/Error413" },
+          "414": { "$ref": "#/components/responses/Error414" },
+          "429": { "$ref": "#/components/responses/Error429" },
+          "503": { "$ref": "#/components/responses/Error503" }
+        }
+      }
+    },
+    "/audits": {
+      "get": {
+        "operationId": "read_audits",
+        "summary": "Auditorías internas",
+        "description": "GET /api/v1/reporting/audits?date=updated&from=2026-04-01&to=2026-06-30&limit=50",
+        "parameters": [
+          { "$ref": "#/components/parameters/from" },
+          { "$ref": "#/components/parameters/to" },
+          { "$ref": "#/components/parameters/date" },
+          { "$ref": "#/components/parameters/organization" },
+          { "$ref": "#/components/parameters/company" },
+          { "$ref": "#/components/parameters/site" },
+          { "$ref": "#/components/parameters/department" },
+          { "$ref": "#/components/parameters/process" },
+          { "$ref": "#/components/parameters/id" },
+          { "$ref": "#/components/parameters/status" },
+          { "$ref": "#/components/parameters/updatedSince" },
+          { "$ref": "#/components/parameters/limit" },
+          { "$ref": "#/components/parameters/cursor" }
+        ],
+        "responses": {
+          "200": {
+            "description": "Página de registros autorizados",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/audits" },
+                "example": {
+                  "version": "v1",
+                  "module": "audits",
+                  "items": [],
+                  "page": {
+                    "count": 0,
+                    "nextCursor": null,
+                    "watermark": "2026-06-30T21:00:00Z"
+                  }
+                }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/Error400" },
+          "401": { "$ref": "#/components/responses/Error401" },
+          "403": { "$ref": "#/components/responses/Error403" },
+          "404": { "$ref": "#/components/responses/Error404" },
+          "405": { "$ref": "#/components/responses/Error405" },
+          "413": { "$ref": "#/components/responses/Error413" },
+          "414": { "$ref": "#/components/responses/Error414" },
+          "429": { "$ref": "#/components/responses/Error429" },
+          "503": { "$ref": "#/components/responses/Error503" }
+        }
+      }
+    },
+    "/external-audits": {
+      "get": {
+        "operationId": "read_external_audits",
+        "summary": "Auditorías externas",
+        "description": "GET /api/v1/reporting/external-audits?date=updated&from=2026-04-01&to=2026-06-30&limit=50",
+        "parameters": [
+          { "$ref": "#/components/parameters/from" },
+          { "$ref": "#/components/parameters/to" },
+          { "$ref": "#/components/parameters/date" },
+          { "$ref": "#/components/parameters/organization" },
+          { "$ref": "#/components/parameters/company" },
+          { "$ref": "#/components/parameters/site" },
+          { "$ref": "#/components/parameters/department" },
+          { "$ref": "#/components/parameters/process" },
+          { "$ref": "#/components/parameters/id" },
+          { "$ref": "#/components/parameters/status" },
+          { "$ref": "#/components/parameters/updatedSince" },
+          { "$ref": "#/components/parameters/limit" },
+          { "$ref": "#/components/parameters/cursor" }
+        ],
+        "responses": {
+          "200": {
+            "description": "Página de registros autorizados",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/external-audits" },
+                "example": {
+                  "version": "v1",
+                  "module": "external-audits",
+                  "items": [],
+                  "page": {
+                    "count": 0,
+                    "nextCursor": null,
+                    "watermark": "2026-06-30T21:00:00Z"
+                  }
+                }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/Error400" },
+          "401": { "$ref": "#/components/responses/Error401" },
+          "403": { "$ref": "#/components/responses/Error403" },
+          "404": { "$ref": "#/components/responses/Error404" },
+          "405": { "$ref": "#/components/responses/Error405" },
+          "413": { "$ref": "#/components/responses/Error413" },
+          "414": { "$ref": "#/components/responses/Error414" },
+          "429": { "$ref": "#/components/responses/Error429" },
+          "503": { "$ref": "#/components/responses/Error503" }
+        }
+      }
+    },
+    "/audit-programs": {
+      "get": {
+        "operationId": "read_audit_programs",
+        "summary": "Programa anual de auditorías",
+        "description": "GET /api/v1/reporting/audit-programs?date=updated&from=2026-04-01&to=2026-06-30&limit=50",
+        "parameters": [
+          { "$ref": "#/components/parameters/from" },
+          { "$ref": "#/components/parameters/to" },
+          { "$ref": "#/components/parameters/date" },
+          { "$ref": "#/components/parameters/organization" },
+          { "$ref": "#/components/parameters/company" },
+          { "$ref": "#/components/parameters/site" },
+          { "$ref": "#/components/parameters/department" },
+          { "$ref": "#/components/parameters/process" },
+          { "$ref": "#/components/parameters/id" },
+          { "$ref": "#/components/parameters/status" },
+          { "$ref": "#/components/parameters/updatedSince" },
+          { "$ref": "#/components/parameters/limit" },
+          { "$ref": "#/components/parameters/cursor" }
+        ],
+        "responses": {
+          "200": {
+            "description": "Página de registros autorizados",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/audit-programs" },
+                "example": {
+                  "version": "v1",
+                  "module": "audit-programs",
+                  "items": [],
+                  "page": {
+                    "count": 0,
+                    "nextCursor": null,
+                    "watermark": "2026-06-30T21:00:00Z"
+                  }
+                }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/Error400" },
+          "401": { "$ref": "#/components/responses/Error401" },
+          "403": { "$ref": "#/components/responses/Error403" },
+          "404": { "$ref": "#/components/responses/Error404" },
+          "405": { "$ref": "#/components/responses/Error405" },
+          "413": { "$ref": "#/components/responses/Error413" },
+          "414": { "$ref": "#/components/responses/Error414" },
+          "429": { "$ref": "#/components/responses/Error429" },
+          "503": { "$ref": "#/components/responses/Error503" }
+        }
+      }
+    },
+    "/supplier-audits": {
+      "get": {
+        "operationId": "read_supplier_audits",
+        "summary": "Auditorías de proveedores",
+        "description": "GET /api/v1/reporting/supplier-audits?date=updated&from=2026-04-01&to=2026-06-30&limit=50",
+        "parameters": [
+          { "$ref": "#/components/parameters/from" },
+          { "$ref": "#/components/parameters/to" },
+          { "$ref": "#/components/parameters/date" },
+          { "$ref": "#/components/parameters/organization" },
+          { "$ref": "#/components/parameters/company" },
+          { "$ref": "#/components/parameters/site" },
+          { "$ref": "#/components/parameters/department" },
+          { "$ref": "#/components/parameters/process" },
+          { "$ref": "#/components/parameters/id" },
+          { "$ref": "#/components/parameters/status" },
+          { "$ref": "#/components/parameters/updatedSince" },
+          { "$ref": "#/components/parameters/limit" },
+          { "$ref": "#/components/parameters/cursor" }
+        ],
+        "responses": {
+          "200": {
+            "description": "Página de registros autorizados",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/supplier-audits" },
+                "example": {
+                  "version": "v1",
+                  "module": "supplier-audits",
+                  "items": [],
+                  "page": {
+                    "count": 0,
+                    "nextCursor": null,
+                    "watermark": "2026-06-30T21:00:00Z"
+                  }
+                }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/Error400" },
+          "401": { "$ref": "#/components/responses/Error401" },
+          "403": { "$ref": "#/components/responses/Error403" },
+          "404": { "$ref": "#/components/responses/Error404" },
+          "405": { "$ref": "#/components/responses/Error405" },
+          "413": { "$ref": "#/components/responses/Error413" },
+          "414": { "$ref": "#/components/responses/Error414" },
+          "429": { "$ref": "#/components/responses/Error429" },
+          "503": { "$ref": "#/components/responses/Error503" }
+        }
+      }
+    },
+    "/corrective-actions": {
+      "get": {
+        "operationId": "read_corrective_actions",
+        "summary": "Acciones correctivas y A3",
+        "description": "GET /api/v1/reporting/corrective-actions?date=updated&from=2026-04-01&to=2026-06-30&limit=50",
+        "parameters": [
+          { "$ref": "#/components/parameters/from" },
+          { "$ref": "#/components/parameters/to" },
+          { "$ref": "#/components/parameters/date" },
+          { "$ref": "#/components/parameters/organization" },
+          { "$ref": "#/components/parameters/company" },
+          { "$ref": "#/components/parameters/site" },
+          { "$ref": "#/components/parameters/department" },
+          { "$ref": "#/components/parameters/process" },
+          { "$ref": "#/components/parameters/id" },
+          { "$ref": "#/components/parameters/status" },
+          { "$ref": "#/components/parameters/updatedSince" },
+          { "$ref": "#/components/parameters/limit" },
+          { "$ref": "#/components/parameters/cursor" }
+        ],
+        "responses": {
+          "200": {
+            "description": "Página de registros autorizados",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/corrective-actions" },
+                "example": {
+                  "version": "v1",
+                  "module": "corrective-actions",
+                  "items": [],
+                  "page": {
+                    "count": 0,
+                    "nextCursor": null,
+                    "watermark": "2026-06-30T21:00:00Z"
+                  }
+                }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/Error400" },
+          "401": { "$ref": "#/components/responses/Error401" },
+          "403": { "$ref": "#/components/responses/Error403" },
+          "404": { "$ref": "#/components/responses/Error404" },
+          "405": { "$ref": "#/components/responses/Error405" },
+          "413": { "$ref": "#/components/responses/Error413" },
+          "414": { "$ref": "#/components/responses/Error414" },
+          "429": { "$ref": "#/components/responses/Error429" },
+          "503": { "$ref": "#/components/responses/Error503" }
+        }
+      }
+    },
+    "/action-plans": {
+      "get": {
+        "operationId": "read_action_plans",
+        "summary": "Planes de acción",
+        "description": "GET /api/v1/reporting/action-plans?date=updated&from=2026-04-01&to=2026-06-30&limit=50",
+        "parameters": [
+          { "$ref": "#/components/parameters/from" },
+          { "$ref": "#/components/parameters/to" },
+          { "$ref": "#/components/parameters/date" },
+          { "$ref": "#/components/parameters/organization" },
+          { "$ref": "#/components/parameters/company" },
+          { "$ref": "#/components/parameters/site" },
+          { "$ref": "#/components/parameters/department" },
+          { "$ref": "#/components/parameters/process" },
+          { "$ref": "#/components/parameters/id" },
+          { "$ref": "#/components/parameters/status" },
+          { "$ref": "#/components/parameters/updatedSince" },
+          { "$ref": "#/components/parameters/limit" },
+          { "$ref": "#/components/parameters/cursor" }
+        ],
+        "responses": {
+          "200": {
+            "description": "Página de registros autorizados",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/action-plans" },
+                "example": {
+                  "version": "v1",
+                  "module": "action-plans",
+                  "items": [],
+                  "page": {
+                    "count": 0,
+                    "nextCursor": null,
+                    "watermark": "2026-06-30T21:00:00Z"
+                  }
+                }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/Error400" },
+          "401": { "$ref": "#/components/responses/Error401" },
+          "403": { "$ref": "#/components/responses/Error403" },
+          "404": { "$ref": "#/components/responses/Error404" },
+          "405": { "$ref": "#/components/responses/Error405" },
+          "413": { "$ref": "#/components/responses/Error413" },
+          "414": { "$ref": "#/components/responses/Error414" },
+          "429": { "$ref": "#/components/responses/Error429" },
+          "503": { "$ref": "#/components/responses/Error503" }
+        }
+      }
+    },
+    "/rncp": {
+      "get": {
+        "operationId": "read_rncp",
+        "summary": "RNCP",
+        "description": "GET /api/v1/reporting/rncp?date=updated&from=2026-04-01&to=2026-06-30&limit=50",
+        "parameters": [
+          { "$ref": "#/components/parameters/from" },
+          { "$ref": "#/components/parameters/to" },
+          { "$ref": "#/components/parameters/date" },
+          { "$ref": "#/components/parameters/organization" },
+          { "$ref": "#/components/parameters/company" },
+          { "$ref": "#/components/parameters/site" },
+          { "$ref": "#/components/parameters/department" },
+          { "$ref": "#/components/parameters/process" },
+          { "$ref": "#/components/parameters/id" },
+          { "$ref": "#/components/parameters/status" },
+          { "$ref": "#/components/parameters/updatedSince" },
+          { "$ref": "#/components/parameters/limit" },
+          { "$ref": "#/components/parameters/cursor" }
+        ],
+        "responses": {
+          "200": {
+            "description": "Página de registros autorizados",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/rncp" },
+                "example": {
+                  "version": "v1",
+                  "module": "rncp",
+                  "items": [],
+                  "page": {
+                    "count": 0,
+                    "nextCursor": null,
+                    "watermark": "2026-06-30T21:00:00Z"
+                  }
+                }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/Error400" },
+          "401": { "$ref": "#/components/responses/Error401" },
+          "403": { "$ref": "#/components/responses/Error403" },
+          "404": { "$ref": "#/components/responses/Error404" },
+          "405": { "$ref": "#/components/responses/Error405" },
+          "413": { "$ref": "#/components/responses/Error413" },
+          "414": { "$ref": "#/components/responses/Error414" },
+          "429": { "$ref": "#/components/responses/Error429" },
+          "503": { "$ref": "#/components/responses/Error503" }
+        }
+      }
+    },
+    "/suppliers": {
+      "get": {
+        "operationId": "read_suppliers",
+        "summary": "Proveedores",
+        "description": "GET /api/v1/reporting/suppliers?date=updated&from=2026-04-01&to=2026-06-30&limit=50",
+        "parameters": [
+          { "$ref": "#/components/parameters/from" },
+          { "$ref": "#/components/parameters/to" },
+          { "$ref": "#/components/parameters/date" },
+          { "$ref": "#/components/parameters/organization" },
+          { "$ref": "#/components/parameters/company" },
+          { "$ref": "#/components/parameters/site" },
+          { "$ref": "#/components/parameters/department" },
+          { "$ref": "#/components/parameters/process" },
+          { "$ref": "#/components/parameters/id" },
+          { "$ref": "#/components/parameters/status" },
+          { "$ref": "#/components/parameters/updatedSince" },
+          { "$ref": "#/components/parameters/limit" },
+          { "$ref": "#/components/parameters/cursor" }
+        ],
+        "responses": {
+          "200": {
+            "description": "Página de registros autorizados",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/suppliers" },
+                "example": {
+                  "version": "v1",
+                  "module": "suppliers",
+                  "items": [],
+                  "page": {
+                    "count": 0,
+                    "nextCursor": null,
+                    "watermark": "2026-06-30T21:00:00Z"
+                  }
+                }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/Error400" },
+          "401": { "$ref": "#/components/responses/Error401" },
+          "403": { "$ref": "#/components/responses/Error403" },
+          "404": { "$ref": "#/components/responses/Error404" },
+          "405": { "$ref": "#/components/responses/Error405" },
+          "413": { "$ref": "#/components/responses/Error413" },
+          "414": { "$ref": "#/components/responses/Error414" },
+          "429": { "$ref": "#/components/responses/Error429" },
+          "503": { "$ref": "#/components/responses/Error503" }
+        }
+      }
+    },
+    "/supplier-assessments": {
+      "get": {
+        "operationId": "read_supplier_assessments",
+        "summary": "Evaluaciones de proveedores",
+        "description": "GET /api/v1/reporting/supplier-assessments?date=updated&from=2026-04-01&to=2026-06-30&limit=50",
+        "parameters": [
+          { "$ref": "#/components/parameters/from" },
+          { "$ref": "#/components/parameters/to" },
+          { "$ref": "#/components/parameters/date" },
+          { "$ref": "#/components/parameters/organization" },
+          { "$ref": "#/components/parameters/company" },
+          { "$ref": "#/components/parameters/site" },
+          { "$ref": "#/components/parameters/department" },
+          { "$ref": "#/components/parameters/process" },
+          { "$ref": "#/components/parameters/id" },
+          { "$ref": "#/components/parameters/status" },
+          { "$ref": "#/components/parameters/updatedSince" },
+          { "$ref": "#/components/parameters/limit" },
+          { "$ref": "#/components/parameters/cursor" }
+        ],
+        "responses": {
+          "200": {
+            "description": "Página de registros autorizados",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/supplier-assessments" },
+                "example": {
+                  "version": "v1",
+                  "module": "supplier-assessments",
+                  "items": [
+                    {
+                      "id": "00000000-0000-4000-8000-000000000001",
+                      "code": null,
+                      "organization": "00000000-0000-4000-8000-000000000002",
+                      "company": "00000000-0000-4000-8000-000000000003",
+                      "site": null,
+                      "processes": [],
+                      "departments": [],
+                      "status": null,
+                      "occurred": "2026-06-15",
+                      "createdAt": "2026-06-16T15:00:00Z",
+                      "evaluated": "2026-06-15",
+                      "closed": null,
+                      "updatedAt": "2026-06-17T16:00:00Z",
+                      "source": "supplier_assessments",
+                      "data": {
+                        "type": "semiannual",
+                        "score": 91,
+                        "classification": null,
+                        "auditEventId": null
+                      },
+                      "links": {
+                        "self": "/api/v1/reporting/supplier-assessments?id=00000000-0000-4000-8000-000000000001",
+                        "module": "/#suppliers"
+                      }
+                    }
+                  ],
+                  "page": {
+                    "count": 1,
+                    "nextCursor": null,
+                    "watermark": "2026-06-30T21:00:00Z"
+                  }
+                }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/Error400" },
+          "401": { "$ref": "#/components/responses/Error401" },
+          "403": { "$ref": "#/components/responses/Error403" },
+          "404": { "$ref": "#/components/responses/Error404" },
+          "405": { "$ref": "#/components/responses/Error405" },
+          "413": { "$ref": "#/components/responses/Error413" },
+          "414": { "$ref": "#/components/responses/Error414" },
+          "429": { "$ref": "#/components/responses/Error429" },
+          "503": { "$ref": "#/components/responses/Error503" }
+        }
+      }
+    },
+    "/supplier-evaluations": {
+      "get": {
+        "operationId": "read_supplier_evaluations",
+        "summary": "Evaluaciones de calidad por periodo",
+        "description": "GET /api/v1/reporting/supplier-evaluations?date=updated&from=2026-04-01&to=2026-06-30&limit=50",
+        "parameters": [
+          { "$ref": "#/components/parameters/from" },
+          { "$ref": "#/components/parameters/to" },
+          { "$ref": "#/components/parameters/date" },
+          { "$ref": "#/components/parameters/organization" },
+          { "$ref": "#/components/parameters/company" },
+          { "$ref": "#/components/parameters/site" },
+          { "$ref": "#/components/parameters/department" },
+          { "$ref": "#/components/parameters/process" },
+          { "$ref": "#/components/parameters/id" },
+          { "$ref": "#/components/parameters/status" },
+          { "$ref": "#/components/parameters/updatedSince" },
+          { "$ref": "#/components/parameters/limit" },
+          { "$ref": "#/components/parameters/cursor" }
+        ],
+        "responses": {
+          "200": {
+            "description": "Página de registros autorizados",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/supplier-evaluations" },
+                "example": {
+                  "version": "v1",
+                  "module": "supplier-evaluations",
+                  "items": [],
+                  "page": {
+                    "count": 0,
+                    "nextCursor": null,
+                    "watermark": "2026-06-30T21:00:00Z"
+                  }
+                }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/Error400" },
+          "401": { "$ref": "#/components/responses/Error401" },
+          "403": { "$ref": "#/components/responses/Error403" },
+          "404": { "$ref": "#/components/responses/Error404" },
+          "405": { "$ref": "#/components/responses/Error405" },
+          "413": { "$ref": "#/components/responses/Error413" },
+          "414": { "$ref": "#/components/responses/Error414" },
+          "429": { "$ref": "#/components/responses/Error429" },
+          "503": { "$ref": "#/components/responses/Error503" }
+        }
+      }
+    },
+    "/customer-claims": {
+      "get": {
+        "operationId": "read_customer_claims",
+        "summary": "Reclamaciones de clientes",
+        "description": "GET /api/v1/reporting/customer-claims?date=updated&from=2026-04-01&to=2026-06-30&limit=50",
+        "parameters": [
+          { "$ref": "#/components/parameters/from" },
+          { "$ref": "#/components/parameters/to" },
+          { "$ref": "#/components/parameters/date" },
+          { "$ref": "#/components/parameters/organization" },
+          { "$ref": "#/components/parameters/company" },
+          { "$ref": "#/components/parameters/site" },
+          { "$ref": "#/components/parameters/department" },
+          { "$ref": "#/components/parameters/process" },
+          { "$ref": "#/components/parameters/id" },
+          { "$ref": "#/components/parameters/status" },
+          { "$ref": "#/components/parameters/updatedSince" },
+          { "$ref": "#/components/parameters/limit" },
+          { "$ref": "#/components/parameters/cursor" }
+        ],
+        "responses": {
+          "200": {
+            "description": "Página de registros autorizados",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/customer-claims" },
+                "example": {
+                  "version": "v1",
+                  "module": "customer-claims",
+                  "items": [],
+                  "page": {
+                    "count": 0,
+                    "nextCursor": null,
+                    "watermark": "2026-06-30T21:00:00Z"
+                  }
+                }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/Error400" },
+          "401": { "$ref": "#/components/responses/Error401" },
+          "403": { "$ref": "#/components/responses/Error403" },
+          "404": { "$ref": "#/components/responses/Error404" },
+          "405": { "$ref": "#/components/responses/Error405" },
+          "413": { "$ref": "#/components/responses/Error413" },
+          "414": { "$ref": "#/components/responses/Error414" },
+          "429": { "$ref": "#/components/responses/Error429" },
+          "503": { "$ref": "#/components/responses/Error503" }
+        }
+      }
+    },
+    "/metrology-assets": {
+      "get": {
+        "operationId": "read_metrology_assets",
+        "summary": "Equipos de medición",
+        "description": "GET /api/v1/reporting/metrology-assets?date=updated&from=2026-04-01&to=2026-06-30&limit=50",
+        "parameters": [
+          { "$ref": "#/components/parameters/from" },
+          { "$ref": "#/components/parameters/to" },
+          { "$ref": "#/components/parameters/date" },
+          { "$ref": "#/components/parameters/organization" },
+          { "$ref": "#/components/parameters/company" },
+          { "$ref": "#/components/parameters/site" },
+          { "$ref": "#/components/parameters/department" },
+          { "$ref": "#/components/parameters/process" },
+          { "$ref": "#/components/parameters/id" },
+          { "$ref": "#/components/parameters/status" },
+          { "$ref": "#/components/parameters/updatedSince" },
+          { "$ref": "#/components/parameters/limit" },
+          { "$ref": "#/components/parameters/cursor" }
+        ],
+        "responses": {
+          "200": {
+            "description": "Página de registros autorizados",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/metrology-assets" },
+                "example": {
+                  "version": "v1",
+                  "module": "metrology-assets",
+                  "items": [],
+                  "page": {
+                    "count": 0,
+                    "nextCursor": null,
+                    "watermark": "2026-06-30T21:00:00Z"
+                  }
+                }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/Error400" },
+          "401": { "$ref": "#/components/responses/Error401" },
+          "403": { "$ref": "#/components/responses/Error403" },
+          "404": { "$ref": "#/components/responses/Error404" },
+          "405": { "$ref": "#/components/responses/Error405" },
+          "413": { "$ref": "#/components/responses/Error413" },
+          "414": { "$ref": "#/components/responses/Error414" },
+          "429": { "$ref": "#/components/responses/Error429" },
+          "503": { "$ref": "#/components/responses/Error503" }
+        }
+      }
+    },
+    "/calibrations": {
+      "get": {
+        "operationId": "read_calibrations",
+        "summary": "Calibraciones y verificaciones",
+        "description": "GET /api/v1/reporting/calibrations?date=updated&from=2026-04-01&to=2026-06-30&limit=50",
+        "parameters": [
+          { "$ref": "#/components/parameters/from" },
+          { "$ref": "#/components/parameters/to" },
+          { "$ref": "#/components/parameters/date" },
+          { "$ref": "#/components/parameters/organization" },
+          { "$ref": "#/components/parameters/company" },
+          { "$ref": "#/components/parameters/site" },
+          { "$ref": "#/components/parameters/department" },
+          { "$ref": "#/components/parameters/process" },
+          { "$ref": "#/components/parameters/id" },
+          { "$ref": "#/components/parameters/status" },
+          { "$ref": "#/components/parameters/updatedSince" },
+          { "$ref": "#/components/parameters/limit" },
+          { "$ref": "#/components/parameters/cursor" }
+        ],
+        "responses": {
+          "200": {
+            "description": "Página de registros autorizados",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/calibrations" },
+                "example": {
+                  "version": "v1",
+                  "module": "calibrations",
+                  "items": [],
+                  "page": {
+                    "count": 0,
+                    "nextCursor": null,
+                    "watermark": "2026-06-30T21:00:00Z"
+                  }
+                }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/Error400" },
+          "401": { "$ref": "#/components/responses/Error401" },
+          "403": { "$ref": "#/components/responses/Error403" },
+          "404": { "$ref": "#/components/responses/Error404" },
+          "405": { "$ref": "#/components/responses/Error405" },
+          "413": { "$ref": "#/components/responses/Error413" },
+          "414": { "$ref": "#/components/responses/Error414" },
+          "429": { "$ref": "#/components/responses/Error429" },
+          "503": { "$ref": "#/components/responses/Error503" }
+        }
+      }
+    },
+    "/risks": {
+      "get": {
+        "operationId": "read_risks",
+        "summary": "Riesgos y oportunidades",
+        "description": "GET /api/v1/reporting/risks?date=updated&from=2026-04-01&to=2026-06-30&limit=50",
+        "parameters": [
+          { "$ref": "#/components/parameters/from" },
+          { "$ref": "#/components/parameters/to" },
+          { "$ref": "#/components/parameters/date" },
+          { "$ref": "#/components/parameters/organization" },
+          { "$ref": "#/components/parameters/company" },
+          { "$ref": "#/components/parameters/site" },
+          { "$ref": "#/components/parameters/department" },
+          { "$ref": "#/components/parameters/process" },
+          { "$ref": "#/components/parameters/id" },
+          { "$ref": "#/components/parameters/status" },
+          { "$ref": "#/components/parameters/updatedSince" },
+          { "$ref": "#/components/parameters/limit" },
+          { "$ref": "#/components/parameters/cursor" }
+        ],
+        "responses": {
+          "200": {
+            "description": "Página de registros autorizados",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/risks" },
+                "example": {
+                  "version": "v1",
+                  "module": "risks",
+                  "items": [],
+                  "page": {
+                    "count": 0,
+                    "nextCursor": null,
+                    "watermark": "2026-06-30T21:00:00Z"
+                  }
+                }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/Error400" },
+          "401": { "$ref": "#/components/responses/Error401" },
+          "403": { "$ref": "#/components/responses/Error403" },
+          "404": { "$ref": "#/components/responses/Error404" },
+          "405": { "$ref": "#/components/responses/Error405" },
+          "413": { "$ref": "#/components/responses/Error413" },
+          "414": { "$ref": "#/components/responses/Error414" },
+          "429": { "$ref": "#/components/responses/Error429" },
+          "503": { "$ref": "#/components/responses/Error503" }
+        }
+      }
+    },
+    "/documents": {
+      "get": {
+        "operationId": "read_documents",
+        "summary": "Documentos vigentes",
+        "description": "GET /api/v1/reporting/documents?date=updated&from=2026-04-01&to=2026-06-30&limit=50",
+        "parameters": [
+          { "$ref": "#/components/parameters/from" },
+          { "$ref": "#/components/parameters/to" },
+          { "$ref": "#/components/parameters/date" },
+          { "$ref": "#/components/parameters/organization" },
+          { "$ref": "#/components/parameters/company" },
+          { "$ref": "#/components/parameters/site" },
+          { "$ref": "#/components/parameters/department" },
+          { "$ref": "#/components/parameters/process" },
+          { "$ref": "#/components/parameters/id" },
+          { "$ref": "#/components/parameters/status" },
+          { "$ref": "#/components/parameters/updatedSince" },
+          { "$ref": "#/components/parameters/limit" },
+          { "$ref": "#/components/parameters/cursor" }
+        ],
+        "responses": {
+          "200": {
+            "description": "Página de registros autorizados",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/documents" },
+                "example": {
+                  "version": "v1",
+                  "module": "documents",
+                  "items": [],
+                  "page": {
+                    "count": 0,
+                    "nextCursor": null,
+                    "watermark": "2026-06-30T21:00:00Z"
+                  }
+                }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/Error400" },
+          "401": { "$ref": "#/components/responses/Error401" },
+          "403": { "$ref": "#/components/responses/Error403" },
+          "404": { "$ref": "#/components/responses/Error404" },
+          "405": { "$ref": "#/components/responses/Error405" },
+          "413": { "$ref": "#/components/responses/Error413" },
+          "414": { "$ref": "#/components/responses/Error414" },
+          "429": { "$ref": "#/components/responses/Error429" },
+          "503": { "$ref": "#/components/responses/Error503" }
+        }
+      }
+    },
+    "/processes": {
+      "get": {
+        "operationId": "read_processes",
+        "summary": "Procesos",
+        "description": "GET /api/v1/reporting/processes?date=updated&from=2026-04-01&to=2026-06-30&limit=50",
+        "parameters": [
+          { "$ref": "#/components/parameters/from" },
+          { "$ref": "#/components/parameters/to" },
+          { "$ref": "#/components/parameters/date" },
+          { "$ref": "#/components/parameters/organization" },
+          { "$ref": "#/components/parameters/company" },
+          { "$ref": "#/components/parameters/site" },
+          { "$ref": "#/components/parameters/department" },
+          { "$ref": "#/components/parameters/process" },
+          { "$ref": "#/components/parameters/id" },
+          { "$ref": "#/components/parameters/status" },
+          { "$ref": "#/components/parameters/updatedSince" },
+          { "$ref": "#/components/parameters/limit" },
+          { "$ref": "#/components/parameters/cursor" }
+        ],
+        "responses": {
+          "200": {
+            "description": "Página de registros autorizados",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/processes" },
+                "example": {
+                  "version": "v1",
+                  "module": "processes",
+                  "items": [],
+                  "page": {
+                    "count": 0,
+                    "nextCursor": null,
+                    "watermark": "2026-06-30T21:00:00Z"
+                  }
+                }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/Error400" },
+          "401": { "$ref": "#/components/responses/Error401" },
+          "403": { "$ref": "#/components/responses/Error403" },
+          "404": { "$ref": "#/components/responses/Error404" },
+          "405": { "$ref": "#/components/responses/Error405" },
+          "413": { "$ref": "#/components/responses/Error413" },
+          "414": { "$ref": "#/components/responses/Error414" },
+          "429": { "$ref": "#/components/responses/Error429" },
+          "503": { "$ref": "#/components/responses/Error503" }
+        }
+      }
+    },
+    "/departments": {
+      "get": {
+        "operationId": "read_departments",
+        "summary": "Departamentos",
+        "description": "GET /api/v1/reporting/departments?date=updated&from=2026-04-01&to=2026-06-30&limit=50",
+        "parameters": [
+          { "$ref": "#/components/parameters/from" },
+          { "$ref": "#/components/parameters/to" },
+          { "$ref": "#/components/parameters/date" },
+          { "$ref": "#/components/parameters/organization" },
+          { "$ref": "#/components/parameters/company" },
+          { "$ref": "#/components/parameters/site" },
+          { "$ref": "#/components/parameters/department" },
+          { "$ref": "#/components/parameters/process" },
+          { "$ref": "#/components/parameters/id" },
+          { "$ref": "#/components/parameters/status" },
+          { "$ref": "#/components/parameters/updatedSince" },
+          { "$ref": "#/components/parameters/limit" },
+          { "$ref": "#/components/parameters/cursor" }
+        ],
+        "responses": {
+          "200": {
+            "description": "Página de registros autorizados",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/departments" },
+                "example": {
+                  "version": "v1",
+                  "module": "departments",
+                  "items": [],
+                  "page": {
+                    "count": 0,
+                    "nextCursor": null,
+                    "watermark": "2026-06-30T21:00:00Z"
+                  }
+                }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/Error400" },
+          "401": { "$ref": "#/components/responses/Error401" },
+          "403": { "$ref": "#/components/responses/Error403" },
+          "404": { "$ref": "#/components/responses/Error404" },
+          "405": { "$ref": "#/components/responses/Error405" },
+          "413": { "$ref": "#/components/responses/Error413" },
+          "414": { "$ref": "#/components/responses/Error414" },
+          "429": { "$ref": "#/components/responses/Error429" },
+          "503": { "$ref": "#/components/responses/Error503" }
+        }
+      }
+    },
+    "/positions": {
+      "get": {
+        "operationId": "read_positions",
+        "summary": "Puestos",
+        "description": "GET /api/v1/reporting/positions?date=updated&from=2026-04-01&to=2026-06-30&limit=50",
+        "parameters": [
+          { "$ref": "#/components/parameters/from" },
+          { "$ref": "#/components/parameters/to" },
+          { "$ref": "#/components/parameters/date" },
+          { "$ref": "#/components/parameters/organization" },
+          { "$ref": "#/components/parameters/company" },
+          { "$ref": "#/components/parameters/site" },
+          { "$ref": "#/components/parameters/department" },
+          { "$ref": "#/components/parameters/process" },
+          { "$ref": "#/components/parameters/id" },
+          { "$ref": "#/components/parameters/status" },
+          { "$ref": "#/components/parameters/updatedSince" },
+          { "$ref": "#/components/parameters/limit" },
+          { "$ref": "#/components/parameters/cursor" }
+        ],
+        "responses": {
+          "200": {
+            "description": "Página de registros autorizados",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/positions" },
+                "example": {
+                  "version": "v1",
+                  "module": "positions",
+                  "items": [],
+                  "page": {
+                    "count": 0,
+                    "nextCursor": null,
+                    "watermark": "2026-06-30T21:00:00Z"
+                  }
+                }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/Error400" },
+          "401": { "$ref": "#/components/responses/Error401" },
+          "403": { "$ref": "#/components/responses/Error403" },
+          "404": { "$ref": "#/components/responses/Error404" },
+          "405": { "$ref": "#/components/responses/Error405" },
+          "413": { "$ref": "#/components/responses/Error413" },
+          "414": { "$ref": "#/components/responses/Error414" },
+          "429": { "$ref": "#/components/responses/Error429" },
+          "503": { "$ref": "#/components/responses/Error503" }
+        }
+      }
+    },
+    "/improvements": {
+      "get": {
+        "operationId": "read_improvements",
+        "summary": "Mejora continua",
+        "description": "GET /api/v1/reporting/improvements?date=updated&from=2026-04-01&to=2026-06-30&limit=50",
+        "parameters": [
+          { "$ref": "#/components/parameters/from" },
+          { "$ref": "#/components/parameters/to" },
+          { "$ref": "#/components/parameters/date" },
+          { "$ref": "#/components/parameters/organization" },
+          { "$ref": "#/components/parameters/company" },
+          { "$ref": "#/components/parameters/site" },
+          { "$ref": "#/components/parameters/department" },
+          { "$ref": "#/components/parameters/process" },
+          { "$ref": "#/components/parameters/id" },
+          { "$ref": "#/components/parameters/status" },
+          { "$ref": "#/components/parameters/updatedSince" },
+          { "$ref": "#/components/parameters/limit" },
+          { "$ref": "#/components/parameters/cursor" }
+        ],
+        "responses": {
+          "200": {
+            "description": "Página de registros autorizados",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/improvements" },
+                "example": {
+                  "version": "v1",
+                  "module": "improvements",
+                  "items": [],
+                  "page": {
+                    "count": 0,
+                    "nextCursor": null,
+                    "watermark": "2026-06-30T21:00:00Z"
+                  }
+                }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/Error400" },
+          "401": { "$ref": "#/components/responses/Error401" },
+          "403": { "$ref": "#/components/responses/Error403" },
+          "404": { "$ref": "#/components/responses/Error404" },
+          "405": { "$ref": "#/components/responses/Error405" },
+          "413": { "$ref": "#/components/responses/Error413" },
+          "414": { "$ref": "#/components/responses/Error414" },
+          "429": { "$ref": "#/components/responses/Error429" },
+          "503": { "$ref": "#/components/responses/Error503" }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "integration": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "IntegraQ API Key"
+      }
+    },
+    "parameters": {
+      "from": {
+        "name": "from",
+        "in": "query",
+        "description": "Primer día incluido.",
+        "schema": {
+          "type": "string",
+          "format": "date"
+        }
+      },
+      "to": {
+        "name": "to",
+        "in": "query",
+        "description": "Último día incluido.",
+        "schema": {
+          "type": "string",
+          "format": "date"
+        }
+      },
+      "date": {
+        "name": "date",
+        "in": "query",
+        "description": "Eje del periodo. Se omiten las fechas ausentes cuando hay límites.",
+        "schema": {
+          "type": "string",
+          "enum": ["occurred", "evaluated", "closed", "created", "updated"],
+          "default": "occurred"
+        }
+      },
+      "organization": {
+        "name": "organization",
+        "in": "query",
+        "description": "Organización interna emisora.",
+        "schema": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "company": {
+        "name": "company",
+        "in": "query",
+        "description": "Cliente o proveedor.",
+        "schema": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "site": {
+        "name": "site",
+        "in": "query",
+        "description": "Sucursal de la empresa.",
+        "schema": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "department": {
+        "name": "department",
+        "in": "query",
+        "description": "Área autorizada.",
+        "schema": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "process": {
+        "name": "process",
+        "in": "query",
+        "description": "ID exacto del proceso.",
+        "schema": {
+          "type": "string",
+          "maxLength": 160
+        }
+      },
+      "id": {
+        "name": "id",
+        "in": "query",
+        "description": "Identificador original.",
+        "schema": {
+          "type": "string",
+          "maxLength": 160
+        }
+      },
+      "status": {
+        "name": "status",
+        "in": "query",
+        "description": "Estado exacto del registro.",
+        "schema": {
+          "type": "string",
+          "maxLength": 160
+        }
+      },
+      "updatedSince": {
+        "name": "updatedSince",
+        "in": "query",
+        "description": "Marca temporal inclusiva con zona. Repetir desde la última marca completa.",
+        "schema": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "limit": {
+        "name": "limit",
+        "in": "query",
+        "description": "Tamaño de página.",
+        "schema": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100,
+          "default": 50
+        }
+      },
+      "cursor": {
+        "name": "cursor",
+        "in": "query",
+        "description": "Continuación opaca. Repetir todos los filtros y el límite.",
+        "schema": {
+          "type": "string"
+        }
+      }
+    },
+    "responses": {
+      "Error400": {
+        "description": "Filtros o cursor no válidos",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/Error" },
+            "example": {
+              "error": {
+                "status": 400,
+                "message": "Filtros o cursor no válidos"
+              }
+            }
+          }
+        }
+      },
+      "Error401": {
+        "description": "Clave inválida, vencida o revocada",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/Error" },
+            "example": {
+              "error": {
+                "status": 401,
+                "message": "Clave inválida, vencida o revocada"
+              }
+            }
+          }
+        }
+      },
+      "Error403": {
+        "description": "Acceso fuera del alcance o transporte inseguro",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/Error" },
+            "example": {
+              "error": {
+                "status": 403,
+                "message": "Acceso fuera del alcance o transporte inseguro"
+              }
+            }
+          }
+        }
+      },
+      "Error404": {
+        "description": "Módulo desconocido",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/Error" },
+            "example": {
+              "error": {
+                "status": 404,
+                "message": "Módulo desconocido"
+              }
+            }
+          }
+        }
+      },
+      "Error405": {
+        "description": "Solo GET",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/Error" },
+            "example": {
+              "error": {
+                "status": 405,
+                "message": "Solo GET"
+              }
+            }
+          }
+        }
+      },
+      "Error413": {
+        "description": "Reducir la página",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/Error" },
+            "example": {
+              "error": {
+                "status": 413,
+                "message": "Reducir la página"
+              }
+            }
+          }
+        }
+      },
+      "Error414": {
+        "description": "Consulta mayor de 2048 caracteres",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/Error" },
+            "example": {
+              "error": {
+                "status": 414,
+                "message": "Consulta mayor de 2048 caracteres"
+              }
+            }
+          }
+        }
+      },
+      "Error429": {
+        "description": "Cuota agotada. Esperar el plazo Retry-After",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/Error" },
+            "example": {
+              "error": {
+                "status": 429,
+                "message": "Cuota agotada. Esperar el plazo Retry-After"
+              }
+            }
+          }
+        }
+      },
+      "Error503": {
+        "description": "Servicio no disponible",
+        "content": {
+          "application/json": {
+            "schema": { "$ref": "#/components/schemas/Error" },
+            "example": {
+              "error": {
+                "status": 503,
+                "message": "Servicio no disponible"
+              }
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "required": ["error"],
+        "properties": {
+          "error": {
+            "type": "object",
+            "required": ["status", "message"],
+            "properties": {
+              "status": {
+                "type": "integer"
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      },
+      "Page": {
+        "type": "object",
+        "required": ["count", "nextCursor", "watermark"],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "nextCursor": {
+            "type": ["string", "null"]
+          },
+          "watermark": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "additionalProperties": false
+      },
+      "Links": {
+        "type": "object",
+        "required": ["self", "module"],
+        "properties": {
+          "self": {
+            "type": "string"
+          },
+          "module": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "Record": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "code": {
+            "type": ["string", "null"]
+          },
+          "organization": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "company": {
+            "type": ["string", "null"],
+            "format": "uuid"
+          },
+          "site": {
+            "type": ["string", "null"],
+            "format": "uuid"
+          },
+          "processes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "departments": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "status": {
+            "type": ["string", "null"]
+          },
+          "occurred": {
+            "type": ["string", "null"],
+            "format": "date"
+          },
+          "createdAt": {
+            "type": ["string", "null"],
+            "format": "date-time"
+          },
+          "evaluated": {
+            "type": ["string", "null"],
+            "format": "date"
+          },
+          "closed": {
+            "type": ["string", "null"],
+            "format": "date"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "source": {
+            "type": "string"
+          },
+          "links": { "$ref": "#/components/schemas/Links" }
+        },
+        "required": ["id", "code", "organization", "company", "site", "processes", "departments", "status", "occurred", "createdAt", "evaluated", "closed", "updatedAt", "source", "links"]
+      },
+      "indicators": {
+        "type": "object",
+        "required": ["version", "module", "items", "page"],
+        "properties": {
+          "version": {
+            "const": "v1"
+          },
+          "module": {
+            "const": "indicators"
+          },
+          "items": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "allOf": [
+                { "$ref": "#/components/schemas/Record" },
+                {
+                  "type": "object",
+                  "required": ["source", "data"],
+                  "properties": {
+                    "source": {
+                      "const": "indicator_definitions"
+                    },
+                    "data": {
+                      "type": "object",
+                      "required": ["name", "qualityObjective", "directionObjective", "metric", "directionMetric", "periodicity", "unit", "rule", "target", "minimum", "maximum", "tolerancePercent", "compliant", "marginal", "noncompliant"],
+                      "properties": {
+                        "name": {
+                          "type": ["string", "null"]
+                        },
+                        "qualityObjective": {
+                          "type": ["string", "null"]
+                        },
+                        "directionObjective": {
+                          "type": ["string", "null"]
+                        },
+                        "metric": {
+                          "type": ["string", "null"]
+                        },
+                        "directionMetric": {
+                          "type": ["string", "null"]
+                        },
+                        "periodicity": {
+                          "type": ["string", "null"]
+                        },
+                        "unit": {
+                          "type": ["string", "null"]
+                        },
+                        "rule": {
+                          "type": ["string", "null"]
+                        },
+                        "target": {
+                          "type": ["number", "null"]
+                        },
+                        "minimum": {
+                          "type": ["number", "null"]
+                        },
+                        "maximum": {
+                          "type": ["number", "null"]
+                        },
+                        "tolerancePercent": {
+                          "type": ["number", "null"]
+                        },
+                        "compliant": {
+                          "type": ["string", "null"]
+                        },
+                        "marginal": {
+                          "type": ["string", "null"]
+                        },
+                        "noncompliant": {
+                          "type": ["string", "null"]
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  }
+                }
+              ],
+              "unevaluatedProperties": false
+            }
+          },
+          "page": { "$ref": "#/components/schemas/Page" }
+        },
+        "additionalProperties": false
+      },
+      "indicator-results": {
+        "type": "object",
+        "required": ["version", "module", "items", "page"],
+        "properties": {
+          "version": {
+            "const": "v1"
+          },
+          "module": {
+            "const": "indicator-results"
+          },
+          "items": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "allOf": [
+                { "$ref": "#/components/schemas/Record" },
+                {
+                  "type": "object",
+                  "required": ["source", "data"],
+                  "properties": {
+                    "source": {
+                      "const": "indicator_results"
+                    },
+                    "data": {
+                      "type": "object",
+                      "required": ["indicatorId", "periodId", "year", "quarter", "value", "unit", "submittedAt"],
+                      "properties": {
+                        "indicatorId": {
+                          "type": ["string", "null"]
+                        },
+                        "periodId": {
+                          "type": ["string", "null"]
+                        },
+                        "year": {
+                          "type": ["integer", "null"]
+                        },
+                        "quarter": {
+                          "type": ["string", "null"]
+                        },
+                        "value": {
+                          "type": ["number", "null"]
+                        },
+                        "unit": {
+                          "type": ["string", "null"]
+                        },
+                        "submittedAt": {
+                          "type": ["string", "null"]
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  }
+                }
+              ],
+              "unevaluatedProperties": false
+            }
+          },
+          "page": { "$ref": "#/components/schemas/Page" }
+        },
+        "additionalProperties": false
+      },
+      "audits": {
+        "type": "object",
+        "required": ["version", "module", "items", "page"],
+        "properties": {
+          "version": {
+            "const": "v1"
+          },
+          "module": {
+            "const": "audits"
+          },
+          "items": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "allOf": [
+                { "$ref": "#/components/schemas/Record" },
+                {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "required": ["source", "data"],
+                      "properties": {
+                        "source": {
+                          "const": "iq_module_intake"
+                        },
+                        "data": {
+                          "type": "object",
+                          "required": ["type", "title", "start", "end", "windowStart", "windowEnd", "registeredAt"],
+                          "properties": {
+                            "type": {
+                              "type": ["string", "null"]
+                            },
+                            "title": {
+                              "type": ["string", "null"]
+                            },
+                            "start": {
+                              "type": ["string", "null"]
+                            },
+                            "end": {
+                              "type": ["string", "null"]
+                            },
+                            "windowStart": {
+                              "type": ["string", "null"]
+                            },
+                            "windowEnd": {
+                              "type": ["string", "null"]
+                            },
+                            "registeredAt": {
+                              "type": ["string", "null"]
+                            }
+                          },
+                          "additionalProperties": false
+                        }
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "required": ["source", "data"],
+                      "properties": {
+                        "source": {
+                          "const": "audits"
+                        },
+                        "data": {
+                          "type": "object",
+                          "required": ["type", "title", "score", "start", "end", "windowStart", "windowEnd"],
+                          "properties": {
+                            "type": {
+                              "type": ["string", "null"]
+                            },
+                            "title": {
+                              "type": ["string", "null"]
+                            },
+                            "score": {
+                              "type": ["number", "null"]
+                            },
+                            "start": {
+                              "type": ["string", "null"]
+                            },
+                            "end": {
+                              "type": ["string", "null"]
+                            },
+                            "windowStart": {
+                              "type": ["string", "null"]
+                            },
+                            "windowEnd": {
+                              "type": ["string", "null"]
+                            }
+                          },
+                          "additionalProperties": false
+                        }
+                      }
+                    }
+                  ]
+                }
+              ],
+              "unevaluatedProperties": false
+            }
+          },
+          "page": { "$ref": "#/components/schemas/Page" }
+        },
+        "additionalProperties": false
+      },
+      "external-audits": {
+        "type": "object",
+        "required": ["version", "module", "items", "page"],
+        "properties": {
+          "version": {
+            "const": "v1"
+          },
+          "module": {
+            "const": "external-audits"
+          },
+          "items": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "allOf": [
+                { "$ref": "#/components/schemas/Record" },
+                {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "required": ["source", "data"],
+                      "properties": {
+                        "source": {
+                          "const": "iq_module_intake"
+                        },
+                        "data": {
+                          "type": "object",
+                          "required": ["type", "title", "start", "end", "windowStart", "windowEnd", "registeredAt"],
+                          "properties": {
+                            "type": {
+                              "type": ["string", "null"]
+                            },
+                            "title": {
+                              "type": ["string", "null"]
+                            },
+                            "start": {
+                              "type": ["string", "null"]
+                            },
+                            "end": {
+                              "type": ["string", "null"]
+                            },
+                            "windowStart": {
+                              "type": ["string", "null"]
+                            },
+                            "windowEnd": {
+                              "type": ["string", "null"]
+                            },
+                            "registeredAt": {
+                              "type": ["string", "null"]
+                            }
+                          },
+                          "additionalProperties": false
+                        }
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "required": ["source", "data"],
+                      "properties": {
+                        "source": {
+                          "const": "audits"
+                        },
+                        "data": {
+                          "type": "object",
+                          "required": ["type", "title", "score", "start", "end", "windowStart", "windowEnd"],
+                          "properties": {
+                            "type": {
+                              "type": ["string", "null"]
+                            },
+                            "title": {
+                              "type": ["string", "null"]
+                            },
+                            "score": {
+                              "type": ["number", "null"]
+                            },
+                            "start": {
+                              "type": ["string", "null"]
+                            },
+                            "end": {
+                              "type": ["string", "null"]
+                            },
+                            "windowStart": {
+                              "type": ["string", "null"]
+                            },
+                            "windowEnd": {
+                              "type": ["string", "null"]
+                            }
+                          },
+                          "additionalProperties": false
+                        }
+                      }
+                    }
+                  ]
+                }
+              ],
+              "unevaluatedProperties": false
+            }
+          },
+          "page": { "$ref": "#/components/schemas/Page" }
+        },
+        "additionalProperties": false
+      },
+      "audit-programs": {
+        "type": "object",
+        "required": ["version", "module", "items", "page"],
+        "properties": {
+          "version": {
+            "const": "v1"
+          },
+          "module": {
+            "const": "audit-programs"
+          },
+          "items": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "allOf": [
+                { "$ref": "#/components/schemas/Record" },
+                {
+                  "type": "object",
+                  "required": ["source", "data"],
+                  "properties": {
+                    "source": {
+                      "const": "audit_program_year_details"
+                    },
+                    "data": {
+                      "type": "object",
+                      "required": ["year", "revision", "resources", "risks"],
+                      "properties": {
+                        "year": {
+                          "type": ["integer", "null"]
+                        },
+                        "revision": {
+                          "type": ["integer", "null"]
+                        },
+                        "resources": {
+                          "type": ["string", "null"]
+                        },
+                        "risks": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "required": ["risk", "action"],
+                            "properties": {
+                              "risk": {
+                                "type": "string"
+                              },
+                              "action": {
+                                "type": "string"
+                              }
+                            },
+                            "additionalProperties": false
+                          }
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  }
+                }
+              ],
+              "unevaluatedProperties": false
+            }
+          },
+          "page": { "$ref": "#/components/schemas/Page" }
+        },
+        "additionalProperties": false
+      },
+      "supplier-audits": {
+        "type": "object",
+        "required": ["version", "module", "items", "page"],
+        "properties": {
+          "version": {
+            "const": "v1"
+          },
+          "module": {
+            "const": "supplier-audits"
+          },
+          "items": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "allOf": [
+                { "$ref": "#/components/schemas/Record" },
+                {
+                  "type": "object",
+                  "required": ["source", "data"],
+                  "properties": {
+                    "source": {
+                      "const": "supplier_audit_events"
+                    },
+                    "data": {
+                      "type": "object",
+                      "required": ["year", "month", "precision", "plannedDate", "actualDate", "method"],
+                      "properties": {
+                        "year": {
+                          "type": ["integer", "null"]
+                        },
+                        "month": {
+                          "type": ["integer", "null"]
+                        },
+                        "precision": {
+                          "type": ["string", "null"]
+                        },
+                        "plannedDate": {
+                          "type": ["string", "null"]
+                        },
+                        "actualDate": {
+                          "type": ["string", "null"]
+                        },
+                        "method": {
+                          "type": ["string", "null"]
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  }
+                }
+              ],
+              "unevaluatedProperties": false
+            }
+          },
+          "page": { "$ref": "#/components/schemas/Page" }
+        },
+        "additionalProperties": false
+      },
+      "corrective-actions": {
+        "type": "object",
+        "required": ["version", "module", "items", "page"],
+        "properties": {
+          "version": {
+            "const": "v1"
+          },
+          "module": {
+            "const": "corrective-actions"
+          },
+          "items": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "allOf": [
+                { "$ref": "#/components/schemas/Record" },
+                {
+                  "type": "object",
+                  "required": ["source", "data"],
+                  "properties": {
+                    "source": {
+                      "const": "corrective_actions"
+                    },
+                    "data": {
+                      "type": "object",
+                      "required": ["source", "severity", "dueDate", "verifiedProgress", "verifiedAt", "progressUnavailable"],
+                      "properties": {
+                        "source": {
+                          "type": ["string", "null"]
+                        },
+                        "severity": {
+                          "type": ["string", "null"]
+                        },
+                        "dueDate": {
+                          "type": ["string", "null"]
+                        },
+                        "verifiedProgress": {
+                          "type": ["number", "null"]
+                        },
+                        "verifiedAt": {
+                          "type": ["string", "null"]
+                        },
+                        "progressUnavailable": {
+                          "type": ["boolean", "null"]
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  }
+                }
+              ],
+              "unevaluatedProperties": false
+            }
+          },
+          "page": { "$ref": "#/components/schemas/Page" }
+        },
+        "additionalProperties": false
+      },
+      "action-plans": {
+        "type": "object",
+        "required": ["version", "module", "items", "page"],
+        "properties": {
+          "version": {
+            "const": "v1"
+          },
+          "module": {
+            "const": "action-plans"
+          },
+          "items": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "allOf": [
+                { "$ref": "#/components/schemas/Record" },
+                {
+                  "type": "object",
+                  "required": ["source", "data"],
+                  "properties": {
+                    "source": {
+                      "const": "corrective_action_plans"
+                    },
+                    "data": {
+                      "type": "object",
+                      "required": ["actionId", "category", "dueDate", "effectiveness"],
+                      "properties": {
+                        "actionId": {
+                          "type": ["string", "null"]
+                        },
+                        "category": {
+                          "type": ["string", "null"]
+                        },
+                        "dueDate": {
+                          "type": ["string", "null"]
+                        },
+                        "effectiveness": {
+                          "type": ["string", "null"]
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  }
+                }
+              ],
+              "unevaluatedProperties": false
+            }
+          },
+          "page": { "$ref": "#/components/schemas/Page" }
+        },
+        "additionalProperties": false
+      },
+      "rncp": {
+        "type": "object",
+        "required": ["version", "module", "items", "page"],
+        "properties": {
+          "version": {
+            "const": "v1"
+          },
+          "module": {
+            "const": "rncp"
+          },
+          "items": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "allOf": [
+                { "$ref": "#/components/schemas/Record" },
+                {
+                  "type": "object",
+                  "required": ["source", "data"],
+                  "properties": {
+                    "source": {
+                      "const": "supplier_rncp_reports"
+                    },
+                    "data": {
+                      "type": "object",
+                      "required": ["finding", "quantity", "classification", "responseDueDate", "submittedAt"],
+                      "properties": {
+                        "finding": {
+                          "type": ["string", "null"]
+                        },
+                        "quantity": {
+                          "type": ["number", "null"]
+                        },
+                        "classification": {
+                          "type": ["string", "null"]
+                        },
+                        "responseDueDate": {
+                          "type": ["string", "null"]
+                        },
+                        "submittedAt": {
+                          "type": ["string", "null"]
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  }
+                }
+              ],
+              "unevaluatedProperties": false
+            }
+          },
+          "page": { "$ref": "#/components/schemas/Page" }
+        },
+        "additionalProperties": false
+      },
+      "suppliers": {
+        "type": "object",
+        "required": ["version", "module", "items", "page"],
+        "properties": {
+          "version": {
+            "const": "v1"
+          },
+          "module": {
+            "const": "suppliers"
+          },
+          "items": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "allOf": [
+                { "$ref": "#/components/schemas/Record" },
+                {
+                  "type": "object",
+                  "required": ["source", "data"],
+                  "properties": {
+                    "source": {
+                      "const": "organizations"
+                    },
+                    "data": {
+                      "type": "object",
+                      "required": ["name", "category", "effectiveness", "level", "auditRequired"],
+                      "properties": {
+                        "name": {
+                          "type": ["string", "null"]
+                        },
+                        "category": {
+                          "type": ["string", "null"]
+                        },
+                        "effectiveness": {
+                          "type": ["number", "null"]
+                        },
+                        "level": {
+                          "type": ["number", "null"]
+                        },
+                        "auditRequired": {
+                          "type": ["boolean", "null"]
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  }
+                }
+              ],
+              "unevaluatedProperties": false
+            }
+          },
+          "page": { "$ref": "#/components/schemas/Page" }
+        },
+        "additionalProperties": false
+      },
+      "supplier-assessments": {
+        "type": "object",
+        "required": ["version", "module", "items", "page"],
+        "properties": {
+          "version": {
+            "const": "v1"
+          },
+          "module": {
+            "const": "supplier-assessments"
+          },
+          "items": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "allOf": [
+                { "$ref": "#/components/schemas/Record" },
+                {
+                  "type": "object",
+                  "required": ["source", "data"],
+                  "properties": {
+                    "source": {
+                      "const": "supplier_assessments"
+                    },
+                    "data": {
+                      "type": "object",
+                      "required": ["type", "score", "classification", "auditEventId"],
+                      "properties": {
+                        "type": {
+                          "type": ["string", "null"]
+                        },
+                        "score": {
+                          "type": ["number", "null"]
+                        },
+                        "classification": {
+                          "type": ["string", "null"]
+                        },
+                        "auditEventId": {
+                          "type": ["string", "null"]
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  }
+                }
+              ],
+              "unevaluatedProperties": false
+            }
+          },
+          "page": { "$ref": "#/components/schemas/Page" }
+        },
+        "additionalProperties": false
+      },
+      "supplier-evaluations": {
+        "type": "object",
+        "required": ["version", "module", "items", "page"],
+        "properties": {
+          "version": {
+            "const": "v1"
+          },
+          "module": {
+            "const": "supplier-evaluations"
+          },
+          "items": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "allOf": [
+                { "$ref": "#/components/schemas/Record" },
+                {
+                  "type": "object",
+                  "required": ["source", "data"],
+                  "properties": {
+                    "source": {
+                      "const": "supplier_quality_evaluations"
+                    },
+                    "data": {
+                      "type": "object",
+                      "required": ["periodStart", "periodEnd", "purchases", "nonQuality", "effectiveness", "level"],
+                      "properties": {
+                        "periodStart": {
+                          "type": ["string", "null"]
+                        },
+                        "periodEnd": {
+                          "type": ["string", "null"]
+                        },
+                        "purchases": {
+                          "type": ["number", "null"]
+                        },
+                        "nonQuality": {
+                          "type": ["number", "null"]
+                        },
+                        "effectiveness": {
+                          "type": ["number", "null"]
+                        },
+                        "level": {
+                          "type": ["number", "null"]
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  }
+                }
+              ],
+              "unevaluatedProperties": false
+            }
+          },
+          "page": { "$ref": "#/components/schemas/Page" }
+        },
+        "additionalProperties": false
+      },
+      "customer-claims": {
+        "type": "object",
+        "required": ["version", "module", "items", "page"],
+        "properties": {
+          "version": {
+            "const": "v1"
+          },
+          "module": {
+            "const": "customer-claims"
+          },
+          "items": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "allOf": [
+                { "$ref": "#/components/schemas/Record" },
+                {
+                  "type": "object",
+                  "required": ["source", "data"],
+                  "properties": {
+                    "source": {
+                      "const": "quality_cases"
+                    },
+                    "data": {
+                      "type": "object",
+                      "required": ["type", "cancelledAt"],
+                      "properties": {
+                        "type": {
+                          "type": ["string", "null"]
+                        },
+                        "cancelledAt": {
+                          "type": ["string", "null"]
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  }
+                }
+              ],
+              "unevaluatedProperties": false
+            }
+          },
+          "page": { "$ref": "#/components/schemas/Page" }
+        },
+        "additionalProperties": false
+      },
+      "metrology-assets": {
+        "type": "object",
+        "required": ["version", "module", "items", "page"],
+        "properties": {
+          "version": {
+            "const": "v1"
+          },
+          "module": {
+            "const": "metrology-assets"
+          },
+          "items": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "allOf": [
+                { "$ref": "#/components/schemas/Record" },
+                {
+                  "type": "object",
+                  "required": ["source", "data"],
+                  "properties": {
+                    "source": {
+                      "const": "form_records"
+                    },
+                    "data": {
+                      "type": "object",
+                      "required": ["name", "activity", "model", "measurementRange", "resolution", "frequencyMonths", "frequencyDays", "nextDueDate", "lastCompletedAt", "isReferenceStandard"],
+                      "properties": {
+                        "name": {
+                          "type": ["string", "null"]
+                        },
+                        "activity": {
+                          "type": ["string", "null"]
+                        },
+                        "model": {
+                          "type": ["string", "null"]
+                        },
+                        "measurementRange": {
+                          "type": ["string", "null"]
+                        },
+                        "resolution": {
+                          "type": ["string", "null"]
+                        },
+                        "frequencyMonths": {
+                          "type": ["string", "null"]
+                        },
+                        "frequencyDays": {
+                          "type": ["string", "null"]
+                        },
+                        "nextDueDate": {
+                          "type": ["string", "null"]
+                        },
+                        "lastCompletedAt": {
+                          "type": ["string", "null"]
+                        },
+                        "isReferenceStandard": {
+                          "type": ["string", "null"]
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  }
+                }
+              ],
+              "unevaluatedProperties": false
+            }
+          },
+          "page": { "$ref": "#/components/schemas/Page" }
+        },
+        "additionalProperties": false
+      },
+      "calibrations": {
+        "type": "object",
+        "required": ["version", "module", "items", "page"],
+        "properties": {
+          "version": {
+            "const": "v1"
+          },
+          "module": {
+            "const": "calibrations"
+          },
+          "items": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "allOf": [
+                { "$ref": "#/components/schemas/Record" },
+                {
+                  "type": "object",
+                  "required": ["source", "data"],
+                  "properties": {
+                    "source": {
+                      "const": "form_records"
+                    },
+                    "data": {
+                      "type": "object",
+                      "required": ["assetId", "template", "result", "nextDueDate"],
+                      "properties": {
+                        "assetId": {
+                          "type": ["string", "null"]
+                        },
+                        "template": {
+                          "type": ["string", "null"]
+                        },
+                        "result": {
+                          "type": ["string", "null"]
+                        },
+                        "nextDueDate": {
+                          "type": ["string", "null"]
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  }
+                }
+              ],
+              "unevaluatedProperties": false
+            }
+          },
+          "page": { "$ref": "#/components/schemas/Page" }
+        },
+        "additionalProperties": false
+      },
+      "risks": {
+        "type": "object",
+        "required": ["version", "module", "items", "page"],
+        "properties": {
+          "version": {
+            "const": "v1"
+          },
+          "module": {
+            "const": "risks"
+          },
+          "items": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "allOf": [
+                { "$ref": "#/components/schemas/Record" },
+                {
+                  "type": "object",
+                  "required": ["source", "data"],
+                  "properties": {
+                    "source": {
+                      "const": "form_records"
+                    },
+                    "data": {
+                      "type": "object",
+                      "required": ["kind", "cycle", "title", "severity", "occurrence", "detection", "so", "sod", "level"],
+                      "properties": {
+                        "kind": {
+                          "type": ["string", "null"]
+                        },
+                        "cycle": {
+                          "type": ["string", "null"]
+                        },
+                        "title": {
+                          "type": ["string", "null"]
+                        },
+                        "severity": {
+                          "type": ["string", "null"]
+                        },
+                        "occurrence": {
+                          "type": ["string", "null"]
+                        },
+                        "detection": {
+                          "type": ["string", "null"]
+                        },
+                        "so": {
+                          "type": ["string", "null"]
+                        },
+                        "sod": {
+                          "type": ["string", "null"]
+                        },
+                        "level": {
+                          "type": ["string", "null"]
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  }
+                }
+              ],
+              "unevaluatedProperties": false
+            }
+          },
+          "page": { "$ref": "#/components/schemas/Page" }
+        },
+        "additionalProperties": false
+      },
+      "documents": {
+        "type": "object",
+        "required": ["version", "module", "items", "page"],
+        "properties": {
+          "version": {
+            "const": "v1"
+          },
+          "module": {
+            "const": "documents"
+          },
+          "items": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "allOf": [
+                { "$ref": "#/components/schemas/Record" },
+                {
+                  "type": "object",
+                  "required": ["source", "data"],
+                  "properties": {
+                    "source": {
+                      "const": "controlled_document_versions"
+                    },
+                    "data": {
+                      "type": "object",
+                      "required": ["documentId", "title", "revision", "version", "authorizedAt"],
+                      "properties": {
+                        "documentId": {
+                          "type": ["string", "null"]
+                        },
+                        "title": {
+                          "type": ["string", "null"]
+                        },
+                        "revision": {
+                          "type": ["integer", "null"]
+                        },
+                        "version": {
+                          "type": ["integer", "null"]
+                        },
+                        "authorizedAt": {
+                          "type": ["string", "null"]
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  }
+                }
+              ],
+              "unevaluatedProperties": false
+            }
+          },
+          "page": { "$ref": "#/components/schemas/Page" }
+        },
+        "additionalProperties": false
+      },
+      "processes": {
+        "type": "object",
+        "required": ["version", "module", "items", "page"],
+        "properties": {
+          "version": {
+            "const": "v1"
+          },
+          "module": {
+            "const": "processes"
+          },
+          "items": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "allOf": [
+                { "$ref": "#/components/schemas/Record" },
+                {
+                  "type": "object",
+                  "required": ["source", "data"],
+                  "properties": {
+                    "source": {
+                      "const": "processes"
+                    },
+                    "data": {
+                      "type": "object",
+                      "required": ["name", "parentId", "level", "validation", "auditable"],
+                      "properties": {
+                        "name": {
+                          "type": ["string", "null"]
+                        },
+                        "parentId": {
+                          "type": ["string", "null"]
+                        },
+                        "level": {
+                          "type": ["string", "null"]
+                        },
+                        "validation": {
+                          "type": ["string", "null"]
+                        },
+                        "auditable": {
+                          "type": ["boolean", "null"]
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  }
+                }
+              ],
+              "unevaluatedProperties": false
+            }
+          },
+          "page": { "$ref": "#/components/schemas/Page" }
+        },
+        "additionalProperties": false
+      },
+      "departments": {
+        "type": "object",
+        "required": ["version", "module", "items", "page"],
+        "properties": {
+          "version": {
+            "const": "v1"
+          },
+          "module": {
+            "const": "departments"
+          },
+          "items": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "allOf": [
+                { "$ref": "#/components/schemas/Record" },
+                {
+                  "type": "object",
+                  "required": ["source", "data"],
+                  "properties": {
+                    "source": {
+                      "const": "areas"
+                    },
+                    "data": {
+                      "type": "object",
+                      "required": ["name"],
+                      "properties": {
+                        "name": {
+                          "type": ["string", "null"]
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  }
+                }
+              ],
+              "unevaluatedProperties": false
+            }
+          },
+          "page": { "$ref": "#/components/schemas/Page" }
+        },
+        "additionalProperties": false
+      },
+      "positions": {
+        "type": "object",
+        "required": ["version", "module", "items", "page"],
+        "properties": {
+          "version": {
+            "const": "v1"
+          },
+          "module": {
+            "const": "positions"
+          },
+          "items": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "allOf": [
+                { "$ref": "#/components/schemas/Record" },
+                {
+                  "type": "object",
+                  "required": ["source", "data"],
+                  "properties": {
+                    "source": {
+                      "const": "positions"
+                    },
+                    "data": {
+                      "type": "object",
+                      "required": ["name", "parentId", "level"],
+                      "properties": {
+                        "name": {
+                          "type": ["string", "null"]
+                        },
+                        "parentId": {
+                          "type": ["string", "null"]
+                        },
+                        "level": {
+                          "type": ["integer", "null"]
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  }
+                }
+              ],
+              "unevaluatedProperties": false
+            }
+          },
+          "page": { "$ref": "#/components/schemas/Page" }
+        },
+        "additionalProperties": false
+      },
+      "improvements": {
+        "type": "object",
+        "required": ["version", "module", "items", "page"],
+        "properties": {
+          "version": {
+            "const": "v1"
+          },
+          "module": {
+            "const": "improvements"
+          },
+          "items": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "allOf": [
+                { "$ref": "#/components/schemas/Record" },
+                {
+                  "type": "object",
+                  "required": ["source", "data"],
+                  "properties": {
+                    "source": {
+                      "const": "iq_module_intake"
+                    },
+                    "data": {
+                      "type": "object",
+                      "required": ["title", "type", "metric", "baseline", "target", "targetDate", "registeredAt"],
+                      "properties": {
+                        "title": {
+                          "type": ["string", "null"]
+                        },
+                        "type": {
+                          "type": ["string", "null"]
+                        },
+                        "metric": {
+                          "type": ["string", "null"]
+                        },
+                        "baseline": {
+                          "type": ["string", "null"]
+                        },
+                        "target": {
+                          "type": ["string", "null"]
+                        },
+                        "targetDate": {
+                          "type": ["string", "null"]
+                        },
+                        "registeredAt": {
+                          "type": ["string", "null"]
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  }
+                }
+              ],
+              "unevaluatedProperties": false
+            }
+          },
+          "page": { "$ref": "#/components/schemas/Page" }
+        },
+        "additionalProperties": false
+      }
+    }
+  }
+}
