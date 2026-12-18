@@ -79,8 +79,14 @@ export async function verifyAuthenticatedApi(execute, codes) {
         on conflict(user_id,permission_id) do update set allowed=excluded.allowed;`]);
       for(const [i,jwt] of sessions.entries()){
         const rights=await sessionPermissions(jwt);
+        const reporting=org=>api(jwt,"rpc/has_permission",{
+          requested_permission:"integraciones.administrar",requested_organization_id:org,
+        });
+        assert.equal(await reporting("00000000-0000-4000-8000-000000000001"),allowed && subjects[i]===1);
+        assert.equal(await reporting("00000000-0000-4000-8000-000000000002"),false);
         for(const code of codes){
-          const expected=allowed && subjects[i]!==4 && (subjects[i]===1 || code!=="proveedores.regularizar_titularidad");
+          const adminOnly=code==="proveedores.regularizar_titularidad" || code==="integraciones.administrar";
+          const expected=allowed && subjects[i]!==4 && (subjects[i]===1 || !adminOnly);
           assert.equal(rights[code]??false,expected,`HTTP ${subjects[i]} ${code} ${allowed}`);
         }
       }

@@ -112,6 +112,15 @@ sql.push(read("supabase/tests/prd-seg-01-r2.sql"));
 // Source the editable keys from the same catalogue rendered by Usuarios y acceso.
 const codes = [...read("src/lib/specific-permissions.ts").matchAll(/\["([a-z_]+\.[a-z_]+)",/g)].map(match => match[1]);
 assert.ok(codes.length >= 50 && new Set(codes).size === codes.length);
+assert.ok(codes.includes("integraciones.administrar"));
+// Exercise the exact pending authorization block under the real R2 functions.
+// Only this disposable fixture needs to undo it before testing R2's own rollback.
+sql.push(`create table integraq_private.reporting_test_baseline as
+  select pg_get_functiondef(signature) as ddl
+  from unnest(array['public.has_permission(text,uuid,uuid,text,uuid,boolean,uuid)',
+                    'public.iq_quality_session_permissions()']::regprocedure[]) f(signature);`);
+sql.push(definition(migration+"20261218143000_reporting_v1.sql",
+  /insert into public\.permissions\(id,code,module,action,description,risk_level\)[\s\S]*?end \$reporting_authorization\$;/));
 const catalogue = codes.map(code => "('" + code + "')").join(",");
 sql.push(read("supabase/tests/prd-seg-01-r2-catalog.sql").replace("/* editable catalogue */",catalogue));
 const supplierCalendar=migration+"20261106221636_supplier_audit_calendar.sql";
@@ -141,6 +150,13 @@ sql.push("begin;",accessSetup);
 routine(core,"sync_user_access_from_profile");
 sql.push(read(migration+"20261217203000_user_access_lifecycle.sql").replace(/^begin;$/m,"").replace(/commit;\s*$/,""),accessTests,"rollback;");
 const rollbackStart=sql.length;
+sql.push(`do $restore$ declare original text;
+begin
+  for original in select ddl from integraq_private.reporting_test_baseline loop
+    execute original;
+  end loop;
+end $restore$;
+drop table integraq_private.reporting_test_baseline;`);
 sql.push(read("supabase/operations/prd_seg_01_1_r3_rollback.sql"));
 sql.push(read("supabase/operations/prd_seg_01_1_r2_rollback.sql"));
 sql.push(read("supabase/operations/prd_seg_01_1_r1_rollback.sql"));

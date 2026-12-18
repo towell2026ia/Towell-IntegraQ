@@ -43,12 +43,21 @@ begin
     else expected:=item.code in ('rncp.crear_rncp','rncp.editar_rncp') or stage in ('role','inherit'); end if;
     if stage in ('allow','revoke') then expected:=stage='allow'; end if;
     if subject.user_type not in ('administrator','internal') or item.code='proveedores.regularizar_titularidad' and subject.user_type<>'administrator' then expected:=false; end if;
+    -- Unlike role-based privileges, this capability always requires an individual administrator grant.
+    if item.code='integraciones.administrar' then
+     expected:=subject.user_type='administrator' and stage='allow';
+    end if;
     set local role authenticated;
     effective:=coalesce((iq_quality_session_permissions()->>item.code)::boolean,false);
     perform test_assert(effective=expected,format('R2-18 %s %s %s expected %s',subject.user_type,item.code,stage,expected));
     perform test_assert(not has_permission(item.code,'00000000-0000-4000-8000-000000000002'),'R2-11 foreign organization '||item.code);
     if subject.user_type in ('administrator','internal') then
      perform test_assert(has_permission(item.code,'00000000-0000-4000-8000-000000000001')=expected,'R2-18 generic decision '||item.code);
+    end if;
+    if item.code='integraciones.administrar' then
+     perform test_assert(not has_permission(item.code),'Reporting requires an explicit organization');
+     perform test_assert(not has_permission(item.code,'00000000-0000-4000-8000-000000000002',null,null,subject.id,true),
+                         'Reporting assignment must not bypass foreign organization denial');
     end if;
     if item.code like 'rncp.%' then
      perform test_assert(has_permission(item.code,'00000000-0000-4000-8000-000000000001')=expected,'R2-18 generic RNCP parity');

@@ -9,6 +9,43 @@ grant usage on schema iq_reporting to iq_reporting_reader;
 insert into public.permissions(id,code,module,action,description,risk_level)
 values ('de168d64-f2a7-4ab2-9e37-914b3080631a','integraciones.administrar','integraciones','administrar','Administrar integraciones y claves de lectura','CRITICAL');
 
+-- Intercept this one grant before R2's administrator and role fallbacks.
+-- Keep the installed R2 bodies, owners, signatures and EXECUTE privileges.
+do $reporting_authorization$
+declare
+  permission_def text := pg_get_functiondef('public.has_permission(text,uuid,uuid,text,uuid,boolean,uuid)'::regprocedure);
+  session_def text := pg_get_functiondef('public.iq_quality_session_permissions()'::regprocedure);
+  permission_anchor constant text := 'select case when requested_organization_id is not null';
+  session_anchor constant text := 'select coalesce(jsonb_object_agg(';
+begin
+  if cardinality(string_to_array(permission_def,permission_anchor)) <> 2
+     or cardinality(string_to_array(session_def,session_anchor)) <> 2 then
+    raise exception 'IQ-API-01 requires the R2 permission and session functions';
+  end if;
+
+  execute replace(permission_def,permission_anchor,$guard$select case
+    when requested_permission='integraciones.administrar' then exists (
+      select 1 from public.profiles p
+      join public.organizations o on o.id=p.organization_id
+      join public.user_permission_overrides u on u.user_id=p.id
+      join public.permissions k on k.id=u.permission_id
+      where p.id=auth.uid() and p.user_type='administrator' and p.status='active'
+        and p.workspace_mode='production' and o.active and o.kind='internal' and o.deleted_at is null
+        and p.organization_id=requested_organization_id
+        and requested_area_id is null and requested_process_id is null and record_owner_id is null
+        and not coalesce(is_assigned,false) and requested_company_id is null
+        and k.id='de168d64-f2a7-4ab2-9e37-914b3080631a' and k.code=requested_permission
+        and k.status='active' and u.allowed
+    )
+    when requested_organization_id is not null$guard$);
+
+  -- The session derives its target exclusively from the authenticated profile.
+  execute replace(session_def,session_anchor,$session$select jsonb_build_object(
+    'integraciones.administrar',public.has_permission('integraciones.administrar',
+      (select me.organization_id from public.profiles me where me.id=auth.uid()))
+  ) || coalesce(jsonb_object_agg($session$);
+end $reporting_authorization$;
+
 -- Only the existing protected Users backend may assign this specific permission.
 -- Ordinary administrator JWTs must not be able to grant it through REST tables.
 create policy reporting_grant_insert on public.user_permission_overrides as restrictive
@@ -93,6 +130,7 @@ begin
    and exists(select from public.user_permission_overrides u join public.permissions v on v.id=u.permission_id
      where u.user_id=p.id and u.permission_id='de168d64-f2a7-4ab2-9e37-914b3080631a' and u.allowed and v.status='active' and v.code='integraciones.administrar');
  if tenant is null or (integraq_private.account_session_allowed()
+    and public.has_permission('integraciones.administrar',tenant)
     and public.has_permission('usuarios.ver',tenant)
     and public.has_permission('usuarios.administrar_permisos',tenant)) is not true then
     raise insufficient_privilege; end if;

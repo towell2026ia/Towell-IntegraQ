@@ -8,7 +8,18 @@ create schema auth;
 create schema integraq_private;
 create function auth.uid() returns uuid language sql as $$select nullif(current_setting('test.uid',true),'')::uuid$$;
 create function integraq_private.account_session_allowed() returns boolean language sql as $$select current_setting('test.revoked',true) is distinct from 'true'$$;
-create function public.has_permission(text,uuid) returns boolean language sql as $$select current_setting('test.denied',true) is distinct from 'true'$$;
+-- Minimal R2 dispatch for the projection suite. SEG-01 also installs the
+-- same migration block over the complete R2 functions and tests real roles.
+create function public.has_permission(requested_permission text, requested_organization_id uuid default null,
+  requested_area_id uuid default null, requested_process_id text default null, record_owner_id uuid default null,
+  is_assigned boolean default false, requested_company_id uuid default null)
+returns boolean language sql stable security definer set search_path='' as $fixture$
+ select case when requested_organization_id is not null then current_setting('test.denied',true) is distinct from 'true' else false end
+$fixture$;
+create function public.iq_quality_session_permissions() returns jsonb
+language sql stable security definer set search_path='' as $fixture$
+ select coalesce(jsonb_object_agg(code,true),'{}'::jsonb) from (select 'usuarios.ver' code) k
+$fixture$;
 create table organizations (
   id uuid primary key default gen_random_uuid(), code text, name text, kind text, active boolean, created_at timestamptz, updated_at timestamptz, category text, metadata jsonb, owning_organization_id uuid, deleted_at timestamptz
 );

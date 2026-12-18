@@ -274,6 +274,48 @@ describe("Reporting V1 · HTTP + PostgreSQL aislado", () => {
       await db.exec("reset role");
     }
   });
+  it("R2-11 limita la concesión explícita al administrador y a su organización", async () => {
+    const otherAdmin = randomUUID();
+    const decision = async (uid: string, tenant: string | null) => {
+      await db.exec("set role authenticated; set test.uid='" + uid + "'");
+      try {
+        return await sql<boolean>(
+          "select public.has_permission('integraciones.administrar',$1::uuid) result",
+          [tenant],
+        );
+      } finally {
+        await db.exec("reset role");
+      }
+    };
+    await db.query(
+      "insert into profiles(id,organization_id,user_type,workspace_mode,status,access_blocked) values ($1,$2,'administrator','production','active',false)",
+      [otherAdmin, other],
+    );
+    expect(await decision(admin, org)).toBe(true);
+    expect(await decision(admin, other)).toBe(false);
+    expect(await decision(admin, null)).toBe(false);
+    expect(await decision(otherAdmin, other)).toBe(false);
+    await expect(manage("list", {}, otherAdmin)).rejects.toThrow("42501");
+
+    // Grants to an internal member or a second administrator cannot transfer ownership.
+    await db.query(
+      "insert into user_permission_overrides(user_id,permission_id,allowed) select p.id,k.id,true from profiles p cross join permissions k where p.id in ($1,$2) and k.code='integraciones.administrar'",
+      [otherAdmin, member],
+    );
+    expect(await decision(member, org)).toBe(false);
+    await expect(manage("list", {}, member)).rejects.toThrow("42501");
+    expect(await decision(otherAdmin, other)).toBe(true);
+    expect(await decision(otherAdmin, org)).toBe(false);
+    const catalog = await manage<{ clients: unknown[] }>("list", {}, otherAdmin);
+    expect(catalog.clients).toHaveLength(0);
+    for (const op of ["history", "rotate", "revoke"]) {
+      await expect(manage(op, { id: cred.id, revision: 1, expiresAt }, otherAdmin)).rejects.toThrow("42501");
+    }
+    expect((await request("indicators")).status).toBe(200);
+    await db.query("update user_permission_overrides set allowed=false where user_id=$1", [otherAdmin]);
+    expect(await decision(otherAdmin, other)).toBe(false);
+    await expect(manage("list", {}, otherAdmin)).rejects.toThrow("42501");
+  });
   it("consulta los 21 recursos con la misma migración y excluye borradores y secretos", async () => {
     const spec = JSON.parse(readFileSync("docs/reporting-v1.openapi.json", "utf8"));
     expect(Object.keys(spec.paths)).toEqual(Object.keys(reportingModules).map((s) => "/" + s));
