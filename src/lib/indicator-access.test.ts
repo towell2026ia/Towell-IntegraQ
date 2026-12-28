@@ -1,4 +1,8 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+
+import { IndicatorsModule } from "@/components/modules/indicators-module";
 
 import {
   ALL_INDICATOR_AREAS,
@@ -44,6 +48,50 @@ const user: ActiveSession = {
   }],
   moduleActionPermissions: [{ moduleId: "indicators", action: "update" }],
 };
+
+describe("indicator area selection", () => {
+  const safety = Array.from({ length: 6 }, (_, index) => ({
+    ...qualityIndicator,
+    id: `SMA-${index + 1}`,
+    name: `Indicador SMA ${index + 1}`,
+    area: "SMA",
+    processId: "P-05",
+    processIds: ["P-05"],
+  }));
+  const operations = { ...user, department: "Operaciones", assignedProcessIds: ["P-05"] };
+
+  function render(session: ActiveSession, focusId?: string) {
+    const noop = async () => {};
+    return renderToStaticMarkup(createElement(IndicatorsModule, {
+      session, focusId, definitions: [qualityIndicator, ...safety], results: {},
+      loading: false, saving: false, error: "", captureDaysAfterClose: 10,
+      onRefresh: noop, onDefinitionSave: noop, onDefinitionDelete: noop,
+      onResultSave: noop, onSettingsSave: noop,
+    }));
+  }
+
+  it("shows the authorized process when the department is absent from the selector", () => {
+    const html = render(operations);
+    expect(html.match(/class="indicator-gauge-card"/g) ?? []).toHaveLength(6);
+    expect(html).toContain("<h3>SMA</h3>");
+    expect(html).not.toContain("Sin indicadores en esta vista");
+    expect(html).not.toContain(qualityIndicator.name);
+    expect(html).not.toContain("Todos los procesos");
+  });
+
+  it("keeps the matching department and honors a link to another authorized area", () => {
+    const multi = { ...user, assignedProcessIds: ["P-08", "P-05"] };
+    expect(render(multi)).toContain("<h3>Calidad</h3>");
+    expect(render(multi, safety[0].id)).toContain(safety[0].name);
+    expect(render(operations, qualityIndicator.id)).not.toContain(qualityIndicator.name);
+  });
+
+  it("does not fall back to an unauthorized indicator when there are no matches", () => {
+    const html = render({ ...operations, assignedProcessIds: [] });
+    expect(html).toContain("Sin indicadores en esta vista");
+    expect(html).not.toContain("indicator-gauge-card");
+  });
+});
 
 describe("indicator access policy", () => {
   it("reserves catalog changes for administrators", () => {

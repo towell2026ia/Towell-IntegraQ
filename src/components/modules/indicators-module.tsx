@@ -123,12 +123,9 @@ export function IndicatorsModule({
   session,
 }: IndicatorsModuleProps) {
   const canManageCatalog = canManageIndicatorCatalog(session);
-  const focusedIndicator = definitions.find((indicator) => indicator.id === focusId);
   const [view, setView] = useState<IndicatorView>(focusId ? "sheet" : "dashboard");
   const [year, setYear] = useState(initialYear);
-  const [area, setArea] = useState(
-    getDefaultIndicatorArea(session, focusedIndicator?.area),
-  );
+  const [selectedArea, setArea] = useState<string>();
   const [query, setQuery] = useState(focusId ?? "");
   const [dashboardQuarter, setDashboardQuarter] = useState<Quarter>("Q2");
   const [pendingQuarter, setPendingQuarter] = useState<Quarter>("Q3");
@@ -159,6 +156,16 @@ export function IndicatorsModule({
     const assignedAreas = Array.from(new Set(accessibleDefinitions.map((indicator) => indicator.area)));
     return canManageCatalog ? [ALL_INDICATOR_AREAS, ...assignedAreas] : assignedAreas;
   }, [accessibleDefinitions, canManageCatalog]);
+  // El departamento puede no coincidir con las áreas de los procesos autorizados.
+  // Resolver el filtro al recibir los indicadores evita mantener una selección inexistente.
+  const focusedArea = focusId
+    ? accessibleDefinitions.find((indicator) => indicator.id === focusId)?.area
+    : undefined;
+  const preferredArea = getDefaultIndicatorArea(session, focusedArea);
+  const area = [selectedArea, preferredArea].find(
+    (value) => value !== undefined && areas.includes(value),
+  ) ?? areas[0] ?? "";
+
   const visibleIndicators = useMemo(() => {
     const normalized = query.trim().toLocaleLowerCase("es");
     return accessibleDefinitions.filter(
