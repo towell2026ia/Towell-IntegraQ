@@ -2,7 +2,7 @@ import { canPerformRncp } from "@/lib/rncp/permissions";
 import { mayReadSupplier } from "@/lib/rncp/read-access";
 import { createHash } from "node:crypto";
 import { NextResponse } from "next/server";
-import { parsePdfRncpIdentity, readRncpPdf } from "@/lib/rncp/pdf";
+import { parsePdfRncpIdentity, pdfReportDate, readRncpPdf } from "@/lib/rncp/pdf";
 import { canonicalSupplierCode } from "@/lib/rncp/import";
 import { paginatedRows, rncpContext, RncpError } from "@/lib/rncp/server";
 
@@ -27,12 +27,14 @@ export async function POST(request: Request) {
     const duplicate = await context.admin.from("file_objects").select("id,resource_id").eq("workspace_id", context.organizationId).eq("sha256", sha256).in("resource_type", ["supplier_rncp_original", "supplier_rncp_import_pending"]).is("deleted_at", null).maybeSingle();
     if (duplicate.error) throw new RncpError("No se pudo comprobar si el PDF ya existe.", 503);
     if (duplicate.data) return NextResponse.json({ state: "duplicate", fileId: duplicate.data.id, reportId: duplicate.data.resource_id, reportCreated: false });
-    const identity = parsePdfRncpIdentity(await readRncpPdf(bytes), file.name);
+    const text = await readRncpPdf(bytes);
+    const identity = { ...parsePdfRncpIdentity(text, file.name), reportDate: pdfReportDate(text) };
     let reportId: string | null = null; let pendingReason = identity.ambiguous ? "Identidad documental no verificable automáticamente" : "Folio no registrado en la matriz";
     if (!identity.ambiguous && identity.folio) {
-      const report = await context.admin.from("supplier_rncp_reports").select("id,supplier_id,historical_supplier_code").eq("organization_id", context.organizationId).eq("folio", identity.folio).is("deleted_at", null).maybeSingle();
+      const report = await context.admin.from("supplier_rncp_reports").select("id,supplier_id,historical_supplier_code,report_date,status").eq("organization_id", context.organizationId).eq("folio", identity.folio).neq("status","draft").is("deleted_at", null).maybeSingle();
       if (report.error) throw new RncpError("No se pudo verificar el folio del PDF.", 503);
-      if (report.data?.supplier_id) {
+      if (report.data && (!identity.reportDate || identity.reportDate !== report.data.report_date)) pendingReason = "Falta validar la fecha del reporte";
+      else if (report.data?.supplier_id) {
         const supplier = await context.admin.from("organizations").select("id,code").eq("id", report.data.supplier_id).eq("kind", "supplier").maybeSingle();
         if (supplier.error) throw new RncpError("No se pudo verificar el proveedor.", 503);
         const codes = [supplier.data?.code, report.data.historical_supplier_code].filter(Boolean) as string[];
@@ -61,12 +63,12 @@ export async function PATCH(request: Request) {
     const pending = await context.admin.from("file_objects").select("observations").eq("id", body.fileId)
       .eq("workspace_id", context.organizationId).eq("resource_type", "supplier_rncp_import_pending").is("deleted_at", null).maybeSingle();
     if (pending.error || !pending.data) throw new RncpError("El pendiente ya no está disponible.", 409);
-    let identity: { folio?: string; ambiguous?: boolean };
+    let identity: { folio?: string; ambiguous?: boolean; reportDate?: string };
     try { identity = typeof pending.data.observations === "string" ? JSON.parse(pending.data.observations) : pending.data.observations; }
     catch { throw new RncpError("No hay identidad documental verificable para conciliar.", 409); }
-    if (!identity?.folio || identity.ambiguous) throw new RncpError("La identidad del PDF requiere revisión documental.", 409);
+    if (!identity?.folio || identity.ambiguous || !identity.reportDate) throw new RncpError("La identidad del PDF requiere revisión documental.", 409);
     const report = await context.admin.from("supplier_rncp_reports").select("id").eq("organization_id", context.organizationId)
-      .eq("folio", identity.folio).is("deleted_at", null).maybeSingle();
+      .eq("folio", identity.folio).neq("status","draft").is("deleted_at", null).maybeSingle();
     if (report.error || !report.data || (body.reportId && body.reportId !== report.data.id)) throw new RncpError("El folio aún no tiene un expediente único autorizado.", 409);
     const result = await context.supabase.rpc("iq_rncp_reconcile_original", { p_file_id: body.fileId, p_report_id: report.data.id });
     if (result.error) throw new RncpError("El folio o el proveedor todavía no permiten una asociación verificada.", 409);

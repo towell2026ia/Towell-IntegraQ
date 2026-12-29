@@ -175,6 +175,8 @@ jobs:
 
       - name: Tests
         run: pnpm test
+      - name: Verify RNCP series and historical reconciliation in disposable PostgreSQL
+        run: node scripts/test-rncp-series.mjs
 
       - name: Build
         run: pnpm build

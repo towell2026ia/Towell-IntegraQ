@@ -53,3 +53,11 @@
 .moreActions { position: relative; }
 .moreActions summary { cursor: pointer; padding: 6px 10px; font-size: .8rem; font-weight: 600; color: var(--muted); }
 .moreActions > div { position: absolute; z-index: 4; inset-inline-end: 0; display: grid; gap: 6px; width: max-content; background: white; padding: 8px; border: 1px solid var(--line); border-radius: 6px; }
+
+.series fieldset { border: 0; display: grid; gap: 14px; min-width: 0; padding: 0; }
+.seriesRows { max-height: 46vh; overflow: auto; border-block: 1px solid #cfdae4; }
+.seriesRows article { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; padding: 16px 8px; border-bottom: 1px solid #dae4ed; overflow-wrap: anywhere; }
+.seriesRows article:nth-child(even) { background: #f6f9fb; }
+.seriesRows summary { cursor: pointer; color: #075f66; margin-bottom: 8px; }
+.seriesRows p { margin: 6px 0; }
+@media (max-width: 660px) { .seriesRows article { grid-template-columns: 1fr; } }

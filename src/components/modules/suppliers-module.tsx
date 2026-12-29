@@ -610,7 +610,7 @@ export function RncpForm({ flowReady, administrator, companies, demo, onSaved, o
           setPersistedId(result.report.id);
           setPersistedFolio(result.report.folio||undefined);
           await onSaved(action === "submit");
-          setNotice(action === "submit" ? "RNCP registrada para seguimiento. La comunicación real se registra por separado." : action === "correct" ? "Corrección administrativa registrada en el historial." : "Borrador guardado en IntegraQ.");
+          setNotice(action === "submit" ? result.report.folio + " registrada para seguimiento. La comunicación real se registra por separado." : action === "correct" ? "Corrección administrativa registrada en el historial." : "Borrador guardado en IntegraQ.");
           return;
         }
         if (native && action !== "correct") await photos.prepare();
@@ -643,20 +643,20 @@ export function RncpForm({ flowReady, administrator, companies, demo, onSaved, o
         }
         await onSaved(action === "submit");
         pendingSubmission.current=null;
-        setNotice(action === "submit" ? "RNCP registrada para seguimiento. La comunicación real se registra por separado." : action === "correct" ? "Corrección administrativa registrada en el historial." : "Borrador guardado en IntegraQ.");
+        setNotice(action === "submit" ? result.report.folio + " registrada para seguimiento. La comunicación real se registra por separado." : action === "correct" ? "Corrección administrativa registrada en el historial." : "Borrador guardado en IntegraQ.");
       }
     } catch (cause) { setError(cause instanceof Error ? cause.message : "No fue posible guardar la RNCP."); }
     finally { setSaving(false); }
   }
 
   return <section className="rncp-form-panel">
-    <header><div><p className="module-kicker">Formato F-CA-25</p><h3>{report ? correction ? `${report.folio} · Corrección administrativa` : "Editar borrador" : "Nuevo Reporte de No Calidad"}</h3><p>Guardar borrador admite información incompleta. Registrar valida los campos obligatorios; el plazo inicia con una comunicación real verificada.</p></div><span>{report ? reportStateLabel(report) : persistedId ? "Borrador" : "Nuevo"}</span></header>
+    <header><div><p className="module-kicker">Formato F-CA-25</p><h3>{report ? correction ? `${report.folio} · Corrección administrativa` : "Editar borrador" : "Nuevo Reporte de No Calidad"}</h3><p>Un borrador puede guardarse incompleto y no reserva número. Al registrarlo recibe el siguiente folio disponible, sin importar cuándo se creó. El plazo empieza con la comunicación verificada.</p></div><span>{report ? reportStateLabel(report) : persistedId ? "Borrador" : "Nuevo"}</span></header>
     {requiresReopen&&persistedId&&onReopen?<button type="button" disabled={saving||photos.busy||photos.dirty} onClick={()=>void reopenSaved()}>Abrir borrador guardado</button>:null}
     <form onSubmit={(event) => event.preventDefault()}>
       <fieldset disabled={!editable || saving || requiresReopen}>
         <legend className={styles.formLegend}>Identificación del reporte</legend>
         <div className="rncp-form-grid">
-          <label><span>Folio</span><input disabled value={persistedFolio ?? "Se asigna al registrar para seguimiento"} /></label>
+          <label><span>Folio</span><input disabled value={persistedFolio ?? "Borrador · sin folio oficial"} /></label>
           <label><span>Fecha de reporte *</span><input type="date" value={values.reportDate ?? ""} onChange={(event) => update("reportDate", event.target.value)} /></label>
           <label><span>Proveedor *</span><select value={values.supplierId ?? ""} onChange={(event) => { update("supplierId", event.target.value); update("siteId", ""); }}><option value="">Seleccionar proveedor</option>{companies.filter((company) => company.kind === "supplier" && company.active).map((company) => <option key={company.id} value={company.id}>{company.code} · {company.name}</option>)}</select></label>
           <label><span>Sucursal {sites.length ? "*" : "(opcional)"}</span><select disabled={!values.supplierId || !sites.length} value={values.siteId ?? ""} onChange={(event) => update("siteId", event.target.value)}><option value="">{sites.length ? "Seleccionar sucursal" : "Toda la empresa"}</option>{sites.map((site) => <option key={site.id} value={site.id}>{site.code} · {site.name}</option>)}</select></label>
