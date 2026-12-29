@@ -102,17 +102,69 @@ describe("Root2Cause GPT-6 Luna endpoint", () => {
     }));
   });
 
+  it.each([
+    ["critical", "Crítica", "seguridad"],
+    ["high", "Alta", "reincidencia"],
+    ["medium", "Media", "controlable"],
+    ["low", "Baja", "Ajuste menor"],
+  ])("passes the selected %s severity and the editor criterion to the model", async (severity, label, criterion) => {
+    vi.stubEnv("ROOT2CAUSE_AI_ENABLED", "true");
+    const justification = "La falla del resguardo expone al operador a las partes móviles.";
+    m.responsesCreate.mockResolvedValueOnce(completedResponse(modelOutput(1, { severityJustification: justification, severity: "low" })));
+    const response = await POST(req({ ...body, step: 1, severity, problem: "Se detectó un resguardo roto en el equipo en marcha." }));
+    expect(response.status).toBe(200);
+    const { input, instructions } = m.responsesCreate.mock.calls[0][0];
+    expect(JSON.parse(input).input.severity).toMatchObject({ value: severity, label, description: expect.stringContaining(criterion) });
+    expect(instructions).toContain("severityJustification");
+    expect((await response.json()).stages[0].fields).toEqual({ severityJustification: justification });
+    expect(m.responsesCreate).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects unrecognized severity and never bills a stale severity request without a selection", async () => {
+    vi.stubEnv("ROOT2CAUSE_AI_ENABLED", "true");
+    expect((await POST(req({ ...body, step: 1, severity: { value: "high", description: "inventada" } }))).status).toBe(400);
+    const legacy = await POST(req({ ...body, step: 1 }));
+    expect(legacy.status).toBe(422);
+    expect((await legacy.json()).error).toContain("severidad");
+    expect(m.responsesCreate).not.toHaveBeenCalled();
+  });
+
+  it("keeps different severity selections out of the same in-flight response", async () => {
+    vi.stubEnv("ROOT2CAUSE_AI_ENABLED", "true");
+    let finish!: (value: ReturnType<typeof completedResponse>) => void;
+    m.responsesCreate.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+    const first = POST(req({ ...body, step: 1, severity: "critical" }));
+    await vi.waitFor(() => expect(m.responsesCreate).toHaveBeenCalledTimes(1));
+    const changed = POST(req({ ...body, step: 1, severity: "low" }));
+    finish(completedResponse(modelOutput(1)));
+    await first;
+    expect((await changed).status).toBe(429);
+  });
+
   it("selects a compact schema for each mode and caps a full proposal", async () => {
     vi.stubEnv("ROOT2CAUSE_AI_ENABLED", "true");
     const stages=Array.from({length:8},(_,i)=>modelOutput(i).stages[0]);
     m.responsesCreate.mockResolvedValue(completedResponse({stages,warnings:[]}));
-    expect((await POST(req({...body,mode:"full"}))).status).toBe(200);
+    expect((await POST(req({...body,mode:"full",severity:"high"}))).status).toBe(200);
     const parameters=m.responsesCreate.mock.calls[0][0];
+    expect(JSON.parse(parameters.input).input.severity.label).toBe("Alta");
     const variants=parameters.text.format.schema.properties.stages.items.anyOf;
     expect(variants).toHaveLength(8);
     expect(variants[1].properties.fields.required).toEqual(["severityJustification"]);
     expect(parameters.max_output_tokens).toBe(4000);
     expect(m.responsesCreate).toHaveBeenCalledTimes(1);
+  });
+
+  it("retains the selected level in a targeted justification edit", async () => {
+    vi.stubEnv("ROOT2CAUSE_AI_ENABLED", "true");
+    const value = "La desviación puede afectar al producto.";
+    m.responsesCreate.mockResolvedValueOnce(completedResponse({ value, references: [] }));
+    const response = await POST(req({ ...body, step: 1, severity: "high", target: "severityJustification", instruction: "Resume el impacto." }));
+    expect(response.status).toBe(200);
+    expect((await response.json()).value).toBe(value);
+    const parameters = m.responsesCreate.mock.calls[0][0];
+    expect(JSON.parse(parameters.input).input.severity.label).toBe("Alta");
+    expect(parameters.text.format.schema.required).toEqual(["value", "references"]);
   });
 
   it("uses server-retrieved sources only and filters model references against them", async () => {

@@ -1,8 +1,35 @@
 import {describe,it,expect} from 'vitest';
-import {normalizeProposal,applyStageSuggestion,stageSnapshot,relevantExcerpts,proposalContext,assertProposalContext,assertProposalSnapshots} from './assistant';
+import {normalizeProposal,applyStageSuggestion,proposalFeedback,stageSnapshot,relevantExcerpts,proposalContext,assertProposalContext,assertProposalSnapshots} from './assistant';
 import type {A3Analysis} from '@/lib/types';
 export const analysis=():A3Analysis=>({eventType:'Evento documentado',severityJustification:'',fiveW2H:{what:'',why:'',where:'',when:'',who:'',how:'',howMuch:''},brainstorm:[],ishikawa:{workforce:[],machinery:[],method:[],material:[],environment:[],measurement:[]},nonDetectionCause:'',rootCause:'',nonDetectionWhys:[],rootCauseWhys:[],plans:[]});
 const stage=(step:number)=>({step,fields:{},rationale:'Hipótesis por validar',missingData:['Medición'],references:['known','foreign'],actions:[]});
+describe("Ayuda IA · severidad", () => {
+  const critical = { severity: "critical", severityJustification: "" } as const;
+  const review = (justification: string, missingData: string[] = [], rationale = "") =>
+    normalizeProposal({ stages: [{ ...stage(1), fields: { severityJustification: justification }, missingData, rationale }] }, [], 1).stages[0];
+
+  it("writes the proposal only to the justification and leaves manual content intact when filling gaps", () => {
+    const draft = analysis();
+    draft.fiveW2H.what = "Resguardo averiado";
+    const suggestion = review("El resguardo roto podría exponer al operador al movimiento del equipo.");
+    const next = applyStageSuggestion(draft, suggestion, stageSnapshot(draft, 1));
+    expect(next).toEqual({ ...draft, severityJustification: suggestion.fields.severityJustification });
+    expect(proposalFeedback([suggestion], [1], critical)).toContain("revisar en Severidad");
+    const manual = { ...draft, severityJustification: "Justificación capturada" };
+    expect(applyStageSuggestion(manual, suggestion, stageSnapshot(manual, 1), false, true)).toEqual(manual);
+  });
+
+  it("asks for missing impact without treating a question or rationale as evidence", () => {
+    const draft = analysis();
+    const question = "¿Qué riesgo hubo para el operador?";
+    const suggestion = review("", [question], "Datos insuficientes");
+    expect(applyStageSuggestion(draft, suggestion, stageSnapshot(draft, 1))).toEqual(draft);
+    expect(proposalFeedback([suggestion], [], critical)).toContain(question);
+    expect(proposalFeedback([review("", [], "El impacto ya está documentado.")], [], { ...critical, severityJustification: "Riesgo de atrapamiento." })).toContain("El impacto ya está documentado.");
+    expect(proposalFeedback([review("")], [], critical)).toContain("nivel Crítica");
+  });
+});
+
 describe('Root2Cause contextual drafts',()=>{
  it('requires all eight stages for complete generation',()=>expect(()=>normalizeProposal({stages:[stage(0)]},[])).toThrow());
  it('accepts a complete draft without moving or saving records',()=>expect(normalizeProposal({stages:Array.from({length:8},(_,i)=>stage(i))},[]).stages).toHaveLength(8));

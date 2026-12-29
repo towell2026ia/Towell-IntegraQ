@@ -27,7 +27,7 @@ import { A3ProposalReview } from "./a3-proposal-review";
 import { writeActiveDraft } from "@/lib/root2cause/draft-cache";
 import { changeCause, classifyCauses, causeInUse, removeCause } from "@/lib/root2cause/cause-links";
 import { appendBlankActionPlan, ishikawaCategories, isActionPlanReady, removeActionPlan, type RootCauseResponsible } from "@/lib/root2cause/action-plan";
-import { applyStageSuggestion, stageSnapshot, type RootCauseProposal, type StageSuggestion } from "@/lib/root2cause/assistant";
+import { applyStageSuggestion, proposalFeedback, severityOptions, stageSnapshot, type RootCauseProposal, type StageSuggestion } from "@/lib/root2cause/assistant";
 import { processCatalog } from "@/lib/configuration-data";
 import { canAccessProcess } from "@/lib/session-data";
 
@@ -119,13 +119,6 @@ const eventTypes = {
   internal: ["No conformidad interna", "Desviación de proceso", "Incidente interno"],
   system: ["Hallazgo de auditoría", "Falla del sistema de gestión", "Riesgo del SGC"],
 };
-
-const severityOptions: { value: CorrectiveActionSeverity; label: string; description: string }[] = [
-  { value: "critical", label: "Crítica", description: "Riesgo legal, seguridad, cliente clave o interrupción mayor." },
-  { value: "high", label: "Alta", description: "Impacto importante, reincidencia o afectación al producto." },
-  { value: "medium", label: "Media", description: "Desviación contenida con impacto controlable." },
-  { value: "low", label: "Baja", description: "Ajuste menor sin impacto inmediato al cliente." },
-];
 
 const ishikawaLabels: Record<IshikawaKey, string> = {
   workforce: "Mano de obra",
@@ -395,7 +388,10 @@ function DraftEditor({focusIssue,onCancel,onComplete,session,initialClaim,onCust
   };
 
   const navigateToStep = (targetStep: number) => {
-    if (!finalizing && targetStep >= 0 && targetStep < stepLabels.length) {setField(undefined);setInstruction(""); setStep(targetStep);}
+    if (!finalizing && targetStep >= 0 && targetStep < stepLabels.length) {
+      setField(undefined); setInstruction(""); setAiNotice(""); setAiError("");
+      setStep(targetStep);
+    }
   };
 
   const saveChanges = async () => {
@@ -528,7 +524,7 @@ function DraftEditor({focusIssue,onCancel,onComplete,session,initialClaim,onCust
     try {
       const response = await fetch("/api/ai/root-cause/assist",{method:"POST",signal:controller.signal,headers:{"Content-Type":"application/json"},body:JSON.stringify({
         mode,step,target,instruction:target?instruction.trim():undefined,revision:draftRevision,processId:draft.processId,area:draft.area,problem:draft.problem,
-        claimReference:draft.externalClaimReference,analysis:toA3Analysis(draft),origin:draft.origin,
+        severity:draft.severity,claimReference:draft.externalClaimReference,analysis:toA3Analysis(draft),origin:draft.origin,
         ...(draft.origin==="customer"&&draft.relatedPartyId?{relatedPartyId:draft.relatedPartyId}:{})
       })});
       const payload = await readRootCauseJson<RootCauseProposal & {value?:string;timings?:Record<string,number>}>(response);
@@ -559,7 +555,8 @@ function DraftEditor({focusIssue,onCancel,onComplete,session,initialClaim,onCust
       const timings={...payload.timings,apply:Math.round(performance.now()-application),total:Math.round(performance.now()-started)};
       console.info("Root2Cause IA · ms",JSON.stringify(timings));
       performance.measure("Root2Cause IA",{start:started,end:performance.now(),detail:timings});
-      setAiNotice((changes.length ? "Cambios para revisar en "+changes.map(c=>stepLabels[c.stage]).join(", ")+".":"Sin cambios fundamentados pendientes.")+" "+(timings.total/1000).toFixed(2)+" s");
+      const feedback = proposalFeedback(target ? [] : payload.stages, changes.map(change => change.stage), draft);
+      setAiNotice(displayNotice(feedback, "Revisa la descripción del problema y vuelve a solicitar ayuda."));
     } catch(error) { setAiError(controller.signal.aborted ? "Espera cancelada." : error instanceof Error ? error.message : "No fue posible consultar la IA."); }
     finally { aiController.current=null; setAiLoading(false); }
   };

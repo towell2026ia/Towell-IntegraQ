@@ -1,4 +1,4 @@
-import type { A3Analysis, AiDocumentReference } from "@/lib/types";
+import type { A3Analysis, AiDocumentReference, CorrectiveActionSeverity } from "@/lib/types";
 import { suggestedActionKey } from "@/lib/root2cause/action-plan";
 export const a3Steps = ["Apertura", "Severidad", "5W2H", "Ideas", "Ishikawa 6M", "Causas", "5 Porqués", "Plan de acción"] as const;
 export const stageFields = [
@@ -10,6 +10,33 @@ export const stageFields = [
 export interface SuggestedAction { id?:string; causeId?:string; description:string; cause:string; expectedResult:string; completionEvidence:string; effectivenessMethod:string; documentRefs:string[]; }
 export interface StageSuggestion { step:number; rationale:string; missingData:string[]; references:string[]; fields:Record<string,string|string[]>; actions:SuggestedAction[]; }
 export interface RootCauseProposal { mode:"external"; stages:StageSuggestion[]; documents:AiDocumentReference[]; warnings:string[]; }
+export const severityOptions: { value: CorrectiveActionSeverity; label: string; description: string }[] = [
+  { value: "critical", label: "Crítica", description: "Riesgo legal, seguridad, cliente clave o interrupción mayor." },
+  { value: "high", label: "Alta", description: "Impacto importante, reincidencia o afectación al producto." },
+  { value: "medium", label: "Media", description: "Desviación contenida con impacto controlable." },
+  { value: "low", label: "Baja", description: "Ajuste menor sin impacto inmediato al cliente." },
+];
+
+export function proposalFeedback(stages: StageSuggestion[], changed: number[], draft: { severity: CorrectiveActionSeverity; severityJustification: string }) {
+  const missing = stages.flatMap(s => s.missingData).filter(Boolean);
+  const question = [...new Set(missing)].slice(0, 2).join(" · ");
+  if (changed.length) {
+    const notice = "Cambios para revisar en " + changed.map(step => a3Steps[step]).join(", ") + ".";
+    return stages.length === 1 && question ? notice + " Por confirmar — " + question : notice;
+  }
+  if (question) return "Falta información para completar la propuesta. " + question;
+  if (stages.length === 1) {
+    const stage = stages[0];
+    if (stage.step === 1 && !draft.severityJustification.trim()) {
+      const level = severityOptions.find(option => option.value === draft.severity);
+      const guidance = `¿Qué impacto concreto o riesgo potencial justifica el nivel ${level?.label ?? "seleccionado"}? Añádelo a la descripción del problema y vuelve a solicitar ayuda.`;
+      return stage.rationale ? stage.rationale + " " + guidance : guidance;
+    }
+    if (stage.rationale) return "La IA conservó el contenido actual. " + stage.rationale;
+  }
+  return "La IA no propuso cambios. Selecciona el recuadro e indica qué quieres mejorar en Edición puntual con IA.";
+}
+
 const text=(x:unknown)=>typeof x==="string"?x.trim().slice(0,6000):"";
 const texts=(x:unknown)=>Array.isArray(x)?x.filter((v):v is string=>typeof v==="string").slice(0,30).map(text):[];
 const arrayFields=new Set(["brainstorm","nonDetectionWhys","rootCauseWhys",...stageFields[4]]);
