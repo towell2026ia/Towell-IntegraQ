@@ -135,10 +135,12 @@ describe("Root2Cause GPT-6 Luna endpoint", () => {
     m.responsesCreate.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
     const first = POST(req({ ...body, step: 1, severity: "critical" }));
     await vi.waitFor(() => expect(m.responsesCreate).toHaveBeenCalledTimes(1));
-    const changed = POST(req({ ...body, step: 1, severity: "low" }));
+    // Keep the first model call open until the second request has read its body.
+    const changed = await POST(req({ ...body, step: 1, severity: "low" }));
     finish(completedResponse(modelOutput(1)));
-    await first;
-    expect((await changed).status).toBe(429);
+    expect((await first).status).toBe(200);
+    expect(changed.status).toBe(429);
+    expect(m.responsesCreate).toHaveBeenCalledTimes(1);
   });
 
   it("selects a compact schema for each mode and caps a full proposal", async () => {
