@@ -16,6 +16,19 @@ function data(): HomeRecords { return {
   versions: [{ id: "v", document_id: "doc", revision: 1, status: "pending", validator_id: "user" }],
 }; }
 describe("Inicio: datos reales por proceso y responsabilidad", () => {
+  it("muestra el corte automático sin fabricar eventos ni cambiar el historial", () => {
+    const rows = data();
+    rows.indicators[0].live = { year:2026, quarter:"Q3", value:50, source:"metrology" };
+    const home = aggregateProcessHome(session, rows, undefined, now);
+    expect(home.qualityObjectives[0]).toMatchObject({ result:50, period:"2026 Q3", status:"noncompliant",
+      history:[{value:0},{value:95},{value:50}] });
+    expect(home.pendingTasks.filter(t=> t.module==="indicators")).toHaveLength(0);
+    expect(home.recentActivity.filter(t=> t.module==="indicators")).toHaveLength(2);
+    rows.indicators[0].live = { year:2026, quarter:"Q3", value:null, source:"metrology" };
+    expect(aggregateProcessHome(session, rows, undefined, now).qualityObjectives[0]).toMatchObject({
+      result:undefined, period:"2026 Q3", status:"pending",
+    });
+  });
   it("conserva cero como medición y no fabrica un punto para Q3", () => {
     const d = aggregateProcessHome(session, data(), undefined, now);
     expect(d.trends[0].series.map(s => [s.label,s.value])).toEqual([["2026 Q1",0],["2026 Q2",100]]);

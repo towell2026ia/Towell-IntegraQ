@@ -146,6 +146,41 @@ function sendAudit(payload: Row, command="register", revision=0) {
   }));
 }
 
+it("registra vigilancia y agrupa recertificación sin confundirla con seguimiento", async () => {
+  tables.profiles[0].external_id = "USR-01";
+  for (const auditType of ["surveillance", "follow_up", "certification", "recertification"]) {
+    expect((await sendAudit({...oldDraft, auditType})).status).toBe(200);
+    expect(db.rpc.mock.lastCall?.[1].p_payload.auditType)
+      .toBe(auditType === "recertification" ? "certification" : auditType);
+  }
+});
+
+it("valida la edición como registro y deja el folio y la autoría bajo control de la base", async () => {
+  tables.profiles[0].external_id="USR-01";
+  expect((await sendAudit(oldDraft,"update")).status).toBe(400);
+  expect((await sendAudit({...oldDraft,title:" "},"update",3)).status).toBe(400);
+  expect(db.rpc).not.toHaveBeenCalled();
+  expect((await sendAudit({...oldDraft,title:"Corregida", code:"Falso",actor_id:"otro",id:"otro"},"update",3)).status).toBe(200);
+  expect(db.rpc).toHaveBeenCalledWith("iq_admin_registered_audit", expect.objectContaining({
+    p_actor:"actor",p_org:"own",p_revision:3,p_command:"update",p_payload:expect.objectContaining({title:"Corregida"}),
+  }));
+  for (const key of ["actor_id","code","id"]) expect(db.rpc.mock.calls[0][1].p_payload).not.toHaveProperty(key);
+  expect((await sendAudit({},"retire",4)).status).toBe(200);
+  expect(db.rpc.mock.calls[1][1]).toMatchObject({p_payload:{},p_command:"retire",p_revision:4});
+  db.rpc.mockReturnValueOnce({single:async()=>({error:{message:"INTAKE_CHANGED"}})});
+  expect((await sendAudit({},"retire",4)).status).toBe(409);
+});
+
+it.each(["standard", "other_external"])("conserva %s en borradores previos pero exige elegir un tipo vigente al registrar", async auditType => {
+  tables.profiles[0].external_id = "USR-01";
+  const payload = {...oldDraft, auditType};
+  expect((await sendAudit(payload, "save")).status).toBe(400);
+  expect((await sendAudit(payload, "register", 1)).status).toBe(400);
+  expect(db.rpc).not.toHaveBeenCalled();
+  expect((await sendAudit(payload, "save", 1)).status).toBe(200);
+  expect(db.rpc.mock.lastCall?.[1].p_payload.auditType).toBe(auditType);
+});
+
 it("keeps the open editor's keys on draft save and resolves the same assignment on confirmation",async()=>{
   tables.profiles[0].external_id="USR-01";
   db.rpc.mockImplementation((_method, input) => ({single:async()=>({data:{

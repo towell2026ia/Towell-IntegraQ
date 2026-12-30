@@ -1,0 +1,31 @@
+.quality-modal.indicator-objective-editor {
+  width: min(560px, calc(100vw - 28px));
+  max-height: calc(100dvh - 36px);
+  overflow: auto;
+}
+.indicator-objective-editor > div { display: grid; gap: 15px; padding: 18px; font-size: calc(11px * var(--app-text-scale, 1)); }
+.indicator-objective-editor label { display: grid; min-width: 0; gap: 6px; font-weight: 650; }
+.indicator-objective-editor select {
+  width: 100%;
+  min-width: 0;
+  padding: 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  color: var(--ink);
+  background: white;
+  font: inherit;
+  font-weight: 400;
+  text-overflow: ellipsis;
+}
+.indicator-objective-editor select:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.indicator-objective-editor p { margin: 0; line-height: 1.55; color: var(--muted); }
+.indicator-objective-editor > footer { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; padding: 14px 18px; background: var(--surface-quiet); border-top: 1px solid var(--line); }
+.indicator-gauge-card.indicator-gauge-live { display: flex; flex-direction: column; }
+.indicator-gauge-live > div:last-child { flex: 1; align-content: start; }
+.indicator-toolbar > .indicator-search > input { border: 0; background: transparent; box-shadow: none; padding-inline: 0; }
+.indicator-toolbar .indicator-search:focus-within { border-color: var(--primary); box-shadow: 0 0 0 3px var(--primary-soft); }
+.indicator-toolbar :is(select, input[type=number]):focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
+@media (max-width: 580px) {
+  .indicator-view-tabs[aria-label] { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .indicator-view-tabs[aria-label] button { min-width: 0; padding: 7px 3px; flex-direction: column; white-space: normal; font-size: calc(9px * var(--app-text-scale, 1)); }
+}

@@ -184,6 +184,7 @@ export interface HomeDashboardData {
   qualityObjectives: Array<{
     active: boolean;
     result?: number;
+    live?: import("./indicators/live-quality").LiveReading;
     status: IndicatorStatus;
     period: string;
     objective: string;

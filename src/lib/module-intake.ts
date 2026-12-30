@@ -6,6 +6,7 @@ export type Intake<T> = {
   revision: number;
   payload: T;
   updated_at: string;
+  registered_at?: string | null;
 };
 export function useIntake<T>(
   module: "audits" | "continuous-improvement",
@@ -15,6 +16,7 @@ export function useIntake<T>(
   const [items, setItems] = useState<Intake<T>[]>([]);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [loaded, setLoaded] = useState(!enabled);
   useEffect(() => {
     if (!enabled) return;
     const controller = new AbortController();
@@ -22,11 +24,13 @@ export function useIntake<T>(
       .then(async (res) => {
         if (!res.ok) throw Error();
         const rows: Intake<T>[] = await res.json();
-        if (!controller.signal.aborted)
+        if (!controller.signal.aborted) {
           setItems((current) => [
             ...current,
             ...rows.filter((row) => !current.some((c) => c.id === row.id)),
           ]);
+          setLoaded(true);
+        }
       })
       .catch(() => {
         if (!controller.signal.aborted)
@@ -37,7 +41,7 @@ export function useIntake<T>(
   async function send(
     id: string,
     revision: number,
-    command: "save" | "register" | "delete",
+    command: "save" | "register" | "delete" | "update" | "retire",
     payload: T,
   ) {
     setBusy(true);
@@ -51,7 +55,7 @@ export function useIntake<T>(
       const row = await response.json();
       if (!response.ok) throw Error(row.error);
       setItems((current) => [
-        ...(command === "delete" ? [] : [row]),
+        ...(command === "delete" || command === "retire" ? [] : [row]),
         ...current.filter((x) => x.id !== id),
       ]);
       return row as Intake<T>;
@@ -62,5 +66,5 @@ export function useIntake<T>(
       setBusy(false);
     }
   }
-  return { items, send, error, busy };
+  return { items, send, error, busy, loaded };
 }

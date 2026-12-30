@@ -1,8 +1,10 @@
 "use client";
 
-import { BookOpen, LoaderCircle, Target, X } from "lucide-react";
+import { ArrowUpRight, BookOpen, LoaderCircle, Target, X } from "lucide-react";
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useRef, useState } from "react";
+import readingStyles from "./live-reading.module.css";
+import { LiveReadingDetail } from "./live-reading";
 import { statusLabels } from "@/lib/indicator-data";
 import { institutionalQualityObjectives, type HomeObjectiveIndicator } from "@/lib/home-objective-groups";
 import styles from "./home-objectives.module.css";
@@ -49,16 +51,21 @@ export function HomeObjectives({ session, indicators = [], openIndicator, pendin
     }}>
       <div className={styles.dialog} role="dialog" aria-modal="true" aria-labelledby="home-objective-title">
         <header><h2 id="home-objective-title">Objetivo de Calidad {selected + 1}</h2><button type="button" autoFocus aria-label="Cerrar" onClick={() => setSelected(null)}><X size={20} /></button></header>
-        <div className={styles.dialogBody}><p>{institutionalQualityObjectives[selected]}</p>
+        <div className={styles.dialogBody + " " + readingStyles.objectiveResults}><p>{institutionalQualityObjectives[selected]}</p>
         {pending ? <p role="status" aria-label="Cargando indicadores"><LoaderCircle className="spin" size={16} /></p> : unavailable ? <p role="status">La consulta de indicadores no está disponible.</p> :
           members.length === 0
             ? <p>Sin indicadores vinculados en el alcance consultado.</p>
             : <ul>{members.map(item => <li key={item.id}>
               <strong>{item.id} · {item.indicatorName}</strong>
               <p>{item.processName} · Meta {item.target}</p>
-              <p>{item.result === undefined ? "Sin captura" : `${item.period} · ${item.result} · ${statusLabels[item.status]}`}</p>
-              {item.history && item.history.length > 1 && <details><summary>Tendencia histórica</summary>{item.history.map(point => <p key={point.period}>{point.period} · {point.value}</p>)}</details>}
-              {openIndicator && <button type="button" onClick={() => openIndicator(item.id)}>Consultar ficha y evidencias</button>}
+              {item.live ? <>
+                <p>{item.period}{item.result !== undefined && " · " + statusLabels[item.status]}</p>
+                <LiveReadingDetail reading={item.live} />
+              </> : <p>{item.result === undefined ? "Sin captura" : `${item.period} · ${item.result} · ${statusLabels[item.status]}`}</p>}
+              {item.history && item.history.length > 1 && <details><summary>Tendencia histórica</summary>{item.history.map(point => <p key={point.period}>{point.period} · {point.value}{item.live?.source === "metrology" && "%"}</p>)}</details>}
+              {openIndicator && <button className="button button-secondary" type="button" onClick={() => openIndicator(item.id)}>
+                {item.live ? "Consultar indicador" : "Consultar ficha y evidencias"}<ArrowUpRight size={15} />
+              </button>}
             </li>)}</ul>}</div>
 
       </div>

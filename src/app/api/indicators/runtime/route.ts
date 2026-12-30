@@ -1,3 +1,5 @@
+import { loadQualityReadings } from "@/lib/indicators/live-quality-server";
+import { automaticCodes, businessPeriod } from "@/lib/indicators/live-quality";
 import { NextResponse } from "next/server";
 
 import {
@@ -54,6 +56,14 @@ export async function GET(request: Request) {
     const resolved = await resolveContext();
     if (resolved.response) return resolved.response;
     if (!canPerformModuleAction(resolved.session!, "indicators", "view")) return NextResponse.json({ error: "Indicadores fuera de tu alcance." }, { status: 403 });
+    if (new URL(request.url).searchParams.get("live") === "1") {
+      const {workspaceMode, workspaceId} = resolved.context!;
+      if (workspaceMode !== "production") return NextResponse.json({});
+      const rows = await resolved.supabase!.from("indicator_definitions").select("code,active,periodicity")
+        .eq("organization_id", workspaceId).eq("workspace_mode", workspaceMode).eq("active", true).in("code", [...automaticCodes]);
+      if (rows.error) return databaseError(rows.error);
+      return NextResponse.json(await loadQualityReadings(workspaceId, rows.data ?? []), {headers: {"Cache-Control": "private, no-store"}});
+    }
     return NextResponse.json({
       ...await loadRuntimeSnapshot(resolved.supabase!, resolved.context!, new URL(request.url).searchParams.get("includeInactive") === "true"),
       access: {
@@ -221,6 +231,11 @@ export async function POST(request: Request) {
     if (!definition.data) {
       return NextResponse.json({ error: "Este indicador no pertenece a uno de tus procesos asignados." }, { status: 403 });
     }
+    const current = businessPeriod();
+    if (resolved.context!.workspaceMode === "production" && automaticCodes.some(code => code === body.indicatorId)
+      && body.year === current.year && body.quarter === current.quarter) {
+      return NextResponse.json({ error: "Este resultado se calcula directamente con los registros de IntegraQ." }, { status: 409 });
+    }
     const period = await resolved.supabase!.from("indicator_periods")
       .select("id,opens_at,closes_at")
       .eq("indicator_id", definition.data.id)
@@ -310,13 +325,14 @@ async function loadRuntimeSnapshot(
     }
     return rows;
   }
-  const [ruleRows, relationRows, periodRows, resultRows] = await Promise.all([
+  const [ruleRows, relationRows, periodRows, resultRows, readings] = await Promise.all([
     forDefinitions(batch => supabase.from("indicator_evaluation_rules").select("indicator_id,compliant_rule,marginal_rule,noncompliant_rule").in("indicator_id", batch)),
     forDefinitions(batch => supabase.from("indicator_definition_processes").select("indicator_id,process_id").in("indicator_id", batch)),
     forDefinitions(batch => supabase.from("indicator_periods").select("id,indicator_id,year,quarter,scheduled_date,opens_at,closes_at").in("indicator_id", batch).order("year")),
     forDefinitions(batch => supabase.from("indicator_results")
       .select("period_id,value,evaluation_status,comments,evidence_file_id,submitted_at,period:indicator_periods!inner(indicator_id),submitter:profiles!indicator_results_submitted_by_fkey(full_name)")
       .in("period.indicator_id", batch)),
+    loadQualityReadings(context.workspaceId, context.workspaceMode === "production" ? definitionRows : []),
   ]);
   const rulesByIndicator = new Map(ruleRows.map((row) => [row.indicator_id, row]));
   const processesByIndicator = new Map<string, string[]>();
@@ -364,7 +380,15 @@ async function loadRuntimeSnapshot(
       captureWindows[year] = { ...(captureWindows[year] ?? {}) } as Record<Quarter, { opensAt: string; closesAt: string }>;
       captureWindows[year][quarter] = { opensAt: String(period.opens_at), closesAt: String(period.closes_at) };
     }
+    const live = readings[row.code];
+    if (live && schedule[live.year]?.[live.quarter]) {
+      const byYear = results[row.code] ??= {};
+      const byQuarter = byYear[live.year] ??= {};
+      if (live.value === null) delete byQuarter[live.quarter];
+      else byQuarter[live.quarter] = { value: live.value, submittedBy: "IntegraQ", submittedAt: new Date().toISOString(), comments: "" };
+    }
     return {
+      live,
       id: row.code,
       updatedAt: row.updated_at,
       active: row.active,

@@ -1,3 +1,4 @@
+import { notifyQualityChange } from "@/lib/indicators/quality-refresh";
 import type { MetrologyWorkspaceState } from "@/lib/metrology-report-data";
 import type { MetrologyAttachment } from "@/lib/metrology-report-data";
 import type { MeasurementAsset } from "@/lib/types";
@@ -48,11 +49,15 @@ async function changeEquipmentStatus(
       response = await patch(current.updatedAt);
     }
   }
-  return parseResponse<{ workspace: MetrologyWorkspaceState; updatedAt: string }>(response);
+  const saved = await parseResponse<{ workspace: MetrologyWorkspaceState; updatedAt: string }>(response);
+  notifyQualityChange();
+  return saved;
 }
 
 export async function saveMetrologyWorkspace(workspace: MetrologyWorkspaceState, updatedAt: string) {
-  return parseResponse<{ workspace: MetrologyWorkspaceState; updatedAt: string }>(await fetch("/api/metrology/workspace", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ workspace, updatedAt }) }));
+  const saved = await parseResponse<{ workspace: MetrologyWorkspaceState; updatedAt: string }>(await fetch("/api/metrology/workspace", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ workspace, updatedAt }) }));
+  notifyQualityChange();
+  return saved;
 }
 
 export async function uploadCalibrationCertificates(files: File[], asset: MeasurementAsset): Promise<MetrologyAttachment[]> {

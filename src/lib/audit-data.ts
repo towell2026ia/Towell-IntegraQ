@@ -1,15 +1,33 @@
 export const auditTypeOptions = [
   ["internal", "Auditoría interna"],
   ["customer", "Auditoría de cliente"],
-  ["certification", "Auditoría de certificación"],
-  ["standard", "Auditoría de estándar"],
+  ["certification", "Auditoría de certificación / recertificación"],
+  ["surveillance", "Auditoría de vigilancia"],
   ["follow_up", "Auditoría de seguimiento"],
-  ["recertification", "Auditoría de recertificación"],
-  ["other_external", "Otra auditoría externa"],
   ["other", "Otra"],
 ] as const;
 
-export type AuditType = (typeof auditTypeOptions)[number][0];
+// Los tipos anteriores se conservan para consultar el registro histórico.
+const legacyAuditTypeLabels = {
+  standard: "Auditoría de estándar",
+  recertification: "Auditoría de recertificación",
+  other_external: "Otra auditoría externa",
+} as const;
+
+export type AuditType = (typeof auditTypeOptions)[number][0] | keyof typeof legacyAuditTypeLabels;
+export const auditTypeLabels = {
+  ...Object.fromEntries(auditTypeOptions),
+  ...legacyAuditTypeLabels,
+} as Record<AuditType, string>;
+
+export function auditTypeForEntry(type: AuditType | "") {
+  return type === "recertification" ? "certification" : type;
+}
+
+export function isCurrentAuditType(type: unknown) {
+  return auditTypeOptions.some(([value]) => value === type);
+}
+
 export type AuditOrigin = "annual_plan" | "recurrence" | "notice";
 export type AuditEntityKind =
   | "customer"
@@ -203,9 +221,9 @@ export interface AuditOccurrence extends AuditDraft {
   createdAt: string;
   createdBy: string;
   updatedAt: string;
+  // Los registros locales retirados reservan su folio, igual que en la base de datos.
+  deletedAt?: string;
 }
-
-export const auditTypeLabels = Object.fromEntries(auditTypeOptions) as Record<AuditType, string>;
 
 export const auditOriginLabels: Record<AuditOrigin, string> = {
   annual_plan: "Plan anual",
@@ -293,11 +311,12 @@ export function normalizeAuditRules(draft: AuditDraft): AuditDraft {
   };
 }
 
-export function validateAuditDraft(draft: AuditDraft, confirm: boolean) {
+export function validateAuditDraft(draft: AuditDraft, confirm: boolean, editingRegistered = false) {
   if (!confirm) return {} as Record<string, string>;
   const value = normalizeAuditRules(draft);
   const errors: Record<string, string> = {};
-  if (!value.auditType) errors.auditType = "Selecciona el tipo de auditoría.";
+  const legacy = editingRegistered && Object.hasOwn(legacyAuditTypeLabels, value.auditType);
+  if (!isCurrentAuditType(value.auditType) && !legacy) errors.auditType = "Selecciona el tipo de auditoría.";
   if (!value.origin) errors.origin = "Selecciona cómo se origina.";
   if (!value.title.trim()) errors.title = "Captura el nombre de la auditoría.";
   if (!value.entityKind) errors.entityKind = "Selecciona la entidad relacionada.";
@@ -407,7 +426,7 @@ export function auditProgramBook(utils: typeof import("xlsx").utils, program: Au
 
 export function auditsForYear(audits: AuditOccurrence[], year: number) {
   return audits.filter(a => {
-    if (a.status === "draft") return false;
+    if (a.deletedAt || a.status === "draft") return false;
     if (a.scheduleType === "pending") return a.code.startsWith("AUD-" + year + "-");
     if (a.scheduleType === "periodic") return Array.from({ length: 12 }, (_, m) =>
       auditOccursInPeriod(a, year + "-" + String(m + 1).padStart(2, "0"))).some(Boolean);
@@ -457,7 +476,7 @@ export function findPossibleDuplicates(draft: AuditDraft, existing: AuditOccurre
   const [candidateStart, candidateEnd] = auditScheduleBounds(draft);
   if (!candidateStart) return [];
   return existing.filter((audit) => {
-    if (audit.status === "draft" || audit.auditType !== draft.auditType) return false;
+    if (audit.deletedAt || audit.status === "draft" || auditTypeForEntry(audit.auditType) !== auditTypeForEntry(draft.auditType)) return false;
     const sameParty = draft.customerId
       ? audit.customerId === draft.customerId
       : Boolean(draft.organizationName && audit.organizationName === draft.organizationName);

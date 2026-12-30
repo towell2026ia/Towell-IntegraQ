@@ -1,3 +1,4 @@
+import { readingAt, type LiveReading } from "./indicators/live-quality";
 import { buildHomeDashboard, emptyHomeDashboardFilters, type HomeDashboardFilters, type HomeWorkItem } from "./home-dashboard";
 import { evaluateConfiguredIndicator, type ConfiguredIndicator, type Quarter } from "./indicator-data";
 import { canPerformModuleAction } from "./module-permissions";
@@ -120,12 +121,21 @@ export function aggregateProcessHome(session: ActiveSession, records: HomeRecord
   const history = new Map<string, { passed: number; total: number }>();
   for (const definition of definitions) {
     const rule = rules.get(definition.id);
+    let live: LiveReading | undefined;
     const indicatorHistory: Array<{ period: string; value: number }> = [];
     let lastStatus: "compliant" | "marginal" | "noncompliant" | undefined;
     for (const period of periods.filter(p => p.indicator_id === definition.id).sort((a, b) => Number(a.year) - Number(b.year) || text(a, "quarter").localeCompare(text(b, "quarter")))) {
-      const result = results.get(period.id);
+      let result = results.get(period.id);
       // Do not reinterpret monthly/annual periods as quarters or guess evaluation rules.
       if (definition.periodicity !== "quarterly" || !rule || !text(rule, "compliant_rule") || !text(rule, "marginal_rule") || !text(rule, "noncompliant_rule") || !["Q1", "Q2", "Q3", "Q4"].includes(text(period, "quarter"))) continue;
+      const reading = readingAt(definition.live as LiveReading | undefined, Number(period.year), text(period, "quarter") as Quarter);
+      if (reading) {
+        live = reading;
+        results.delete(period.id);
+        if (reading.value === null) continue;
+        result = { value: reading.value, live: true, submitted_at: now.toISOString() };
+        results.set(period.id, result);
+      }
       const windowOpen = Date.parse(text(period, "opens_at")) <= now.getTime() && Date.parse(text(period, "closes_at")) >= now.getTime();
       if (!result && windowOpen && canPerformModuleAction(session, "indicators", "update") && (definition.leader_id === session.authUserId || processes.some(p => p.process_owner_user_id === session.authUserId && (p.id === definition.process_id || relations.some(r => r.indicator_id === definition.id && r.process_id === p.id))))) addTask({ ...definition, id: period.id }, "indicators", `Capturar ${definition.code}`, text(definition, "code"), `${definition.name} · ${period.year} ${period.quarter}`);
       if (!result || Date.parse(text(result, "submitted_at")) > now.getTime()) continue;
@@ -144,8 +154,9 @@ export function aggregateProcessHome(session: ActiveSession, records: HomeRecord
       active: true, id: text(definition, "code"), name: text(definition, "name"), indicatorName: text(definition, "name"),
       objective: text(definition, "quality_objective").trim(), processId: text(definition, "process_id"),
       processName: processes.filter(p => p.id === definition.process_id || relations.some(r => r.indicator_id === definition.id && r.process_id === p.id)).map(p => text(p, "name")).join(" · "),
-      target: text(definition, "metric_label"), leader: text(definition, "leader_name"), result: last?.value,
-      period: last?.period ?? "", status: lastStatus ?? "pending", history: indicatorHistory,
+      target: text(definition, "metric_label"), leader: text(definition, "leader_name"), live,
+      result: live ? live.value ?? undefined : last?.value,
+      period: live ? live.year + " " + live.quarter : last?.period ?? "", status: live?.value === null ? "pending" : lastStatus ?? "pending", history: indicatorHistory,
     });
   }
   const series = [...history].sort(([a], [b]) => a.localeCompare(b));
@@ -178,7 +189,7 @@ export function aggregateProcessHome(session: ActiveSession, records: HomeRecord
     return [{ id: text(e, "id"), actor: text(e, "user_name_snapshot") || "Usuario registrado", description: text(e, "action"), occurredAt: text(e, "created_at"), module: target.module, moduleLabel: target.module, targetId: target.target }];
   });
   for (const e of records.documentActivity ?? []) if (activityDocumentIds.has(e.document_id) && Number.isFinite(Date.parse(text(e, "performed_at")))) dashboard.recentActivity.push({ id: `doc-${e.id}`, actor: text(e, "performed_by"), description: text(e, "event_type"), occurredAt: text(e, "performed_at"), module: "documents", moduleLabel: "Documentos", targetId: text(e, "document_id") });
-  for (const p of periods) { const r = results.get(p.id); const d = definitions.find(d => d.id === p.indicator_id); if (r && d && Number.isFinite(Date.parse(text(r, "submitted_at")))) dashboard.recentActivity.push({ id: `kpi-${r.id}`, actor: text(r, "submitted_by"), description: `Captura ${d.code} · ${p.year} ${p.quarter}`, occurredAt: text(r, "submitted_at"), module: "indicators", moduleLabel: "Indicadores", targetId: text(d, "code") }); }
+  for (const p of periods) { const r = results.get(p.id); const d = definitions.find(d => d.id === p.indicator_id); if (r && !r.live && d && Number.isFinite(Date.parse(text(r, "submitted_at")))) dashboard.recentActivity.push({ id: `kpi-${r.id}`, actor: text(r, "submitted_by"), description: `Captura ${d.code} · ${p.year} ${p.quarter}`, occurredAt: text(r, "submitted_at"), module: "indicators", moduleLabel: "Indicadores", targetId: text(d, "code") }); }
   dashboard.recentActivity.sort((a,b) => Date.parse(b.occurredAt) - Date.parse(a.occurredAt));
   dashboard.recentActivity = dashboard.recentActivity.filter(a => dateMatches(a.occurredAt));
   dashboard.filterOptions.responsibles = [...new Set([...(records.actions ?? []), ...(records.indicators ?? []), ...(records.versions ?? [])].flatMap(r => [text(r, "owner_name"), text(r, "leader_name"), text(r, "validator_id"), text(r, "uploaded_by")]).filter(Boolean))];
