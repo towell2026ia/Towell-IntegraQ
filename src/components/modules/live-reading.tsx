@@ -12,6 +12,10 @@ export function LiveReadingDetail({ reading, compact = false }: { reading: LiveR
       <div><span>Calibración</span><b>{c.calibrated} de {c.calibrations}</b></div>
       <div><span>Verificación</span><b>{c.verified} de {c.verifications}</b></div>
     </> : reading.value === null ? <span>No se pudo consultar la fuente.</span>
-      : <span>Reclamos recibidos en el trimestre, sin cancelados.</span>}
+      : reading.claimCounts && <>
+        <div><span>Reclamos del trimestre</span><b>{reading.value}</b></div>
+        <div><span>En el listado</span><b>{reading.claimCounts.registered}</b></div>
+        <div><span>Solo en Root2Cause</span><b>{reading.claimCounts.standaloneActions}</b></div>
+      </>}
   </div>;
 }

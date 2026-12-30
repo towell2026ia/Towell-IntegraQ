@@ -439,7 +439,7 @@ function IndicatorSubmission({ indicator, onBack, onResult, quarter, record, ses
         <div><strong>Actualización automática</strong>
           <p>{live.source === "metrology"
             ? "Se divide el número de equipos con último resultado aceptado y vigente entre todos los equipos activos, incluidos los patrones."
-            : "Se cuentan por fecha de recepción, incluidos los reclamos cerrados. Cada reclamo cuenta una vez."}</p>
+            : "Se incluyen reclamos abiertos y cerrados por fecha de recepción. Se excluyen cancelados. Los A3 de reclamo sin vínculo cuentan por su fecha de registro. Los vinculados se cuentan solo en el listado."}</p>
         </div>
       </div>
     </section>

@@ -20,8 +20,8 @@ it("refreshes on an actual change, on successful writes and stops after leaving"
   vi.useFakeTimers();
   vi.stubGlobal("BroadcastChannel",undefined);
   const now = new Date();
-  const initial = qualityReadings(["IND-006"],{metrology:null,claims:0},now);
-  const changed = qualityReadings(["IND-006"],{metrology:null,claims:1},now);
+  const initial = qualityReadings(["IND-006"],{metrology:null,claims:0,standaloneActions:0},now);
+  const changed = qualityReadings(["IND-006"],{metrology:null,claims:1,standaloneActions:0},now);
   const fetcher = vi.fn().mockResolvedValue({ok:true,json:async()=>initial});
   vi.stubGlobal("fetch",fetcher);
   const refresh = vi.fn();

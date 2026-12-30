@@ -10,7 +10,7 @@ const codes = [...automaticCodes];
 it("uses the business quarter, a weighted total and only eligible definitions", () => {
   expect(businessPeriod(now)).toEqual({day:"2028-03-31",year:2028,quarter:"Q1"});
   expect(businessPeriod(new Date(+now + 1000))).toMatchObject({quarter:"Q2"});
-  const data = {metrology:{calibrated:2,calibrations:2,verified:1,verifications:5},claims:0};
+  const data = {metrology:{calibrated:2,calibrations:2,verified:1,verifications:5},claims:0,standaloneActions:0};
   const result = qualityReadings(codes, data, now);
   expect(result["IND-003"]?.value).toBe(42.86);
   expect(result["IND-006"]?.value).toBe(0);
@@ -43,6 +43,24 @@ it("counts active equipment from the latest report and customer claims once per 
       create table form_records(form_id int, status text, record_number text, values jsonb);
       create table organizations(id int primary key, kind text, owning_organization_id uuid);
       create table quality_cases(external_organization_id int,kind text,received_at date,status text,cancelled_at date);
+      create table corrective_actions(id int primary key, organization_id uuid, external_organization_id int,
+        source text default 'customer', quality_case_id int, deleted_at date, status text default 'open',
+        folio text default 'TEST', created_at timestamptz default '2028-01-01 06:00Z');
+      create table corrective_action_a3(corrective_action_id int, event_type text);
+      insert into corrective_actions(id,organization_id,external_organization_id)
+        select n,'${org}',1 from generate_series(1,13) n;
+      insert into corrective_action_a3 select id,case when id=2 then 'Hallazgo de cliente'
+        when id=3 then 'Auditoría de cliente' else 'Reclamo de cliente' end from corrective_actions;
+      update corrective_actions set quality_case_id = 9 where id=4;
+      update corrective_actions set status='draft' where id=5;
+      update corrective_actions set deleted_at='2028-02-01' where id=6;
+      update corrective_actions set folio=null where id=7;
+      update corrective_actions set organization_id='${other}' where id=8;
+      update corrective_actions set external_organization_id=2 where id=9;
+      update corrective_actions set source='internal' where id=10;
+      update corrective_actions set created_at='2028-01-01 05:59:59Z' where id=11;
+      update corrective_actions set created_at='2028-04-01 06:00Z' where id=12;
+      update corrective_actions set external_organization_id=3 where id=13;
       insert into processes values (1,'${org}'),(2,'${other}');
       insert into form_definitions select id,id,false,'SYS-METROLOGY-WORKSPACE' from processes;
       insert into organizations values(1,'customer','${org}'),(2,'customer','${other}'),(3,'supplier','${org}');
@@ -53,11 +71,16 @@ it("counts active equipment from the latest report and customer claims once per 
     `);
     await db.exec(readFileSync("supabase/migrations/20261230195550_live_quality_indicators.sql","utf8"));
     await db.query("insert into form_records select id,'active','METROLOGY-WORKSPACE',$1::jsonb from processes", [JSON.stringify(workspace)]);
-    const get = async () => (await db.query<{v:{metrology:MetrologyCounts;claims:number}}>(
+    const get = async () => (await db.query<{v:{metrology:MetrologyCounts;claims:number;standaloneActions:number}}>(
       "select iq_live_quality_indicators($1, '2028-03-31') v", [org])).rows[0].v;
-    expect(await get()).toEqual({metrology:{calibrated:1,calibrations:1,verified:1,verifications:6},claims:2});
+    expect(await get()).toEqual({metrology:{calibrated:1,calibrations:1,verified:1,verifications:6},claims:2,standaloneActions:1});
+    const reading = qualityReadings(codes, await get(), now)["IND-006"];
+    expect(reading).toMatchObject({value:3,claimCounts:{registered:2,standaloneActions:1}});
+    // A later explicit link removes the fallback and keeps the claim's own date and cancellation.
+    await db.exec("update corrective_actions set quality_case_id=1 where id=1");
+    expect(qualityReadings(codes, await get(), now)["IND-006"]?.value).toBe(2);
     await db.exec("update quality_cases set cancelled_at='2028-03-31' where status='open'; update form_records set status='inactive' where form_id=1");
-    expect(await get()).toEqual({metrology:null,claims:1});
+    expect(await get()).toEqual({metrology:null,claims:1,standaloneActions:0});
     await db.exec("set role authenticated");
     await expect(get()).rejects.toThrow(/permission denied/);
   } finally { await db.close(); }

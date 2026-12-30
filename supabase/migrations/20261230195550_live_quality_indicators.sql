@@ -46,7 +46,17 @@ select jsonb_build_object(
     join public.organizations c on c.id = q.external_organization_id
     where c.owning_organization_id = p_organization_id and c.kind = 'customer'
       and q.kind = 'claim' and q.cancelled_at is null
-      and q.received_at between date_trunc('quarter',p_day::timestamp)::date and p_day)
+      and q.received_at between date_trunc('quarter',p_day::timestamp)::date and p_day),
+  -- A linked action is represented only by its claim, even if cancelled or in a different period.
+  'standaloneActions', (select count(*) from public.corrective_actions a
+    join public.organizations c on c.id = a.external_organization_id
+    where a.organization_id = p_organization_id and c.owning_organization_id = p_organization_id
+      and c.kind = 'customer' and a.source = 'customer' and a.quality_case_id is null
+      and a.deleted_at is null and a.status::text <> 'draft' and nullif(btrim(a.folio),'') is not null
+      and a.created_at >= (date_trunc('quarter',p_day::timestamp) at time zone 'America/Mexico_City')
+      and a.created_at < ((p_day + 1)::timestamp at time zone 'America/Mexico_City')
+      and exists (select 1 from public.corrective_action_a3 b
+        where b.corrective_action_id = a.id and b.event_type = 'Reclamo de cliente'))
 ) from metrology m;
 $$;
 revoke all on function public.iq_live_quality_indicators(uuid,date) from public, anon, authenticated;

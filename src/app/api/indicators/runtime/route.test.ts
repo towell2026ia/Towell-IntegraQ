@@ -25,7 +25,7 @@ const url = "http://localhost/api/indicators/runtime";
 beforeEach(() => {
   vi.useFakeTimers();
   vi.setSystemTime(new Date("2028-06-17T13:30:00Z"));
-  state.rpc.mockReset().mockResolvedValue({data:{metrology:{calibrated:1,calibrations:1,verified:1,verifications:2},claims:0}});
+  state.rpc.mockReset().mockResolvedValue({data:{metrology:{calibrated:1,calibrations:1,verified:1,verifications:2},claims:0,standaloneActions:0}});
   const common = { active:true, organization_id:"one", workspace_mode:"production", periodicity:"quarterly", metric_label:">= 90%" };
   state.rows = {
     profiles:[{id:"admin",organization_id:"one",workspace_mode:"production",status:"active"}],

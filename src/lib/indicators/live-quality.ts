@@ -8,6 +8,7 @@ export type MetrologyCounts = {
 export type LiveReading = {
   year: number; quarter: Quarter; day: string; value: number | null;
   source: "metrology" | "claims"; counts?: MetrologyCounts;
+  claimCounts?: { registered: number; standaloneActions: number };
 };
 export type LiveReadings = Partial<Record<string, LiveReading>>;
 
@@ -20,7 +21,7 @@ export function readingAt(reading: LiveReading | undefined, year: number, quarte
   return reading?.year === year && reading.quarter === quarter ? reading : undefined;
 }
 
-export function qualityReadings(codes: string[], data: {metrology: MetrologyCounts | null; claims: number} | null, now: Date): LiveReadings {
+export function qualityReadings(codes: string[], data: {metrology: MetrologyCounts | null; claims: number; standaloneActions: number} | null, now: Date): LiveReadings {
   const period = businessPeriod(now);
   const readings: LiveReadings = {};
   const counts = data?.metrology;
@@ -33,7 +34,10 @@ export function qualityReadings(codes: string[], data: {metrology: MetrologyCoun
     readings["IND-003"] = { ...period, source: "metrology", counts: available, value };
   }
   if (codes.includes("IND-006")) {
-    readings["IND-006"] = { ...period, source: "claims", value: data && valid(data.claims) ? data.claims : null };
+    const claimCounts = data && valid(data.claims) && valid(data.standaloneActions)
+      ? { registered: data.claims, standaloneActions: data.standaloneActions } : undefined;
+    readings["IND-006"] = { ...period, source: "claims", claimCounts,
+      value: claimCounts ? claimCounts.registered + claimCounts.standaloneActions : null };
   }
   return readings;
 }

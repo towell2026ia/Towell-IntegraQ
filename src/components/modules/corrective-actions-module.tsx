@@ -50,6 +50,7 @@ import {
 import { canPerformModuleAction } from "@/lib/module-permissions";
 import { canHardDeleteCorrectiveAction } from "@/lib/root2cause/hard-delete";
 import { isAdministrator, type ActiveSession } from "@/lib/session-data";
+import { notifyQualityChange } from "@/lib/indicators/quality-refresh";
 import { publishCorrectiveAction, saveCorrectiveAction, softDeleteDemoCorrectiveAction, softDeleteStoredCorrectiveAction, unpublishCorrectiveAction } from "@/lib/root-cause-publication";
 import { loadStoredCorrectiveActions } from "@/lib/corrective-action-storage";
 import { finalizeRootCauseDraft, readRootCauseJson } from "@/lib/root-cause-draft-storage";
@@ -196,6 +197,7 @@ export function CorrectiveActionsModule({
     const saved=await readRootCauseJson<{updatedAt:string}>(await fetch("/api/root2cause/actions/"+selected.id,{
       method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify({expectedUpdatedAt:selected.updatedAt,values})
     }));
+    if (selected.source === "customer") notifyQualityChange();
     const updated={...selected,...values,title:selected.title,externalReference:values.externalClaimReference,rootCause:values.a3.rootCause,
       portalVisible:false,updatedAt:saved.updatedAt};
     onActionsChange(actions.map(row=>row.id===updated.id?updated:row));
@@ -291,6 +293,7 @@ export function CorrectiveActionsModule({
       portalVisible: false,
     };
 
+    if (finalized && action.source === "customer") notifyQualityChange();
     const persisted = action;
     onActionsChange([persisted, ...actions.filter(item => item.id !== persisted.id)]);
     setSelectedId(action.id);
@@ -354,6 +357,7 @@ export function CorrectiveActionsModule({
       });
       const result = await response.json().catch(() => ({})) as { error?: string };
       if (!response.ok) throw new Error(result.error || "No fue posible confirmar la eliminación.");
+      if (hardDeleteCandidate.source === "customer") notifyQualityChange();
       onActionsChange(actions.filter((action) => action.id !== hardDeleteCandidate.id));
       setHardDeleteCandidateId("");
       setDeleteReason("");
@@ -373,6 +377,7 @@ export function CorrectiveActionsModule({
       const example = ["ca-001", "ca-002", "ca-003"].includes(deleteCandidate.id);
       const retirement = example ? await softDeleteDemoCorrectiveAction(deleteCandidate.id, deleteReason.trim()) : null;
       if (!example) await softDeleteStoredCorrectiveAction(deleteCandidate.id, deleteReason.trim());
+      if (!example && deleteCandidate.source === "customer") notifyQualityChange();
       onActionsChange(actions.map(action => action.id === deleteCandidate.id ? {
         ...action, deletedAt: retirement?.deletedAt ?? new Date().toISOString(), deletedBy: retirement?.deletedBy ?? session.authUserId ?? session.userId,
         deletionReason: deleteReason.trim(), portalVisible: false,
