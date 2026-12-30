@@ -12,5 +12,6 @@ export default defineConfig([
     "tmp/**",
     "outputs/**",
     "public/pdf.worker.min.mjs",
+    "public/pdfjs/wasm/**",
   ]),
 ]);

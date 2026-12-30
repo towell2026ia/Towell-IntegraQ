@@ -1,29 +1,25 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import type { PDFDocumentProxy, PDFDocumentLoadingTask } from "pdfjs-dist";
 import { ContinuousPdfPages } from "./continuous-pdf-pages";
+import { usePreviewPdf } from "./use-preview-pdf";
 
 export function MetrologyOriginalPdf({ src }: { src: string }) {
-  const [pdf, setPdf] = useState<PDFDocumentProxy | null>(null);
-  const [failed, setFailed] = useState(false);
+  const [source, setSource] = useState<{ src: string; bytes: ArrayBuffer | null }>();
+  const bytes = source?.src === src ? source.bytes : null;
+  const failed = source?.src === src && source.bytes === null;
+  const { pdf, failed: pdfFailed, retry, resumePage } = usePreviewPdf(bytes);
   useEffect(() => {
-    let active = true;
-    let task: PDFDocumentLoadingTask | undefined;
     const abort = new AbortController();
     async function load() {
-      const [pdfjs, response] = await Promise.all([import("pdfjs-dist"), fetch(src, { cache: "no-store", signal: abort.signal })]);
+      const response = await fetch(src, { cache: "no-store", signal: abort.signal });
       if (!response.ok) throw new Error("Original no disponible");
-      const bytes = await response.arrayBuffer();
-      if (!active) return;
-      pdfjs.GlobalWorkerOptions.workerSrc = "/pdf.worker.min.mjs";
-      task = pdfjs.getDocument({ data: bytes });
-      const document = await task.promise;
-      if (active) setPdf(document);
+      const data = await response.arrayBuffer();
+      if (!abort.signal.aborted) setSource({ src, bytes: data });
     }
-    void load().catch(() => { if (active) setFailed(true); });
-    return () => { active = false; abort.abort(); void task?.destroy(); };
+    void load().catch(() => { if (!abort.signal.aborted) setSource({ src, bytes: null }); });
+    return () => abort.abort();
   }, [src]);
-  if (failed) return <p role="alert">No se pudo mostrar el PDF. Puedes abrir el original en una pestaña nueva.</p>;
-  return pdf ? <ContinuousPdfPages document={pdf} zoom={1} /> : <p role="status">Abriendo certificado…</p>;
+  if (failed || pdfFailed) return <p role="alert">No se pudo mostrar el PDF. Puedes abrir el original en una pestaña nueva.</p>;
+  return pdf ? <ContinuousPdfPages document={pdf} zoom={1} retry={retry} resumePage={resumePage} /> : <p role="status">Abriendo certificado…</p>;
 }
