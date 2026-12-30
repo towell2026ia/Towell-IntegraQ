@@ -33,7 +33,10 @@ describe("Incremental reconciliation",()=>{
     expect(decision({}).kind).toBe("attach");
     expect(decision({pdfs:["one"]}).kind).toBe("same");
     expect(decision({pdfs:["other"]}).kind).toBe("blocked");
-    expect(decision({supplierId:"s2"}).kind).toBe("blocked");
+    expect(decision({supplierId:"s2",protected:true}).kind).toBe("blocked");
+    expect(decision({supplierId:"s2",pdfs:["old"]}).kind).toBe("blocked");
+    expect(decision({supplierId:"s2"},[]).kind).toBe("blocked");
+    expect(decision({supplierId:"s2"}).kind).toBe("rectify");
     expect(decision({defect:"Other"}).kind).toBe("blocked");
     expect(decision(null,[{...doc,reportDate:"1990-01-01"}]).kind).toBe("blocked");
     expect(decision(null,[{...doc,supplierCode:"X"}]).kind).toBe("blocked");

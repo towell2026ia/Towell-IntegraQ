@@ -91,6 +91,10 @@ jobs:
           node-version: 22
       - name: Test proposed migration only in ephemeral CI database
         run: node scripts/test-rncp-matrix-db.mjs
+      - name: Verify RNCP series with concurrent sessions on PostgreSQL 17
+        run: |
+          createdb rncp_series_test
+          PGDATABASE=rncp_series_test node scripts/test-rncp-series.mjs --ci-postgres
 
   document-replacement-database:
     name: Isolated document replacement / RLS / concurrency

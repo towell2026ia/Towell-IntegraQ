@@ -12,7 +12,7 @@ export interface Evidence { hash:string; folio:string; supplierCode:string; repo
 export interface Supplement { material:string; defect:string; historicalStatus:string; actionType:string }
 type SeriesRow = HistoricalRncpRow & { excelDate?: string };
 export type Candidate = SeriesRow & {
-  kind:"blocked"|"insert"|"attach"|"test"|"draft"|"same"; source:string; supplierId:string|null;
+  kind:"blocked"|"insert"|"attach"|"test"|"draft"|"rectify"|"same"; source:string; supplierId:string|null;
   target:string; prior:string|null; system:string; issue:string; pdf:Evidence|null; extra:boolean;
 };
 export interface SeriesPreview {
@@ -80,15 +80,18 @@ export function compareSeries(rows:SeriesRow[], source:string, documents:Evidenc
     if(holders.length>1)return blocked("Varias referencias en el sistema. Revisar por separado.");
     if(pdf && canonicalSupplierCode(pdf.supplierCode)!==code)return blocked("Código del PDF distinto al de la matriz.");
     if(!supplier||!code)return blocked("Verificar código y equivalencia en el catálogo.");
-    if(r && r.status!=="draft" && !r.retired && r.supplierId!==supplier.id)
-      return blocked("Folio emitido para otro proveedor. Requiere dictamen de Calidad.");
+    if(r && r.status!=="draft" && !r.retired && r.supplierId!==supplier.id &&
+      (!pdf || r.protected || r.pdfs.length || !r.submitted || r.source!=="native" || r.status!=="submitted" || !r.supplierId))
+      return blocked("Otro titular con evidencia protegida o sin respaldo suficiente para rectificar.");
     if(!row.material||!row.defect||!row.supplierName||!row.actionType||!["Cerrado","En Proceso","Tarde"].includes(row.historicalStatus))
       return blocked("Faltan datos del control. Completa material, proveedor, defecto, acción y estado.");
     if(pdf && pdf.reportDate!==row.reportDate)return blocked("Fechas distintas. Confirma la fecha de reporte en el control antes de vincular.");
     if(!r)return result("insert",pdf?"Crear y vincular el original":"Crear con original pendiente");
     if(r.source==="native" && !r.protected && pdf){
       if(r.status==="draft" && !r.submitted && !r.pdfs.length)
-        return result("draft","Confirmar que nunca se emitió. Separar el borrador sin perder sus fotos.");
+        return result("draft","Retirar el borrador no emitido y reemplazarlo por el original. Las fotos se conservan en el historial.");
+      if(r.status==="submitted" && r.submitted && !r.retired && r.supplierId && r.supplierId!==supplier.id && !r.pdfs.length && r.folio===row.folio)
+        return result("rectify","Dictamen de Calidad obligatorio. Retirar el registro sin notificación y crear el caso del proveedor correcto sin transferir fotos.");
       if(r.test && r.retired && r.status==="submitted")return result("test","Confirmar prueba retirada. Aislar con sus archivos y conservar el número en auditoría.");
     }
     if(r.retired||r.status==="draft"||r.date!==row.reportDate||r.supplierId!==supplier.id||r.folio!==row.folio)

@@ -15,16 +15,18 @@ export function RncpSeries({onChanged}:{onChanged:()=>Promise<void>}){
   const [state,setState]=useState<Summary|null>(null), [preview,setPreview]=useState<SeriesPreview|null>(null);
   const [sheet,setSheet]=useState<File>(), [docs,setDocs]=useState<File[]>([]);
   const [extras,setExtras]=useState<Record<string,Supplement>>({}), [selected,setSelected]=useState<string[]>([]);
+  const [rulings,setRulings]=useState<Record<string,string>>({});
   const [reason,setReason]=useState(""), [busy,setBusy]=useState(false), [confirmed,setConfirmed]=useState(false);
   const [notice,setNotice]=useState(""), [error,setError]=useState(""), [stale,setStale]=useState(false);
   const chosen=preview?.rows.filter(r=>selected.includes(r.folio))??[];
+  const needsRuling=chosen.some(r=>r.kind==="rectify"&&rulings[r.folio]!==r.folio);
   let next=Number((preview?.next??state?.next??"RNCP0").slice(4)), gap="";
   for(const row of chosen){
     if(row.sequence>next){gap=label(next);break;}
     if(row.sequence===next) next++;
   }
   function invalidate(){
-    setSelected([]);setPreview(null);setConfirmed(false);setNotice("");setError("");setStale(false);
+    setSelected([]);setRulings({});setPreview(null);setConfirmed(false);setNotice("");setError("");setStale(false);
   }
   async function run(work:()=>Promise<void>){
     setBusy(true);setNotice("");setError("");
@@ -48,9 +50,10 @@ export function RncpSeries({onChanged}:{onChanged:()=>Promise<void>}){
       const result=await rncpRequest<SeriesPreview>("/series",{method:"POST",body:form});
       setPreview(result);return;
     }
-    if(!preview||!confirmed||stale||gap)return;
+    if(!preview||!confirmed||stale||gap||needsRuling)return;
     form.set("reason",reason);form.set("fingerprint",preview.fingerprint);form.set("confirmed","yes");form.set("next",label(next));
-    for(const r of chosen){form.append("selected",r.folio);if(["test","draft"].includes(r.kind))form.append("release",r.folio);}
+    for(const r of chosen){form.append("selected",r.folio);if(["test","draft","rectify"].includes(r.kind))form.append("release",r.folio);
+      if(r.kind==="rectify")form.set("ruling:"+r.folio,rulings[r.folio]);}
     setConfirmed(false);
     const saved=await rncpRequest<Summary&{total:number;id:string}>("/series",{method:"POST",body:form});
     invalidate();setState(saved);setReason("");
@@ -76,7 +79,7 @@ export function RncpSeries({onChanged}:{onChanged:()=>Promise<void>}){
       </div>
       <button type="button" className="button button-secondary" disabled={!state||(!sheet&&!docs.length)} onClick={()=>void run(()=>compare())}>{busy?"Procesando…":"Revisar sin aplicar"}</button>
       {preview && <>
-        <p><strong>{preview.rows.length} folios</strong> · {preview.rows.filter(r=>r.kind==="same").length} coincidentes · {preview.rows.filter(r=>r.kind==="insert").length} faltantes · {preview.rows.filter(r=>["blocked","test","draft"].includes(r.kind)).length} en revisión · {preview.duplicates} PDF repetidos</p>
+        <p><strong>{preview.rows.length} folios</strong> · {preview.rows.filter(r=>r.kind==="same").length} coincidentes · {preview.rows.filter(r=>r.kind==="insert").length} faltantes · {preview.rows.filter(r=>["blocked","test","draft","rectify"].includes(r.kind)).length} en revisión · {preview.duplicates} PDF repetidos</p>
         {preview.errors.map((msg,i)=><p key={i} role="alert">{msg}</p>)}
         <div className={styles.seriesRows}>
         {preview.rows.map(r=>{
@@ -94,12 +97,14 @@ export function RncpSeries({onChanged}:{onChanged:()=>Promise<void>}){
                   <input value={extras[r.folio]?.[k]??""} onChange={e=>updateExtra(r,k,e.target.value)}/></label>)}</div>}
               {select?<label className={styles.checkbox}><input type="checkbox" disabled={stale} checked={selected.includes(r.folio)}
                 onChange={e=>{setConfirmed(false);setSelected(e.target.checked?[...selected,r.folio]:selected.filter(f=>f!==r.folio));}}/>{r.issue}</label>:<strong>{r.issue}</strong>}
+              {r.kind==="rectify" && selected.includes(r.folio) && <label>Por dictamen de Calidad, escribe {r.folio} para retirar al titular anterior y conservar su historial.
+                <input autoComplete="off" value={rulings[r.folio]??""} onChange={e=>{setConfirmed(false);setRulings({...rulings,[r.folio]:e.target.value});}}/></label>}
             </div>
           </article>;
         })}</div>
         {stale?<p>Vuelve a revisar el lote tras completar los datos.</p>:gap?<p role="alert">Antes de continuar falta respaldar {gap}.</p>:<p>{chosen.length} seleccionados · Próximo después de aplicar <strong>{label(next)}</strong></p>}
-        <label className={styles.checkbox}><input type="checkbox" checked={confirmed} disabled={!chosen.length||!!gap||stale||!!preview.errors.length} onChange={e=>setConfirmed(e.target.checked)}/>Confirmo proveedores, fechas, originales y excepciones seleccionadas. Se conservarán los expedientes previos y sus evidencias. La carga no envía avisos ni publica en el portal.</label>
-        <button className="button button-primary" disabled={busy||!confirmed||reason.trim().length<8||!!gap||stale||!chosen.length} type="button" onClick={()=>void run(()=>compare(true))}>Aplicar y verificar {chosen.length} expedientes</button>
+        <label className={styles.checkbox}><input type="checkbox" checked={confirmed} disabled={needsRuling||!chosen.length||!!gap||stale||!!preview.errors.length} onChange={e=>setConfirmed(e.target.checked)}/>Confirmo proveedores, fechas, originales y excepciones seleccionadas. Se conservarán los expedientes previos y sus evidencias. La carga no envía avisos ni publica en el portal.</label>
+        <button className="button button-primary" disabled={busy||needsRuling||!confirmed||reason.trim().length<8||!!gap||stale||!chosen.length} type="button" onClick={()=>void run(()=>compare(true))}>Aplicar y verificar {chosen.length} expedientes</button>
       </>}
     </fieldset>
   </section>;

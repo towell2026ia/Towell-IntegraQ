@@ -106,7 +106,8 @@ export async function POST(request:Request){
     const reason=String(form.get("reason")??"").trim(), selected=form.getAll("selected");
     const chosen=candidates.filter(row=>selected.includes(row.folio));
     if(!chosen.length||chosen.length>500||chosen.length!==selected.length||reason.length<8||form.get("confirmed")!=="yes"||
-      chosen.some(r=>r.kind==="blocked"||r.kind==="same"||(["test","draft"].includes(r.kind)&&!form.getAll("release").includes(r.folio))))
+      chosen.some(r=>r.kind==="blocked"||r.kind==="same"||(["test","draft","rectify"].includes(r.kind)&&!form.getAll("release").includes(r.folio))||
+        (r.kind==="rectify"&&form.get("ruling:"+r.folio)!==r.folio)))
       throw new RncpError("Confirma cada excepción, los registros seleccionados y el motivo.");
     let next=Number(state.next.slice(4));
     for(const row of chosen){
@@ -117,7 +118,7 @@ export async function POST(request:Request){
     const batchId=randomUUID(), prepared=[];
     for(const row of chosen){
       const attachment=row.pdf?await prepareFile(c,row.pdf,files.get(row.pdf.hash)!):{};
-      prepared.push({...row,...attachment});
+      prepared.push({...row,...attachment,ruling:row.kind==="rectify"?form.get("ruling:"+row.folio):null});
     }
     const attestation=await c.admin.rpc("iq_rncp_prepare_series",{p_id:batchId,p_org:c.organizationId,p_actor:c.profile.id,
       p_plan:{version:state.version,reason,fingerprint,rows:prepared}});

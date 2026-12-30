@@ -13,7 +13,7 @@ create table integraq_private.rncp_batches (
 create table integraq_private.rncp_released (
   report_id uuid primary key references public.supplier_rncp_reports(id),
   batch_id uuid not null references integraq_private.rncp_batches(id),
-  previous_folio text not null, kind text not null check(kind in ('draft','test')),
+  previous_folio text not null, kind text not null check(kind in ('draft','test','rectify')),
   xid xid8 not null default pg_current_xact_id()
 );
 alter table integraq_private.rncp_series enable row level security;
@@ -52,13 +52,16 @@ begin
   or position('if exists(select 1 from public.supplier_rncp_reports where legacy_draft_folio=new.folio)' in src)=0
  then raise exception 'Unexpected RNCP flow contract'; end if;
  revised:=replace(src,'if new.folio is distinct from old.folio', $guard$
-   if exists(select from integraq_private.rncp_released x where x.report_id=old.id and x.kind='test')
+   if exists(select from integraq_private.rncp_released x where x.report_id=old.id and x.kind in ('test','rectify'))
        and (new.deleted_at is null or new.portal_visible) then raise exception 'RNCP_TEST_ISOLATED'; end if;
    if exists(select from integraq_private.rncp_released x join integraq_private.rncp_batches b on b.id=x.batch_id
       where x.report_id=old.id and x.xid=pg_current_xact_id() and b.actor=auth.uid() and b.org=old.organization_id
        and b.result is null and x.previous_folio=coalesce(old.folio,old.legacy_draft_folio)
        and new.legacy_draft_folio is null and new.status=old.status and old.notified_at is null
+       and new.deleted_at is not null and not new.portal_visible
+       and new.supplier_id is not distinct from old.supplier_id
        and ((x.kind='draft' and old.status='draft' and old.submitted_at is null and new.folio is null)
+        or (x.kind='rectify' and old.status='submitted' and old.deleted_at is null and new.folio='ARCH-'||old.id::text)
         or (x.kind='test' and old.deleted_at is not null and new.folio='TEST-'||old.id::text))) then
      return new;
    end if;
@@ -113,7 +116,7 @@ begin
       'retired',r.deleted_at is not null,'version',r.updated_at,'source',r.source_kind,
       'submitted',r.submitted_at is not null,'test',r.deleted_at is not null and r.finding_type ~* '^(prueba|test)\M'
         and r.delete_reason ~* '(prueba|sint[eé]tic|test)' and not r.portal_visible,
-      'protected',r.notified_at is not null or r.notification_reference is not null
+      'protected',r.notified_at is not null or r.notification_reference is not null or r.generated_pdf_file_id is not null
         or exists(select from public.supplier_rncp_actions a where a.report_id=r.id)
         or exists(select from public.supplier_rncp_notification_outbox n where n.report_id=r.id),
       'photos',(select count(*) from public.file_objects f where f.resource_id=r.id and f.resource_type='supplier_rncp_initial_photo' and f.deleted_at is null),
@@ -176,7 +179,7 @@ begin
  for item in select value from jsonb_array_elements(batch.plan->'rows') order by (value->>'sequence')::bigint loop
    n:=(item->>'sequence')::bigint;
    if n is null or n<=0 or n>highest+1 or item->>'folio' is distinct from integraq_private.rncp_label(n)
-     or item->>'kind' not in ('insert','attach','draft','test')
+     or coalesce(item->>'kind','') not in ('insert','attach','draft','test','rectify')
      or coalesce(item->>'source','') !~ '^[a-f0-9]{64}$'
      or coalesce(item->>'historicalStatus','') not in ('Cerrado','En Proceso','Tarde')
      or exists(select from unnest(array['defect','material','supplierName','supplierCode','reportDate','actionType']) k
@@ -195,21 +198,28 @@ begin
      and n in (integraq_private.rncp_no(r.folio),integraq_private.rncp_no(r.legacy_draft_folio)))
      then raise exception 'RNCP_SERIES_REVIEW'; end if;
    select * into prior from public.supplier_rncp_reports where id=(item->>'prior')::uuid and organization_id=tenant;
-   if item->>'kind' in ('draft','test') then
+   if item->>'kind' in ('draft','test','rectify') then
      release_kind:=item->>'kind';
      if prior.id is null or prior.source_kind is distinct from 'native' or prior.notified_at is not null
        or prior.notification_reference is not null or coalesce(prior.folio,prior.legacy_draft_folio) is distinct from item->>'folio'
        or item->>'fileId' is null or prior.folio is not null and prior.legacy_draft_folio is not null
        or exists(select from public.supplier_rncp_actions a where a.report_id=prior.id)
        or exists(select from public.supplier_rncp_notification_outbox o where o.report_id=prior.id)
-       or (release_kind='draft' and (prior.status<>'draft' or prior.submitted_at is not null or prior.generated_pdf_file_id is not null
-           or exists(select from public.file_objects d where d.resource_id=prior.id and d.resource_type='supplier_rncp_original')))
+       or (release_kind in ('draft','rectify') and (prior.generated_pdf_file_id is not null or
+           exists(select from public.file_objects d where d.resource_id=prior.id and d.resource_type='supplier_rncp_original')))
+       or (release_kind='draft' and (prior.status<>'draft' or prior.submitted_at is not null))
+       or (release_kind='rectify' and (prior.status<>'submitted' or prior.deleted_at is not null or prior.submitted_at is null
+           or prior.supplier_id is null or prior.supplier_id=supplier or prior.folio is distinct from item->>'folio'
+           or item->>'ruling' is distinct from prior.folio or prior.closed_at is not null or prior.validated_at is not null))
        or (release_kind='test' and (prior.deleted_at is null or prior.portal_visible or prior.status<>'submitted'
           or coalesce(prior.finding_type,'') !~* '^(prueba|test)\M' or coalesce(prior.delete_reason,'') !~* '(prueba|sint[eé]tic|test)'))
        then raise exception 'RNCP_PROTECTED'; end if;
      insert into integraq_private.rncp_released(report_id,batch_id,previous_folio,kind) values(prior.id,p_id,item->>'folio',release_kind);
-     update public.supplier_rncp_reports set folio=case when release_kind='test' then 'TEST-'||prior.id::text end,
-       legacy_draft_folio=null,updated_by=auth.uid() where id=prior.id;
+     update public.supplier_rncp_reports set folio=case release_kind
+         when 'test' then 'TEST-'||prior.id::text when 'rectify' then 'ARCH-'||prior.id::text end,
+       legacy_draft_folio=null, portal_visible=false, updated_by=auth.uid(),
+       deleted_at=coalesce(prior.deleted_at,now()), deleted_by=coalesce(prior.deleted_by,auth.uid()),
+       delete_reason=coalesce(prior.delete_reason,reason) where id=prior.id;
    end if;
    if item->>'kind'='attach' then
      if prior.id is null or prior.supplier_id is distinct from supplier or prior.folio is distinct from item->>'folio'
@@ -237,9 +247,15 @@ begin
      update public.file_objects set observations=(item->'identity')::text where id=f.id;
      if public.iq_rncp_reconcile_original(f.id,target) is not true then raise exception 'RNCP_PDF_IDENTITY_MISMATCH'; end if;
    end if;
+   if item->>'kind' in ('draft','test','rectify') then
+     insert into public.audit_log(actor_id,organization_id,module,action,resource_type,resource_id,entity_code_snapshot,previous_value,new_value,metadata,reason)
+       select auth.uid(),tenant,'suppliers','rncp.series_archived','supplier_rncp_report',prior.id::text,item->>'folio',
+         to_jsonb(prior),to_jsonb(archived),jsonb_build_object('batch',p_id,'replacement',target,'resolution',item->>'kind'),reason
+         from public.supplier_rncp_reports archived where archived.id=prior.id;
+   end if;
    insert into public.audit_log(actor_id,organization_id,module,action,resource_type,resource_id,entity_code_snapshot,previous_value,new_value,metadata,reason)
     values(auth.uid(),tenant,'suppliers','rncp.series_reconciled','supplier_rncp_report',target::text,item->>'folio',
-      to_jsonb(prior),jsonb_build_object('id',target,'folio',item->>'folio','file',item->>'fileId'),
+      jsonb_build_object('prior_id',prior.id),jsonb_build_object('id',target,'folio',item->>'folio','file',item->>'fileId'),
       jsonb_build_object('batch',p_id,'source',item->>'source','excel_date',item->>'excelDate','pdf',item->>'pdfHash','resolution',item->>'kind','row',item->'row','notifications',false),reason);
    result_rows:=result_rows||jsonb_build_array(jsonb_build_object('id',target,'folio',item->>'folio','pdf',item->>'pdfHash'));
  end loop;
