@@ -267,6 +267,9 @@ function mutationIdentity(value: unknown) {
 
 function rncpError(message: string) {
   const errors: Record<string, string> = {
+    RNCP_SERIES_PAUSED: "Calidad pausó la emisión. Puedes guardar el borrador y sus fotos sin consumir folio.",
+    RNCP_SERIES_REVIEW: "El siguiente folio requiere conciliación. Conserva el borrador y consulta a Calidad.",
+    RNCP_TEST_ISOLATED: "La prueba está aislada y no se puede restaurar como reporte comercial.",
     RNCP_INSPECTOR_VALIDATION_REQUIRED: "El cierre requiere la validación de Calidad desde el seguimiento del expediente.",
     RNCP_CLASSIFICATION_REQUIRED: "Selecciona la clasificación QAC, Hilo o Avíos.",
     RNCP_HISTORICAL_IMMUTABLE: "La clasificación histórica se conserva sin cambios.",

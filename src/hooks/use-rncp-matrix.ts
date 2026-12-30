@@ -1,7 +1,7 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { matrixQuery, rncpRequest, type MatrixResult } from "@/lib/rncp/client";
-import { emptyMatrixFilters, type MatrixFilters } from "@/lib/rncp/model";
+import { emptyMatrixFilters, type MatrixFilters, type MatrixReport } from "@/lib/rncp/model";
 import { buildMatrixDashboard, matchesFilters, isOfficialRncp } from "@/lib/rncp/analytics";
 import { generateSupplierAlerts } from "@/lib/rncp/alerts";
 import { selectedAlertPeriod } from "@/lib/rncp/alert-period";
@@ -62,7 +62,12 @@ export function filterMatrix(base: MatrixResult, filters: MatrixFilters) {
     options: base.options, sourceCount: base.sourceCount }, needsAlerts };
 }
 
-export function useRncpMatrix(cache: MatrixListCache, initialSupplierId = "", tablePage = { query: "", index: 0 }, openReportId = "", year = "") {
+// Partition before pagination, including when a filter changes on a later page.
+export function matrixRegisterRows(reports: MatrixReport[], drafts = false) {
+  return reports.filter(report => !report.deletedAt && isOfficialRncp(report) !== drafts);
+}
+
+export function useRncpMatrix(cache: MatrixListCache, initialSupplierId = "", tablePage = { query: "", index: 0 }, openReportId = "", year = "", drafts = false) {
   const [filters, changeFilters] = useState({ ...emptyMatrixFilters, supplierId: initialSupplierId });
   const scopedFilters = useMemo(() => {
     const days = year && filters.month ? new Date(Number(year), Number(filters.month), 0).getDate() : 0;
@@ -108,12 +113,19 @@ export function useRncpMatrix(cache: MatrixListCache, initialSupplierId = "", ta
     changeFilters(next);
   };
   const view = useMemo(() => current ? filterMatrix(current.base, scopedFilters) : null, [current, scopedFilters]);
-  const queryKey = matrixQuery(scopedFilters);
+  const queryKey = matrixQuery(scopedFilters) + (drafts ? "&tab=drafts" : "&tab=registered");
+  const registered = matrixRegisterRows(view?.result.reports ?? []);
+  // A draft saved in a previous year must remain available until registration.
+  const draftRows = matrixRegisterRows(current?.base.reports ?? [], true).filter(report =>
+    matchesFilters(report, { ...scopedFilters, year:"", month:"", day:"", from:"", to:"", state:"" }, current!.base.now));
+  const tableRows = drafts ? draftRows : registered;
+  const lastRegistered = current?.base.reports.find(report =>
+    isOfficialRncp(report) && !report.deletedAt && /^RNCP[0-9]+$/.test(report.folio))?.folio;
   const pageSize = 30;
-  const pages = Math.ceil((view?.result.reports.length ?? 0) / pageSize);
+  const pages = Math.ceil(tableRows.length / pageSize);
   const page = tablePage.query === queryKey ? Math.max(0, Math.min(tablePage.index, pages - 1)) : 0;
-  const visibleReports = view?.result.reports.slice(page * pageSize, (page + 1) * pageSize) ?? [];
-  const pageIds = visibleReports.map(report => report.id).join(",");
+  const visibleReports = tableRows.slice(page * pageSize, (page + 1) * pageSize);
+  const pageIds = drafts ? "" : visibleReports.map(report => report.id).join(",");
   const openReport = openReportId ? current?.base.reports.find(report => report.id === openReportId && !report.deletedAt) : undefined;
   const showingDetail = Boolean(openReport);
   useEffect(() => {
@@ -138,7 +150,7 @@ export function useRncpMatrix(cache: MatrixListCache, initialSupplierId = "", ta
   }, [view]);
   const resolved = remote?.view === view?.result ? remote : null;
   const data = useMemo(() => view ? (resolved?.alerts ? { ...view.result, ...resolved.alerts } : view.result) : null, [resolved, view]);
-  return { data, openReport, visibleReports, page, pages, queryKey, filters: scopedFilters, setFilters, refresh, error, loading: !data && !error,
+  return { data, openReport, visibleReports, registeredCount: registered.length, draftCount: draftRows.length, lastRegistered, page, pages, queryKey, filters: scopedFilters, setFilters, refresh, error, loading: !data && !error,
     pdfCounts: current ? cache.countsFor(current) ?? null : null, countsUnavailable: Boolean(current && counts?.entry === current && !counts.values),
     alertsPending: Boolean(view?.needsAlerts && !resolved), alertsError: Boolean(resolved && !resolved.alerts) };
 }

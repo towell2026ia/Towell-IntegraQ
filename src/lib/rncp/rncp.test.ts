@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import * as XLSX from "xlsx";
-import { filterMatrix, MatrixListCache } from "@/hooks/use-rncp-matrix";
+import { filterMatrix, MatrixListCache, matrixRegisterRows } from "@/hooks/use-rncp-matrix";
 import { buildMatrixDashboard, deriveLifecycle, responseDeadline } from "./analytics";
 import { generateSupplierAlerts, minimizeDefectText, semanticAlerts } from "./alerts";
 import { canonicalSupplierCode, parseHistoricalMatrix, reconcileSupplier } from "./import";
@@ -146,4 +146,16 @@ describe("session-scoped RNCP filters", () => {
     const cache=new MatrixListCache(); cache.put({scope:"supplier-a",base,loadedAt:Date.now()});
     expect(cache.get("supplier-b")).toBeNull(); cache.clear(); expect(cache.get("supplier-a")).toBeNull();
   });
+});
+
+it("keeps drafts out of every registered page and moves them only after submission", () => {
+  const old = report({id:"draft",folio:"",legacyStatus:"draft",notifiedAt:null,reportDate:"2020-01-03"});
+  const items = [old, report({id:"deleted",legacyStatus:"draft",deletedAt:now}), ...Array.from({length:35},(_,i)=>history(String(i+1)))];
+  expect(matrixRegisterRows(items)).toHaveLength(35);
+  expect(matrixRegisterRows(items,true).map(r=>r.id)).toEqual(["draft"]);
+  const issued = {...old,legacyStatus:"submitted" as const,folio:"RNCP0036"};
+  const updated = buildMatrixDashboard([issued,...items.slice(1)],emptyMatrixFilters,now);
+  expect(matrixRegisterRows(updated.reports,true)).toEqual([]);
+  expect(matrixRegisterRows(updated.reports)[0].folio).toBe("RNCP0036");
+  expect(updated.metrics.total).toBe(36);
 });

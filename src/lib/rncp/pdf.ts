@@ -40,3 +40,16 @@ export async function readRncpPdf(bytes: Uint8Array) {
     return text;
   } finally { await task.destroy(); }
 }
+
+// Ignore template approval/revision dates and unrelated dates in the narrative.
+export function pdfReportDate(text: string): string | null {
+  const months = "enero febrero marzo abril mayo junio julio agosto septiembre octubre noviembre diciembre".split(" ");
+  const found = new Set<string>();
+  for (const match of text.toLowerCase().matchAll(/fecha\s+de\s+reporte\s*:?\s*(?:[a-záéíóú]+,?\s+)?(\d{1,2})(?:\s+de\s+([a-z]+)\s+de\s+|[/-](\d{1,2})[/-])(\d{4})\b/g)) {
+    const day = Number(match[1]), month = match[2] ? months.indexOf(match[2]) + 1 : Number(match[3]);
+    const date = new Date(Date.UTC(Number(match[4]), month-1, day));
+    if (date.getUTCDate() !== day || date.getUTCMonth() !== month-1) return null;
+    found.add(date.toISOString().slice(0,10));
+  }
+  return found.size === 1 ? [...found][0] : null;
+}
