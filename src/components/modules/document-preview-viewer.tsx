@@ -11,13 +11,14 @@ import {
 } from "lucide-react";
 import {
   forwardRef,
+  useCallback,
   useEffect,
   useImperativeHandle,
   useRef,
   useState,
 } from "react";
-import type { PDFDocumentProxy } from "pdfjs-dist";
-import { ContinuousPdfPages } from "./continuous-pdf-pages";
+import { ContinuousPdfPages, PdfPageCanvas } from "./continuous-pdf-pages";
+import { usePreviewPdf } from "./use-preview-pdf";
 import continuousStyles from "./continuous-pdf-pages.module.css";
 
 import type { ControlledDocumentVersion } from "@/lib/document-control-data";
@@ -78,18 +79,28 @@ export const DocumentPreviewViewer = forwardRef<
   const [sheetRowStart, setSheetRowStart] = useState(0);
   const [sheetColumnStart, setSheetColumnStart] = useState(0);
   const [imageUrl, setImageUrl] = useState("");
-  const [pdfDocument, setPdfDocument] = useState<PDFDocumentProxy | null>(null);
+  const [pdfBytes, setPdfBytes] = useState<ArrayBuffer | null>(null);
+  const { pdf: pdfDocument, failed, retry, resumePage } = usePreviewPdf(pdfBytes);
   const [pdfPage, setPdfPage] = useState(1);
-  const [pdfRendering, setPdfRendering] = useState(false);
+  const [pdfReady, setPdfReady] = useState(false);
   const [pdfZoom, setPdfZoom] = useState(1);
   const sourceBytesRef = useRef<ArrayBuffer | null>(null);
   const previewSurfaceRef = useRef<HTMLDivElement>(null);
-  const pdfCanvasRef = useRef<HTMLCanvasElement>(null);
+  const pages = useRef(new Map<number, string>());
+  const pageStatus = useCallback((page: number, status: string | null) => {
+    if (status === null) pages.current.delete(page);
+    else pages.current.set(page, status);
+    const ready = pages.current.size > 0 && [...pages.current.values()].every(value => value === "ready");
+    setPdfReady(ready);
+    onReadyChange(ready);
+  }, [onReadyChange]);
 
   useEffect(() => {
     let active = true;
     let localImageUrl = "";
-    let loadedPdf: PDFDocumentProxy | null = null;
+    const abort = new AbortController();
+    setPdfBytes(null);
+    setPdfReady(false);
     onReadyChange(false);
     setLoading(true);
     setError("");
@@ -100,8 +111,9 @@ export const DocumentPreviewViewer = forwardRef<
       const signedUrl = sourceUrl
         ? await sourceUrl()
         : await getControlledDocumentDownloadUrl(version, normalizedPreview ? "preview" : "original");
+      if (!active) return;
       if (!signedUrl) throw new Error("Este registro todavía no tiene un archivo consultable.");
-      const response = await fetch(signedUrl, { cache: "no-store" });
+      const response = await fetch(signedUrl, { cache: "no-store", signal: abort.signal });
       if (!response.ok) throw new Error("No fue posible abrir el archivo privado.");
       const bytes = await response.arrayBuffer();
       if (!active) return;
@@ -111,11 +123,7 @@ export const DocumentPreviewViewer = forwardRef<
       const extension = normalizedPreview ? "pdf" : fileExtension(version.fileName);
 
       if (extension === "pdf") {
-        const pdfjs = await import("pdfjs-dist");
-        pdfjs.GlobalWorkerOptions.workerSrc = "/pdf.worker.min.mjs";
-        loadedPdf = await pdfjs.getDocument({ data: bytes.slice(0) }).promise;
-        if (!active) return;
-        setPdfDocument(loadedPdf);
+        setPdfBytes(bytes);
         setPdfPage(1);
         setKind("pdf");
       } else if (extension === "docx") {
@@ -149,10 +157,11 @@ export const DocumentPreviewViewer = forwardRef<
         throw new Error(`La vista rápida no admite todavía archivos .${extension || "sin extensión"}.`);
       }
       setLoading(false);
-      onReadyChange(true);
+      if (extension !== "pdf") onReadyChange(true);
     })().catch((loadError) => {
       if (!active) return;
-      setError(loadError instanceof Error ? loadError.message : "No fue posible generar la vista rápida.");
+      const isPdf = fileExtension(version.fileName) === "pdf" || version.previewStatus === "ready";
+      setError(!isPdf && loadError instanceof Error ? loadError.message : "No fue posible abrir el archivo privado.");
       setLoading(false);
       onReadyChange(false);
     });
@@ -161,34 +170,9 @@ export const DocumentPreviewViewer = forwardRef<
       active = false;
       sourceBytesRef.current = null;
       if (localImageUrl) URL.revokeObjectURL(localImageUrl);
-      if (loadedPdf) void loadedPdf.cleanup();
+      abort.abort();
     };
   }, [allowCsv, onReadyChange, sourceUrl, verifyBytes, version]);
-
-  useEffect(() => {
-    if (pdfLayout !== "single-page" || !pdfDocument || !pdfCanvasRef.current) return;
-    let active = true;
-    setPdfRendering(true);
-    void pdfDocument.getPage(pdfPage).then(async (page) => {
-      if (!active || !pdfCanvasRef.current) return;
-      const viewport = page.getViewport({ scale: 1.35 * pdfZoom });
-      const canvas = pdfCanvasRef.current;
-      const context = canvas.getContext("2d");
-      if (!context) return;
-      canvas.width = viewport.width;
-      canvas.height = viewport.height;
-      await page.render({ canvas, canvasContext: context, viewport }).promise;
-      if (active) setPdfRendering(false);
-    }).catch((renderError) => {
-      if (active) {
-        setPdfRendering(false);
-        setError(renderError instanceof Error ? renderError.message : "No fue posible mostrar esta página.");
-      }
-    });
-    return () => {
-      active = false;
-    };
-  }, [pdfDocument, pdfPage, pdfZoom, pdfLayout]);
 
   async function capturePreview() {
     const surface = previewSurfaceRef.current;
@@ -208,6 +192,7 @@ export const DocumentPreviewViewer = forwardRef<
 
   useImperativeHandle(ref, () => ({
     downloadImage: async () => {
+      if (loading || error || (kind === "pdf" && !pdfReady)) throw new Error("La vista todavía no está lista.");
       if (kind === "spreadsheet") throw new Error("La hoja de cálculo se descarga en su formato original.");
       const canvas = await capturePreview();
       const blob = await new Promise<Blob>((resolve, reject) => {
@@ -216,6 +201,7 @@ export const DocumentPreviewViewer = forwardRef<
       triggerDownload(blob, `${safeExportName(code)}-Rev${version.revision}.png`);
     },
     downloadPdf: async () => {
+      if (loading || error || (kind === "pdf" && !pdfReady)) throw new Error("La vista todavía no está lista.");
       if (kind === "spreadsheet") throw new Error("La hoja de cálculo se descarga en su formato original.");
       if (kind === "pdf" && sourceBytesRef.current) {
         triggerDownload(
@@ -245,20 +231,27 @@ export const DocumentPreviewViewer = forwardRef<
       }
       pdf.save(`${safeExportName(code)}-Rev${version.revision}.pdf`);
     },
-  }), [code, kind, version.revision]);
+  }), [code, kind, version.revision, loading, error, pdfReady]);
 
+  const preparing = loading || (kind === "pdf" && !pdfDocument && !failed && !error);
   const selectedSheet = sheets.find(sheet => sheet.name === activeSheet);
   const sheetPage = selectedSheet && spreadsheetUtils ? getSpreadsheetPage(selectedSheet, spreadsheetUtils, sheetRowStart, sheetColumnStart) : null;
 
   return (
-    <section className={`secure-document-viewer ${pdfLayout === "continuous" ? continuousStyles.continuousViewer : ""}`} aria-busy={loading}>
-      {loading ? (
+    <section className={`secure-document-viewer ${pdfLayout === "continuous" ? continuousStyles.continuousViewer : ""}`} aria-busy={preparing}>
+      {preparing ? (
         <div className="secure-document-state"><LoaderCircle className="spin" size={28} /><strong>Generando vista de solo lectura</strong><span>El archivo original permanece protegido.</span></div>
       ) : null}
       {error ? (
         <div className="secure-document-state secure-document-error"><FileWarning size={28} /><strong>No se pudo generar la vista</strong><span>{error}</span></div>
       ) : null}
-      {!loading && !error ? (
+      {!loading && !error && failed ? (
+        <div role="alert" className="secure-document-state secure-document-error">
+          <span>No se pudo abrir el PDF. Vuelve a intentarlo.</span>
+          <button type="button" className="button button-secondary" onClick={() => retry(pdfPage)}>Reintentar</button>
+        </div>
+      ) : null}
+      {!loading && !error && (kind !== "pdf" || pdfDocument) ? (
         <>
           {kind === "pdf" && pdfDocument ? (
             <nav className="secure-preview-navigation" aria-label="Páginas del PDF">
@@ -289,7 +282,10 @@ export const DocumentPreviewViewer = forwardRef<
           </nav> : null}
           <div className={`secure-preview-viewport secure-preview-${kind}`}>
             <div className="secure-preview-surface" ref={previewSurfaceRef}>
-              {kind === "pdf" && pdfDocument ? pdfLayout === "continuous" ? <ContinuousPdfPages document={pdfDocument} zoom={pdfZoom} /> : <canvas aria-label={`Página ${pdfPage}`} className={pdfRendering ? "rendering" : ""} ref={pdfCanvasRef} /> : null}
+              {kind === "pdf" && pdfDocument ? pdfLayout === "continuous" ?
+                <ContinuousPdfPages document={pdfDocument} zoom={pdfZoom} onStatus={pageStatus} retry={retry} resumePage={resumePage} /> :
+                <PdfPageCanvas key={`${pdfPage}:${pdfZoom}`} document={pdfDocument} number={pdfPage}
+                  zoom={pdfZoom} onStatus={pageStatus} retry={retry} /> : null}
               {kind === "document" ? <article className="secure-docx-content" dangerouslySetInnerHTML={{ __html: documentHtml }} /> : null}
               {kind === "spreadsheet" && sheetPage ? (
                 <div className="secure-sheet-content">
