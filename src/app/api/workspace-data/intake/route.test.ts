@@ -37,7 +37,31 @@ for (const moduleId of ["audits", "continuous-improvement"] as const) {
       p_actor: "actor", p_org: "org", p_command: "delete", p_id: id, p_module: moduleId,
     }));
   });
+
+  it.each(["update", "retire"])(moduleId + " restricts %s to administrators of registered audits", async command => {
+    expect((await send("Usuario interno",command)).status).toBe(403);
+    if (moduleId === "continuous-improvement") expect((await send("Administrador",command)).status).toBe(403);
+    expect(rpc).not.toHaveBeenCalled();
+  });
 }
+
+it("permite ver al administrador las auditorías registradas de su organización y solo sus propios borradores", async () => {
+  const query = { ...priorRow(null), or:vi.fn().mockReturnThis() };
+  from.mockReturnValue(query);
+  const request = new Request("https://integraq.test/api/workspace-data/intake?module=audits");
+  const actor = {...activeSession, authUserId:"actor", organizationId:"org", workspaceMode:"production",
+    moduleActionPermissions:[{moduleId:"audits",action:"manage"}]};
+  session.mockResolvedValue(actor);
+  expect((await GET(request)).status).toBe(200);
+  expect(query.eq).toHaveBeenCalledWith("organization_id","org");
+  expect(query.eq).toHaveBeenCalledWith("module","audits");
+  expect(query.is).toHaveBeenCalledWith("deleted_at",null);
+  expect(query.or).toHaveBeenCalledWith("actor_id.eq.actor,code.not.is.null");
+  session.mockResolvedValue({...actor,userType:"Usuario interno"});
+  expect((await GET(request)).status).toBe(200);
+  expect(query.or).toHaveBeenCalledOnce();
+  expect(query.eq).toHaveBeenCalledWith("actor_id","actor");
+});
 
 const url = "https://integraq.test/api/workspace-data/intake?module=continuous-improvement";
 const project = {

@@ -105,6 +105,11 @@ beforeAll(async () => {
       ('${org}','audits','{"auditType":"internal","processIds":["P1","P2"]}','A2',now(),now()),
       ('${org}','audits','{"auditType":"internal","processIds":["P1"]}',null,null,now()),
       ('${org}','audits','{"auditType":"customer","customerId":"${customer}","processIds":["P1"]}','A3',now(),now()),
+      ('${org}','audits','{"auditType":"surveillance","processIds":["P1"]}','A4',now(),now()),
+      ('${org}','audits','{"auditType":"surveillance","processIds":["P1"]}',null,null,now()),
+      ('${org}','audits','{"auditType":"standard","processIds":["P1"]}','A5',now(),now()),
+      ('${org}','audits','{"auditType":"recertification","processIds":["P1"]}','A6',now(),now()),
+      ('${org}','audits','{"auditType":"other_external","processIds":["P1"]}','A7',now(),now()),
       ('${org}','continuous-improvement','{"processId":"P1","target":"85"}','M',now(),now());
     insert into indicator_definitions(organization_id,workspace_mode,process_id,active,code,updated_at)
       values ('${org}','production','P1',true,'I1',now()),('${org}','demo','P1',true,'DEMO',now());
@@ -147,6 +152,7 @@ beforeAll(async () => {
   `);
   before = await contents();
   await db.exec(migration);
+  await db.exec(readFileSync("supabase/migrations/20261230191858_audit_surveillance_reporting.sql", "utf8"));
   expect(await sql("select count(*)::int result from user_permission_overrides")).toBe(0);
   await expect(manage("list")).rejects.toThrow("42501");
   await db.query("insert into iq_reporting.gateway(fingerprint) values ($1)", [
@@ -344,7 +350,10 @@ describe("Reporting V1 · HTTP + PostgreSQL aislado", () => {
       expect(JSON.stringify(res).includes("private-test")).toBe(false);
     }
     expect((await request("audits")).items).toHaveLength(2);
-    expect((await request("external-audits")).items).toHaveLength(1);
+    const external = (await request("external-audits")).items;
+    expect(external.map((item: { data: { type: string } }) => item.data.type).sort()).toEqual(
+      ["customer", "other_external", "recertification", "standard", "surveillance"],
+    );
     expect((await request("risks")).items).toHaveLength(1);
     expect((await request("rncp")).items).toHaveLength(1);
     expect((await request("indicators")).items.map((x: { code: string }) => x.code)).toEqual(["I1"]);

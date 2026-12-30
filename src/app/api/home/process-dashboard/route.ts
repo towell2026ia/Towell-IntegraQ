@@ -1,3 +1,4 @@
+import { loadQualityReadings } from "@/lib/indicators/live-quality-server";
 import { NextResponse } from "next/server";
 import { mayReadSupplier, supplierSummaryRows } from "@/lib/rncp/read-access";
 import { getAuthenticatedSession } from "@/lib/supabase/auth-session";
@@ -202,11 +203,12 @@ export async function GET(request: Request) {
         const indicatorIds = scopedIndicators.map(d => text(d, "id"));
         const periodsRequest = children("indicator_periods", "id,indicator_id,year,quarter,scheduled_date,opens_at,closes_at", "indicator_id", indicatorIds, "id", true, filters);
 
-        const [periods, results] = await Promise.all([
+        const [periods, readings, results] = await Promise.all([
           periodsRequest,
+          loadQualityReadings(org, scopedIndicators),
           children("indicator_results", "id,period_id,value,evaluation_status,submitted_by,submitted_at,period:indicator_periods!inner(indicator_id)", "period.indicator_id", indicatorIds),
         ]);
-        return { indicators: scopedIndicators, indicatorProcesses: relations, periods, rules, results };
+        return { indicators: scopedIndicators.map(row => ({ ...row, live: readings[text(row, "code")] })), indicatorProcesses: relations, periods, rules, results };
       } },
       { module: "corrective-actions", run: async () => {
         const actions = canPerformModuleAction(session, "corrective-actions", "view") && processIds.length ? await read("corrective_actions", "id,folio,title,process_id,owner_id,owner_name,status,deleted_at,due_date,created_at", [["organization_id", "eq", org], ["process_id", "in", processIds], ["deleted_at", "is", null]], "id", true) : [];

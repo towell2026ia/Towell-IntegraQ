@@ -1,4 +1,5 @@
 "use client";
+import { readingSignature, watchQualityChanges } from "@/lib/indicators/quality-refresh";
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
@@ -47,6 +48,9 @@ export function useIndicatorRuntime(enabled: boolean) {
       setLoading(false);
     }
   }, [enabled]);
+
+  const signature = enabled ? readingSignature(definitions) : "";
+  useEffect(() => watchQualityChanges(signature, refresh), [signature, refresh]);
 
   const runConfirmedMutation = useCallback(async (mutation: () => Promise<unknown>) => {
     setSaving(true);

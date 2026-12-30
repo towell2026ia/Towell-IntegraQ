@@ -1,5 +1,9 @@
 "use client";
 
+import { businessPeriod, liveValue, readingAt, type LiveReading } from "@/lib/indicators/live-quality";
+import { LiveReadingDetail } from "./live-reading";
+import "./indicator-objective.css";
+
 import {
   ArrowLeft,
   BarChart3,
@@ -71,6 +75,7 @@ import {
 type IndicatorView = "dashboard" | "sheet" | "pending" | "catalog" | "submission";
 
 interface SubmissionSelection {
+  from: "sheet" | "pending";
   indicatorId: string;
   quarter: Quarter;
   year: number;
@@ -107,7 +112,7 @@ interface IndicatorsModuleProps {
 }
 
 export function IndicatorsModule({
-  initialYear = 2026,
+  initialYear = businessPeriod().year,
   captureDaysAfterClose,
   definitions,
   error,
@@ -127,17 +132,18 @@ export function IndicatorsModule({
   const [year, setYear] = useState(initialYear);
   const [selectedArea, setArea] = useState<string>();
   const [query, setQuery] = useState(focusId ?? "");
-  const [dashboardQuarter, setDashboardQuarter] = useState<Quarter>("Q2");
-  const [pendingQuarter, setPendingQuarter] = useState<Quarter>("Q3");
+  const [dashboardQuarter, setDashboardQuarter] = useState<Quarter>(() => businessPeriod().quarter);
+  const [pendingQuarter, setPendingQuarter] = useState<Quarter>(() => businessPeriod().quarter);
   const [submission, setSubmission] = useState<SubmissionSelection | null>(null);
   const [editingObjective, setEditingObjective] = useState<ConfiguredIndicator | null>(null);
   const [objectiveChoice, setObjectiveChoice] = useState("");
   const [objectiveError, setObjectiveError] = useState("");
+  const [confirmUnlink, setConfirmUnlink] = useState(false);
   const [objectiveSaving, setObjectiveSaving] = useState(false);
 
   async function saveObjective() {
     if (!editingObjective?.updatedAt) { setObjectiveError("Recarga el indicador antes de guardar."); return; }
-    if (!objectiveChoice && !window.confirm("¿Quitar el objetivo vinculado a este indicador?")) return;
+    if (!objectiveChoice && !confirmUnlink) { setConfirmUnlink(true); return; }
     setObjectiveSaving(true); setObjectiveError("");
     try { await persistIndicatorObjective(editingObjective.id, editingObjective.updatedAt, objectiveChoice); await onRefresh(); setEditingObjective(null); }
     catch (cause) { setObjectiveError(cause instanceof Error ? cause.message : "No se guardó el objetivo."); }
@@ -177,7 +183,7 @@ export function IndicatorsModule({
 
   function openSubmission(indicatorId: string, selectedYear: number, quarter: Quarter) {
     if (!accessibleDefinitions.some((indicator) => indicator.id === indicatorId)) return;
-    setSubmission({ indicatorId, year: selectedYear, quarter });
+    setSubmission({ indicatorId, year: selectedYear, quarter, from: view === "sheet" ? "sheet" : "pending" });
     setView("submission");
   }
 
@@ -218,14 +224,37 @@ export function IndicatorsModule({
       ) : null}
 
       {!loading && !error && view === "dashboard" ? <IndicatorDashboard area={area} areas={areas} indicators={visibleIndicators} onAreaChange={setArea} onQueryChange={setQuery} onQuarterChange={setDashboardQuarter} onYearChange={changeYear} query={query} quarter={dashboardQuarter} results={results} year={year} /> : null}
-      {!loading && !error && view === "sheet" ? <IndicatorSheet area={area} areas={areas} indicators={visibleIndicators} onAreaChange={setArea} onEditObjective={(indicator) => { setEditingObjective(indicator); setObjectiveChoice(indicator.qualityObjective); setObjectiveError(""); }} onOpenSubmission={openSubmission} onQueryChange={setQuery} onYearChange={changeYear} query={query} results={results} session={session} year={year} /> : null}
-      {editingObjective ? <div className="quality-modal-backdrop" role="presentation"><section className="quality-modal indicator-editor-modal" role="dialog" aria-modal="true" aria-label="Editar objetivo vinculado"><header><div><span>{editingObjective.id}</span><h3>Editar objetivo vinculado</h3></div><button className="icon-button" type="button" disabled={objectiveSaving} onClick={() => setEditingObjective(null)}><X size={17} /></button></header><p>Objetivo actual: {editingObjective.qualityObjective || "Sin vínculo definido"}</p><label><span>Objetivo de Calidad</span><select value={objectiveChoice} disabled={objectiveSaving} onChange={(event) => setObjectiveChoice(event.target.value)}><option value="">Sin objetivo vinculado</option>{QUALITY_OBJECTIVES.map((objective) => <option key={objective} value={objective}>{objective}</option>)}</select></label>{objectiveError ? <p role="alert" className="form-error">{objectiveError}</p> : null}<footer><button className="button button-secondary" type="button" disabled={objectiveSaving} onClick={() => setEditingObjective(null)}>Cancelar</button><button className="button button-primary" type="button" disabled={objectiveSaving || objectiveChoice === editingObjective.qualityObjective} onClick={() => void saveObjective()}>Guardar vínculo</button></footer></section></div> : null}
-      {view === "pending" ? <PendingIndicators area={area} areas={areas} indicators={visibleIndicators} onAreaChange={setArea} onOpenSubmission={openSubmission} onQueryChange={setQuery} onQuarterChange={setPendingQuarter} onYearChange={changeYear} query={query} quarter={pendingQuarter} results={results} session={session} year={year} /> : null}
+      {!loading && !error && view === "sheet" ? <IndicatorSheet area={area} areas={areas} indicators={visibleIndicators} onAreaChange={setArea} onEditObjective={(indicator) => { setEditingObjective(indicator); setConfirmUnlink(false); setObjectiveChoice(indicator.qualityObjective); setObjectiveError(""); }} onOpenSubmission={openSubmission} onQueryChange={setQuery} onYearChange={changeYear} query={query} results={results} session={session} year={year} /> : null}
+      {editingObjective && <div className="quality-modal-backdrop" role="presentation">
+        <section className="quality-modal indicator-objective-editor" role="dialog" aria-modal="true" aria-label="Editar objetivo vinculado"
+          onKeyDown={e => { if (e.key === "Escape" && !objectiveSaving) setEditingObjective(null); }}>
+          <header><div><span>{editingObjective.id}</span><h3>Editar objetivo vinculado</h3></div>
+            <button className="icon-button" aria-label="Cerrar" type="button" disabled={objectiveSaving} onClick={() => setEditingObjective(null)}><X size={17} /></button></header>
+          <div>
+            <strong>{editingObjective.name}</strong>
+            <label><span>Objetivo de calidad</span>
+              <select autoFocus value={objectiveChoice} disabled={objectiveSaving} onChange={event => {
+                setObjectiveChoice(event.target.value); setConfirmUnlink(false); setObjectiveError("");
+              }}>
+                <option value="">Sin objetivo vinculado</option>
+                {QUALITY_OBJECTIVES.map(objective => <option key={objective} value={objective}>{objective}</option>)}
+              </select>
+            </label>
+            <p>{objectiveChoice || (confirmUnlink ? "¿Quitar el objetivo vinculado a este indicador? Los resultados se conservarán." : "Este indicador quedará sin objetivo vinculado.")}</p>
+            {objectiveError && <p role="alert" className="form-error">{objectiveError}</p>}
+          </div>
+          <footer>
+            <button className="button button-secondary" type="button" disabled={objectiveSaving} onClick={() => setEditingObjective(null)}>Cancelar</button>
+            <button className={confirmUnlink ? "button button-danger" : "button button-primary"} type="button" disabled={objectiveSaving || objectiveChoice === editingObjective.qualityObjective} onClick={() => void saveObjective()}>{confirmUnlink ? "Quitar vínculo" : "Guardar vínculo"}</button>
+          </footer>
+        </section>
+      </div>}
+      {!loading && !error && view === "pending" ? <PendingIndicators area={area} areas={areas} indicators={visibleIndicators.filter(item => !readingAt(item.live, year, pendingQuarter))} onAreaChange={setArea} onOpenSubmission={openSubmission} onQueryChange={setQuery} onQuarterChange={setPendingQuarter} onYearChange={changeYear} query={query} quarter={pendingQuarter} results={results} session={session} year={year} /> : null}
       {view === "catalog" && canManageCatalog ? <IndicatorCatalogManager captureDaysAfterClose={captureDaysAfterClose} definitions={definitions} key={`catalog-${captureDaysAfterClose}`} onBack={() => setView("dashboard")} onDefinitionDelete={onDefinitionDelete} onDefinitionSave={onDefinitionSave} onSettingsSave={onSettingsSave} saving={saving} year={year} /> : null}
-      {view === "submission" && submission && accessibleDefinitions.some((indicator) => indicator.id === submission.indicatorId) ? (
+      {!loading && !error && view === "submission" && submission && accessibleDefinitions.some((indicator) => indicator.id === submission.indicatorId) ? (
         <IndicatorSubmission
           indicator={accessibleDefinitions.find((item) => item.id === submission.indicatorId) ?? accessibleDefinitions[0]}
-          onBack={() => setView("pending")}
+          onBack={() => setView(submission.from)}
           onResult={(record) => onResultSave({ indicatorId: submission.indicatorId, year: submission.year, quarter: submission.quarter, value: record.value, comments: record.comments, evidenceFileId: record.evidenceFileId, adminOverrideReason: record.adminOverrideReason })}
           quarter={submission.quarter}
           record={getIndicatorRecord(results, submission.indicatorId, submission.year, submission.quarter)}
@@ -276,7 +305,7 @@ function IndicatorDashboard({ area, areas, indicators, onAreaChange, onQueryChan
               const record = getIndicatorRecord(results, indicator.id, year, quarter);
               const rule = parseIndicatorMetric(indicator.metric);
               const status = record?.evaluationStatus ?? evaluateConfiguredIndicator(indicator, record?.value, year, quarter);
-              return <IndicatorGauge indicator={indicator} key={indicator.id} rule={rule} status={status} value={record?.value} />;
+              return <IndicatorGauge live={readingAt(indicator.live, year, quarter)} indicator={indicator} key={indicator.id} rule={rule} status={status} value={record?.value} />;
             })}
           </div>
         </section>
@@ -291,7 +320,10 @@ function IndicatorSheet({ area, areas, indicators, onAreaChange, onEditObjective
     const header = ["Código", "Área", "Objetivo de calidad", "KPI", "Líder", "Métrica", ...quarters];
     const rows = indicators.map((indicator) => {
       const rule = parseIndicatorMetric(indicator.metric);
-      return [indicator.id, indicator.area, indicator.qualityObjective, indicator.name, indicator.leader, indicator.metric, ...quarters.map((quarter) => formatIndicatorValue(getIndicatorRecord(results, indicator.id, year, quarter)?.value, rule))];
+      return [indicator.id, indicator.area, indicator.qualityObjective, indicator.name, indicator.leader, indicator.metric, ...quarters.map((quarter) => {
+        const live = readingAt(indicator.live, year, quarter);
+        return live ? liveValue(live) : formatIndicatorValue(getIndicatorRecord(results, indicator.id, year, quarter)?.value, rule);
+      })];
     });
     const csv = [header, ...rows].map((row) => row.map(csvCell).join(",")).join("\r\n");
     const url = URL.createObjectURL(new Blob([`\uFEFF${csv}`], { type: "text/csv;charset=utf-8" }));
@@ -320,7 +352,8 @@ function IndicatorSheet({ area, areas, indicators, onAreaChange, onEditObjective
                     {quarters.map((quarter) => {
                       const record = getIndicatorRecord(results, indicator.id, year, quarter);
                       const status = record?.evaluationStatus ?? evaluateConfiguredIndicator(indicator, record?.value, year, quarter);
-                      return <td className={`quarter-result-cell quarter-result-${status}`} key={quarter}><button type="button" title={`Abrir ${indicator.name}, ${quarterLabels[quarter]}`} onClick={() => onOpenSubmission(indicator.id, year, quarter)}><strong>{formatIndicatorValue(record?.value, rule)}</strong><small>{statusLabels[status]}</small></button></td>;
+                      const live = readingAt(indicator.live, year, quarter);
+                      return <td className={`quarter-result-cell quarter-result-${status}`} key={quarter}><button type="button" title={`Abrir ${indicator.name}, ${quarterLabels[quarter]}`} onClick={() => onOpenSubmission(indicator.id, year, quarter)}><strong>{live ? liveValue(live) : formatIndicatorValue(record?.value, rule)}</strong><small>{live?.value === null ? "Automático" : (live ? "En vivo · " : "") + statusLabels[status]}</small></button></td>;
                     })}
                     <td>{indicator.description}</td>
                   </tr>
@@ -392,6 +425,26 @@ function IndicatorSubmission({ indicator, onBack, onResult, quarter, record, ses
     ? indicator.processId
     : getIndicatorProcessIds(indicator).find((processId) => session.assignedProcessIds.includes(processId)) ?? indicator.processId;
 
+  const live = readingAt(indicator.live, year, quarter);
+  if (live) return (
+    <section className="indicator-workspace-panel indicator-submission-panel">
+      <header className="indicator-submission-header">
+        <button className="icon-button" type="button" aria-label="Volver" onClick={onBack}><ArrowLeft size={18} /></button>
+        <div><p className="module-kicker">{indicator.id} · {quarterLabels[quarter]} de {year}</p>
+          <h3>{indicator.name}</h3><p>Meta {indicator.metric} · {indicator.leader}</p></div>
+        {live.value !== null && <span className={`indicator-status indicator-status-${status}`}>{statusLabels[status]}</span>}
+      </header>
+      <LiveReadingDetail reading={live} />
+      <div className="indicator-capture-window available"><RefreshCw size={18} />
+        <div><strong>Actualización automática</strong>
+          <p>{live.source === "metrology"
+            ? "Se divide el número de equipos con último resultado aceptado y vigente entre todos los equipos activos, incluidos los patrones."
+            : "Se cuentan por fecha de recepción, incluidos los reclamos cerrados. Cada reclamo cuenta una vez."}</p>
+        </div>
+      </div>
+    </section>
+  );
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!editable) return;
@@ -423,7 +476,7 @@ function IndicatorSubmission({ indicator, onBack, onResult, quarter, record, ses
   return (
     <section className="indicator-workspace-panel indicator-submission-panel">
       <header className="indicator-submission-header">
-        <button className="icon-button" type="button" title="Volver a pendientes" onClick={onBack}><ArrowLeft size={18} /></button>
+        <button className="icon-button" type="button" title="Volver" onClick={onBack}><ArrowLeft size={18} /></button>
         <div><p className="module-kicker">Expediente individual</p><h3>{indicator.name}</h3><p>{indicator.id} · {indicator.area} · {quarterLabels[quarter]} de {year}</p></div>
         <span className={`indicator-status indicator-status-${status}`}>{statusLabels[status]}</span>
       </header>
@@ -574,12 +627,12 @@ function IndicatorToolbar({ area, areas, children, onAreaChange, onQueryChange, 
   return <div className="indicator-toolbar"><label className="panel-search indicator-search"><Search size={16} /><input aria-label="Buscar indicador" onChange={(event) => onQueryChange(event.target.value)} placeholder="Buscar KPI o responsable" value={query} /></label><label><span>Área o proceso</span><select aria-label="Área o proceso" value={area} onChange={(event) => onAreaChange(event.target.value)}>{areas.map((item) => <option key={item} value={item}>{formatIndicatorArea(item)}</option>)}</select></label><label><span>Año</span><input aria-label="Año" max="2200" min="2020" type="number" value={year} onChange={(event) => { const nextYear = Number(event.target.value); if (nextYear >= 2020 && nextYear <= 2200) onYearChange(nextYear); }} /></label><div className="indicator-toolbar-extra">{children}</div></div>;
 }
 
-function IndicatorGauge({ indicator, rule, status, value }: { indicator: ConfiguredIndicator; rule: ReturnType<typeof parseIndicatorMetric>; status: IndicatorStatus; value: number | undefined }) {
+function IndicatorGauge({ indicator, rule, status, value, live }: { live?: LiveReading; indicator: ConfiguredIndicator; rule: ReturnType<typeof parseIndicatorMetric>; status: IndicatorStatus; value: number | undefined }) {
   const score = getIndicatorScore(value, rule, status);
   const angle = score === null ? null : 180 - score * 1.8;
   const needleX = angle === null ? 100 : 100 + 56 * Math.cos((angle * Math.PI) / 180);
   const needleY = angle === null ? 100 : 100 - 56 * Math.sin((angle * Math.PI) / 180);
-  return <article className="indicator-gauge-card"><header><span>{indicator.id} · {indicator.area}</span><span className={`indicator-status indicator-status-${status}`}>{statusLabels[status]}</span></header><div className="indicator-gauge" aria-label={`${indicator.name}: ${statusLabels[status]}`}><svg viewBox="0 0 200 118" role="img"><path className="gauge-red" d="M20 100 A80 80 0 0 1 124.7 23.9" /><path className="gauge-orange" d="M124.7 23.9 A80 80 0 0 1 164.7 53" /><path className="gauge-green" d="M164.7 53 A80 80 0 0 1 180 100" />{angle === null ? null : <line className="gauge-needle" x1="100" y1="100" x2={needleX} y2={needleY} />}<circle cx="100" cy="100" r="6" /></svg><strong>{formatIndicatorValue(value, rule)}</strong></div><div className="indicator-gauge-copy"><h4>{indicator.name}</h4><p>Meta: <strong>{indicator.metric}</strong></p><small>{indicator.leader}</small></div></article>;
+  return <article className={live ? "indicator-gauge-card indicator-gauge-live" : "indicator-gauge-card"}><header><span>{indicator.id} · {indicator.area}</span><span className={`indicator-status indicator-status-${status}`}>{statusLabels[status]}</span></header><div className="indicator-gauge" aria-label={`${indicator.name}: ${statusLabels[status]}`}><svg viewBox="0 0 200 118" role="img"><path className="gauge-red" d="M20 100 A80 80 0 0 1 124.7 23.9" /><path className="gauge-orange" d="M124.7 23.9 A80 80 0 0 1 164.7 53" /><path className="gauge-green" d="M164.7 53 A80 80 0 0 1 180 100" />{angle === null ? null : <line className="gauge-needle" x1="100" y1="100" x2={needleX} y2={needleY} />}<circle cx="100" cy="100" r="6" /></svg><strong>{live && live.value !== null ? liveValue(live) : formatIndicatorValue(value, rule)}</strong></div><div className="indicator-gauge-copy"><h4>{live?.source === "metrology" ? "Calibraciones y verificaciones vigentes" : indicator.name}</h4><p>Meta: <strong>{indicator.metric}</strong></p><small>{indicator.leader}</small></div>{live && <LiveReadingDetail reading={live} compact />}</article>;
 }
 
 function StatusSummary({ status, value }: { status: IndicatorStatus; value: number }) { return <div className={`indicator-summary-status indicator-summary-${status}`}><span>{value}</span><small>{statusLabels[status]}</small></div>; }

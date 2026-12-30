@@ -1,3 +1,4 @@
+import { notifyQualityChange } from "@/lib/indicators/quality-refresh";
 export const claimStatuses = ["open", "under_review", "action_required", "closed"] as const;
 export type ClaimStatus = typeof claimStatuses[number];
 export const claimStatusLabels: Record<ClaimStatus, string> = { open: "Abierto", under_review: "En revisión", action_required: "Requiere acción", closed: "Cerrado" };
@@ -29,5 +30,6 @@ export async function claimsRequest<T>(path = "", init?: RequestInit): Promise<T
   const response = await fetch(`/api/customers/claims${path}`, { cache: "no-store", ...init });
   const body = await response.json();
   if (!response.ok) throw Object.assign(new Error(body.error || "No fue posible completar la operación del reclamo."),{status:response.status});
+  if (init?.method && init.method !== "GET") notifyQualityChange();
   return body as T;
 }

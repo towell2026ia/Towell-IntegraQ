@@ -1,4 +1,45 @@
 /* IQ-AUD-01 · Scoped to audit planning and live position information. */
+.audit-record-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.audit-record-actions .button { min-height: 30px; padding: 5px 9px; font-size: calc(10px * var(--app-text-scale, 1)); }
+.audit-record-actions .button-danger:hover:not(:disabled) { color: var(--red); border-color: currentColor; }
+.audit-module .audit-register-filters select { min-height: 38px; color: var(--ink); font: inherit; font-size: calc(11px * var(--app-text-scale, 1)); }
+.audit-module .audit-register-filters .panel-search:focus-within,
+.audit-module .audit-register-filters select:focus-visible,
+.audit-module button:focus-visible, .audit-create-page button:focus-visible {
+  outline: 2px solid var(--primary); outline-offset: 2px;
+}
+.audit-module .audit-rule-note, .audit-module .audit-calendar-detail dd,
+.audit-module .audit-annual [role="status"] { font-size: calc(10px * var(--app-text-scale, 1)); }
+.audit-module .audit-calendar-detail h4, .audit-module .audit-table strong { overflow-wrap: anywhere; }
+.audit-calendar-detail .audit-record-actions { padding-top: 10px; border-top: 1px solid var(--line); }
+.audit-field :is(input, textarea, select) { min-width: 0; color: var(--ink); font-family: inherit; line-height: 1.5; }
+.audit-field input[readonly], .audit-field :is(input, textarea, select):disabled { color: var(--muted); background: var(--surface-quiet); }
+.audit-type-options > button { align-items: center; min-width: 0; padding: 12px; }
+.audit-type-options > button strong { font-size: calc(10.5px * var(--app-text-scale, 1)); overflow-wrap: anywhere; }
+.audit-type-options > button.selected strong { color: var(--primary-strong); }
+.audit-person legend { padding-inline: 6px; color: var(--primary-strong); font-size: calc(11px * var(--app-text-scale, 1)); font-weight: 750; }
+.audit-module .audit-annual textarea { min-height: 72px; }
+@media (min-width: 581px) and (max-width: 1000px) {
+  .audit-card-options.audit-type-options.three { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 580px) {
+  .audit-module .audit-register-filters { display: grid; grid-template-columns: minmax(0, 1fr); width: 100%; }
+  .audit-module .audit-register-filters .panel-search { width: 100%; }
+  .audit-record-actions .button { min-height: 38px; }
+  .audit-create-page .audit-form-footer { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 7px; padding: 9px; }
+  .audit-create-page .audit-form-footer > div { display: contents; }
+  .audit-create-page .audit-form-footer .button { font-size: calc(10px * var(--app-text-scale, 1)); padding-inline: 8px; }
+  .audit-create-page .audit-form-footer .button-primary { grid-column: 1 / -1; }
+  .audit-create-page .audit-form-footer:has(> div > button:only-child) .button-primary { grid-column: 2; }
+  .audit-create-page .audit-field { scroll-margin-block: 84px 128px; }
+}
+dialog.audit-removal { margin: auto; padding: 0; color: var(--ink); max-width: calc(100vw - 32px); }
+.audit-removal::backdrop { background: rgb(23 37 49 / 56%); }
+.audit-removal h3 { margin: 0; font-size: calc(14px * var(--app-text-scale, 1)); }
+.audit-removal > div { display: grid; gap: 7px; padding: 18px 20px; font-size: calc(11px * var(--app-text-scale, 1)); overflow-wrap: anywhere; }
+.audit-removal code { color: var(--primary); font-weight: 700; }
+.audit-removal p { margin: 0; color: var(--muted); line-height: 1.5; }
+.audit-removal .modal-footer { flex-wrap: wrap; }
 .process-directory .configuration-facts strong,
 .process-directory .process-row-copy strong,
 .organization-row-copy:has(.position-holder) strong,

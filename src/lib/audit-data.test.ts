@@ -93,6 +93,19 @@ describe("Programa de auditoría", () => {
 });
 
 describe("audit occurrence rules", () => {
+  it("detecta coincidencias de certificación con recertificaciones históricas y separa vigilancia", () => {
+    const draft = {
+      ...emptyAuditDraft(),
+      auditType: "certification" as const,
+      organizationName: "Certificadora de prueba",
+      startDate: "2027-03-02",
+    };
+    const prior = createAuditOccurrence({...draft, auditType:"recertification"}, [], "Autor", true);
+    expect(findPossibleDuplicates(draft, [prior])).toEqual([prior]);
+    expect(findPossibleDuplicates({...draft, auditType:"surveillance"}, [prior])).toEqual([]);
+    expect(prior.auditType).toBe("recertification");
+  });
+
   it("forces customer audits to notice origin without recurrence", () => {
     const normalized = normalizeAuditRules({
       ...emptyAuditDraft(),

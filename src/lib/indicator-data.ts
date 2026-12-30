@@ -30,6 +30,7 @@ export interface IndicatorDefinition {
 }
 
 export interface ConfiguredIndicator extends IndicatorDefinition {
+  live?: import("./indicators/live-quality").LiveReading;
   evaluationRules: IndicatorEvaluationRules;
   schedule: Record<string, Record<Quarter, string>>;
   captureWindows?: Record<string, Record<Quarter, IndicatorCaptureWindow>>;

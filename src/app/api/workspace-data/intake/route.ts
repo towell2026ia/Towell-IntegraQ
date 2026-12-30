@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import {
   auditTeam,
   auditTeamFormat,
+  auditTypeForEntry,
+  isCurrentAuditType,
   withAuditTeam,
   validateTeam,
   normalizeAuditRules,
@@ -57,14 +59,16 @@ function visibleImprovement(row: unknown) {
 export async function GET(request: Request) {
   const ctx = await context(request);
   if (!ctx) return denied();
-  const { data, error } = await createAdminClient()
+  const query = createAdminClient()
     .from("iq_module_intake")
-    .select(fields)
+    .select(ctx.moduleId === "audits" ? "id,code,payload,revision,updated_at,registered_at" : fields)
     .eq("organization_id", ctx.org)
-    .eq("actor_id", ctx.session.authUserId)
     .eq("module", ctx.moduleId)
-    .is("deleted_at", null)
-    .order("updated_at", { ascending: false });
+    .is("deleted_at", null);
+  const visible = ctx.moduleId === "audits" && isAdministrator(ctx.session)
+    ? query.or(`actor_id.eq.${ctx.session.authUserId},code.not.is.null`)
+    : query.eq("actor_id", ctx.session.authUserId);
+  const { data, error } = await visible.order("updated_at", { ascending: false });
   return error
     ? NextResponse.json(
         { error: "No se pudieron consultar las capturas." },
@@ -81,19 +85,23 @@ export async function POST(request: Request) {
   const { moduleId, session, org } = ctx;
   const { id, command, revision, payload } =
     (await request.json().catch(() => null)) ?? {};
+  const registeredAudit = command === "update" || command === "retire";
+  const removing = command === "delete" || command === "retire";
+  const confirming = command === "register" || command === "update";
+  if (registeredAudit && (moduleId !== "audits" || !isAdministrator(session))) return denied();
   if (
     !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(id) ||
     !Number.isInteger(revision) ||
     revision < 0 ||
-    !["save", "register", "delete"].includes(command) ||
+    (registeredAudit ? revision === 0 : !["save", "register", "delete"].includes(command)) ||
     !payload ||
     typeof payload !== "object" ||
     Array.isArray(payload)
   )
     return invalid();
-  if (command === "delete" && !isAdministrator(session)) return denied();
+  if (removing && !isAdministrator(session)) return denied();
   let legacySelection: Pick<AuditDraft, "responsibleUserId" | "participantIds"> | undefined;
-  if (command !== "delete") {
+  if (!removing) {
     const processes =
       moduleId === "audits" ? payload.processIds : [payload.processId];
     if (
@@ -105,6 +113,12 @@ export async function POST(request: Request) {
     if (moduleId === "audits") {
       try {
         const current = normalizeAuditRules(payload as AuditDraft);
+        if (!registeredAudit) current.auditType = auditTypeForEntry(current.auditType);
+        // Al guardar un borrador anterior se permite conservar su tipo retirado.
+        if (command === "save" && current.auditType && !isCurrentAuditType(current.auditType) &&
+            !(revision > 0 && (current.auditType === "standard" || current.auditType === "other_external"))) {
+          return invalid();
+        }
         if (!Array.isArray(current.participantIds) || !Array.isArray(current.participantNames) ||
             !Array.isArray(current.standards) || !Array.isArray(current.attachments) ||
             new Set(processes).size !== processes.length || processes.some(p => typeof p !== "string" || !p)) return invalid();
@@ -116,7 +130,7 @@ export async function POST(request: Request) {
         const resolved = format === "legacy" ? await resolveLegacyAuditTeam(current, org, users) : current;
         if (!resolved) return denied();
         const team = auditTeam(resolved);
-        const errors = validateTeam(resolved, command === "register", users);
+        const errors = validateTeam(resolved, confirming, users);
         const message = Object.values(errors)[0];
         if (message) return NextResponse.json({error: message}, {status:400});
         const snapshot = (p: typeof team.responsible) => ({
@@ -125,11 +139,16 @@ export async function POST(request: Request) {
           role: p.role, organization: p.organization, email: p.email,
         });
         const draft = withAuditTeam(current,snapshot(team.responsible),team.participants.map(snapshot));
-        if (command === "register" && Object.keys(validateAuditDraft(draft,true)).length) return invalid();
+        if (confirming && Object.keys(validateAuditDraft(draft,true,registeredAudit)).length) return invalid();
         if (format === "legacy" && command === "save") {
           legacySelection = { responsibleUserId: current.responsibleUserId, participantIds: current.participantIds };
         }
         Object.assign(payload, draft);
+        // El folio, la revisión y la identidad pertenecen a la fila, no al formulario.
+        for (const key of ["id", "code", "status", "seriesId", "createdAt", "createdBy", "updatedAt",
+          "deletedAt", "revision", "actor_id", "organization_id", "registered_at", "deleted_at", "updated_at"]) {
+          delete payload[key];
+        }
       } catch {
         return invalid();
       }
@@ -189,20 +208,18 @@ export async function POST(request: Request) {
         payload.sponsor = previous.payload.sponsor;
     }
   }
-  const { data, error } = await db
-    .rpc("iq_save_intake", {
-      p_org: org,
-      p_actor: session.authUserId,
-      p_module: moduleId,
-      p_id: id,
-      p_command: command,
-      p_revision: revision,
-      p_payload: payload,
-    })
-    .single();
+  const args = {
+    p_org: org, p_actor: session.authUserId, p_id: id, p_command: command,
+    p_revision: revision, p_payload: command === "retire" ? {} : payload,
+  };
+  const { data, error } = await (registeredAudit
+    ? db.rpc("iq_admin_registered_audit", args)
+    : db.rpc("iq_save_intake", { ...args, p_module: moduleId })
+  ).single();
+  if (registeredAudit && error?.code === "42501") return denied();
   if (moduleId === "audits" && error?.message?.includes("AUDIT_PROCESS_UNAVAILABLE"))
     return NextResponse.json({error:"Un proceso dejó de estar disponible. Revisa la selección."}, {status:409});
-  if (error || !data)
+  if (error || !data || (!removing && typeof data === "object" && "deleted_at" in data && data.deleted_at))
     return NextResponse.json(
       { error: "No se pudo guardar. Revisa si la captura ya cambió." },
       { status: 409 },

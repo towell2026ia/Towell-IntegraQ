@@ -1,0 +1,32 @@
+.objectiveResults > p { margin: 0 0 14px; }
+.objectiveResults ul { display: grid; gap: 14px; margin: 0; padding: 0; list-style: none; }
+.objectiveResults li {
+  display: grid;
+  min-width: 0;
+  gap: 7px;
+  padding: 15px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-size: calc(14px * var(--home-text-scale, 1));
+  overflow-wrap: anywhere;
+}
+.objectiveResults li > p, .objectiveResults details p { margin: 0; color: var(--muted); }
+.objectiveResults li > button { justify-self: start; margin-top: 5px; font-size: inherit; }
+.objectiveResults summary { color: var(--primary-strong); cursor: pointer; font-weight: 650; }
+.objectiveResults details p { padding: 4px 0; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+
+.detail {
+  display: grid;
+  gap: 4px;
+  padding: 11px 13px;
+  background: var(--surface-quiet);
+  color: var(--muted);
+  font-size: calc(10px * var(--app-text-scale, 1));
+  line-height: 1.45;
+  border-top: 1px solid var(--line);
+  font-variant-numeric: tabular-nums;
+}
+.detail > div, .detail > div > span { display: flex; align-items: center; gap: 6px; }
+.detail > div { justify-content: space-between; flex-wrap: wrap; }
+.detail > div:first-child { font-weight: 750; color: var(--primary-strong); }
+.detail b { color: var(--ink); white-space: nowrap; }
