@@ -1,5 +1,5 @@
 "use client";
-import { AuditButtons, AuditIndicators, AuditManagement, Changes, type Selection } from "./supplier-audit-management";
+import { AuditButtons, AuditIndicators, AuditManagement, Changes, WithdrawalConfirmation, type Selection } from "./supplier-audit-management";
 import { auditOutcomes, outcomeLabel, type Action } from "@/lib/supplier-audits/management";
 import { displayNotice } from "@/lib/operation-message";
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
@@ -37,9 +37,13 @@ function DirectoryStatus({ directory }: { directory: SupplierAuditDirectory }) {
 }
 export function SupplierAuditCalendar({ directory, onOpen }: { directory: SupplierAuditDirectory; onOpen: (focus: AuditFocus) => void }) {
   const [year, setYear] = useState(currentYear), [month, setMonth] = useState(currentMonth);
+  const [retiring, setRetiring] = useState<string>();
+  const [receipt, setReceipt] = useState<{id:string; revision:number}>();
   useEffect(()=>{
     function navigate(ev:Event) {
-      const {year,month}=(ev as CustomEvent<AuditFocus>).detail;
+      const {year,month,receipt}=(ev as CustomEvent<AuditFocus & {receipt?:{id:string; revision:number}}>).detail;
+      setReceipt(receipt);
+      setRetiring(undefined);
       setYear(year);setMonth(month);
     }
     window.addEventListener("supplier-audit-month",navigate);
@@ -51,6 +55,8 @@ export function SupplierAuditCalendar({ directory, onOpen }: { directory: Suppli
   const data = directory.data;
   if (!data) return <DirectoryStatus directory={directory} />;
   const withdrawn = data.events.filter(e => isAuditWithdrawn(e) && e.calendar_year === year).sort((a, b) => (b.withdrawn_at ?? "").localeCompare(a.withdrawn_at ?? ""));
+  const changed = data.events.find(e => e.id === receipt?.id && e.calendar_year === year && e.calendar_month === month);
+  const awaitingRefresh = changed && receipt && changed.revision < receipt.revision;
   const events = data.events.filter(e => !isAuditWithdrawn(e) && e.calendar_year === year && e.calendar_month === month).sort((a, b) => (a.planned_date ?? a.week_start ?? "").localeCompare(b.planned_date ?? b.week_start ?? "") || eventName(a, data).localeCompare(eventName(b, data)));
   return <section className={styles.panel} aria-label="Calendario anual de auditorías a proveedores">
     <header className={styles.toolbar}><div><p className="module-kicker">Programa F-CA-58</p><h3>Calendario anual de auditorías</h3><p>Fecha programada, realización e informe en un mismo expediente.</p></div><div className={styles.actions}>
@@ -62,8 +68,28 @@ export function SupplierAuditCalendar({ directory, onOpen }: { directory: Suppli
     {data.canOperate && <AuditIndicators key={year} year={year} data={data} onOpen={onOpen}/>}
     <div className={styles.annual}>{months.map((name, i) => { const items = data.events.filter(e => !isAuditWithdrawn(e) && e.calendar_year === year && e.calendar_month === i + 1), summary = monthSummary(items); return <button type="button" key={name} className={`${styles.month} ${month === i + 1 ? styles.selected : ""}`} aria-pressed={month === i + 1} aria-label={`${name} ${year}, ${items.length} auditorías`} onClick={() => { setMonth(i + 1); selectedMonth.current?.scrollIntoView({ behavior: "smooth", block: "start" }); }}><strong>{name}</strong><div className={styles.counts}><span>{summary.scheduled} programadas</span><span>{summary.performed} realizadas</span><span>{summary.pending} pendientes</span><span>{summary.cancelled} canceladas</span>{items.some(e=>e.state==="rejected") && <span>{items.filter(e=>e.state==="rejected").length} rechazadas</span>}</div><small>{items.length} en el programa</small></button>; })}</div>
     <section ref={selectedMonth} className={styles.selectedMonth} aria-label={`Agenda de ${months[month - 1]} ${year}`}><div className={styles.toolbar}><h4>{months[month - 1]} {year}</h4><span className={styles.note}>{events.length} auditorías{directory.loading ? " · Actualizando…" : null}</span></div>
-      <div className={styles.week} aria-hidden="true">{["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"].map(day => <span key={day}>{day}</span>)}</div><div className={styles.days}>{monthDays(year, month).map((day, index) => <div key={day ?? `empty-${index}`} className={`${styles.day} ${day ? "" : styles.blank}`}>{day ? <>{data.canManage||data.canOperate ? <button type="button" className={styles.daySelect} aria-label={`Programar auditoría el ${dateLabel(day)}`} onClick={() => onOpen({ year, month, plannedDate: day })}>{Number(day.slice(-2))}<Plus size={12} aria-hidden="true" /></button> : <span className={styles.dayNumber}>{Number(day.slice(-2))}</span>}{events.filter(e => auditDayMatch(e, day)).map(e => <button type="button" className={styles.event} data-state={e.state} key={e.id} onClick={() => onOpen({ id: e.id, year, month })}>{eventName(e, data)}<br />{auditStates[e.state]}</button>)}</> : null}</div>)}</div>
-      <div className={styles.eventList}>{events.map(e => <div key={e.id} className={styles.listEntry}><button className={styles.eventRow} type="button" key={e.id} onClick={() => onOpen({ id: e.id, year, month })}><span><strong>{eventName(e, data)}</strong><small>{dateDescription(e)}</small><small>{e.actual_date ? `Realizada: ${dateLabel(e.actual_date)}` : "Sin fecha real registrada"} · {data.files.some(f => f.resource_id === e.id && f.is_current && f.resource_type === "supplier_audit_report") ? "Informe disponible" : "Informe no cargado"}</small></span><span className={styles.state}>{auditStates[e.state]}{e.audit_control?.proposal?" · Propuesta pendiente":""}</span></button><AuditButtons event={e} data={data} compact open={action=>onOpen({id:e.id,year,month,action})}/></div>)}{!events.length ? <p className={styles.note}>No hay auditorías registradas para este mes.</p> : null}</div>
+      <div className={styles.week} aria-hidden="true">{["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"].map(day => <span key={day}>{day}</span>)}</div><div className={styles.days}>{monthDays(year, month).map((day, index) => <div key={day ?? `empty-${index}`} className={`${styles.day} ${day ? "" : styles.blank}`}>{day ? <>{data.canManage||data.canOperate ? <button type="button" className={styles.daySelect} aria-label={`Programar auditoría el ${dateLabel(day)}`} onClick={() => onOpen({ year, month, plannedDate: day })}>{Number(day.slice(-2))}<Plus size={12} aria-hidden="true" /></button> : <span className={styles.dayNumber}>{Number(day.slice(-2))}</span>}{events.filter(e => auditDayMatch(e, day)).map(e => <button type="button" className={styles.event} data-state={e.state} key={e.id} disabled={Boolean(awaitingRefresh && e.id === changed.id)} onClick={() => onOpen({ id: e.id, year, month })}>{eventName(e, data)}<br />{auditStates[e.state]}</button>)}</> : null}</div>)}</div>
+      {changed && (awaitingRefresh || isAuditWithdrawn(changed)) && <div className={styles.withdrawSuccess} role="status">
+        <CheckCircle2 size={18} aria-hidden="true"/>
+        <span><strong>{eventName(changed, data)} · {dateDescription(changed)}</strong> · Retiro confirmado.
+          {awaitingRefresh ? (directory.loading ? " Actualizando calendario…" : " Falta actualizar el calendario.") : " Puedes consultarla en Retiradas de programación."}</span>
+        {awaitingRefresh && !directory.loading && <button type="button" className="button button-secondary" onClick={()=>void directory.refresh()}>Actualizar calendario</button>}
+      </div>}
+      <div className={styles.eventList}>
+        {events.map(e => {
+          if (awaitingRefresh && e.id === changed.id) return null;
+          if (retiring === e.id && data.canOperate) return <WithdrawalConfirmation key={e.id+":"+e.revision}
+            event={e} data={data} refresh={directory.refresh} cancel={()=>setRetiring(undefined)} done={()=>setRetiring(undefined)}/>;
+          return <div key={e.id} className={styles.listEntry}>
+            <button className={styles.eventRow} type="button" key={e.id} onClick={() => onOpen({ id: e.id, year, month })}><span><strong>{eventName(e, data)}</strong><small>{dateDescription(e)}</small><small>{e.actual_date ? `Realizada: ${dateLabel(e.actual_date)}` : "Sin fecha real registrada"} · {data.files.some(f => f.resource_id === e.id && f.is_current && f.resource_type === "supplier_audit_report") ? "Informe disponible" : "Informe no cargado"}</small></span><span className={styles.state}>{auditStates[e.state]}{e.audit_control?.proposal?" · Propuesta pendiente":""}</span></button>
+            <AuditButtons event={e} data={data} compact open={action=>{
+              if (action === "withdraw") { setReceipt(undefined); setRetiring(e.id); }
+              else onOpen({id:e.id,year,month,action});
+            }}/>
+          </div>;
+        })}
+        {!events.length && <p className={styles.note}>No hay auditorías registradas para este mes.</p>}
+      </div>
     </section>
     <section className={styles.section} aria-label="Histórico de auditorías retiradas">
       <button type="button" className="button button-secondary" aria-expanded={showWithdrawn} onClick={() => setShowWithdrawn(value => !value)}>Retiradas de programación ({withdrawn.length})</button>
@@ -76,15 +102,29 @@ export function SupplierAuditCalendar({ directory, onOpen }: { directory: Suppli
 export function SupplierAuditDialog({ focus, directory, onClose }: { focus: AuditFocus; directory: SupplierAuditDirectory; onClose: () => void }) {
   const [selection,setSelection]=useState<Selection|undefined>(focus.action?{action:focus.action}:undefined);
   const [replace,setReplace]=useState<SupplierAuditFile>(), [versions,setVersions]=useState(false);
-  const open=(action:Action,id?:string)=>{setSelection({action,id});document.querySelector('[role="dialog"] h3')?.scrollIntoView?.({block:"start"});};
+  const [withdrawBlocked, setWithdrawBlocked] = useState(false);
+  const open=(action:Action,id?:string)=>{
+    const dialog = document.querySelector('[role="dialog"]');
+    const blocked = action === "withdraw" && Boolean(dialog?.querySelector('form[data-dirty="true"], form[aria-busy="true"]'));
+    setWithdrawBlocked(blocked);
+    if (!blocked) setSelection({action,id});
+    dialog?.querySelector("h3")?.scrollIntoView?.({block:"start"});
+  };
   const [editing, setEditing] = useState(!focus.id), [preview, setPreview] = useState<SupplierAuditFile | null>(null);
   const data = directory.data, event = data?.events.find(e => e.id === focus.id);
   if (!data) return null;
   if (focus.id && !event) return <Dialog title="Auditoría no disponible" onClose={onClose}><p>No está disponible dentro de tu alcance actual.</p></Dialog>;
+  if (event && !event.withdrawn_at && data.canOperate && selection?.action === "withdraw") {
+    const cancel = focus.action === "withdraw" ? onClose : ()=>setSelection(undefined);
+    return <Dialog key="withdraw" title="Retirar de programación" onClose={cancel}>
+      <WithdrawalConfirmation key={event.id+":"+event.revision} event={event} data={data} refresh={directory.refresh} cancel={cancel} done={onClose}/>
+    </Dialog>;
+  }
   const files = data.files.filter(f => f.resource_id === event?.id).sort((a, b) => b.created_at.localeCompare(a.created_at));
   return <Dialog title={event ? eventName(event, data) : "Programar auditoría a proveedor"} onClose={onClose}>
     {editing && (data.canManage||data.canOperate) && (!event || !isAuditWithdrawn(event)) ? <AuditScheduleForm data={data} event={event} focus={focus} onCancel={() => event ? setEditing(false) : onClose()} onSaved={async () => { await directory.refresh(); if (event) setEditing(false); else onClose(); }} /> : event ? <>
       <div className={styles.toolbar}><span className={styles.state}>{auditStateLabel(event) ?? auditStates[event.state]}</span>{!data.canOperate && data.canManage && !isAuditWithdrawn(event) && event.state !== "completed" && event.state!=="rejected" ? <button className="button button-secondary" type="button" onClick={() => setEditing(true)}>Gestionar agenda / conciliar proveedor</button> : null}</div>
+      {withdrawBlocked && <p role="alert" className={styles.error}>Hay cambios pendientes en la ficha. Guárdalos o descártalos antes de eliminar por error.</p>}
       {data.canOperate ? <AuditManagement event={event} data={data} selection={selection} open={open} close={()=>setSelection(undefined)} refresh={directory.refresh} onClose={onClose}/>:
         <p className={styles.note}>{data.managementVersion===1?"La gestión integral requiere acceso a Calidad de proveedores y al Portal de proveedores. Se conservan tus permisos actuales.":"Gestión de revisiones pendiente de activación."}</p>}
       {isAuditWithdrawn(event) ? <div className={styles.withdrawal}><strong>Retirada de programación</strong><p>Estado original: {auditStates[event.state]} · Retiro: {new Date(event.withdrawn_at!).toLocaleString("es-MX", { timeZone: "America/Mexico_City" })}</p><p>Responsable: {data.history.find(h => h.resource_id === event.id && h.action === "audit.withdrawn" && h.created_at === event.withdrawn_at)?.user_name_snapshot ?? event.withdrawn_by}</p><p>Motivo: {event.withdrawal_reason}</p><p>Consulta histórica. Edición, nuevas cargas y calificaciones bloqueadas.</p></div> : null}

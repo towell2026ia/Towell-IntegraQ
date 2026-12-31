@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
 import { AuditManagement, jumpToAudit } from "./supplier-audit-management";
+import { emptyManualRecord } from "@/lib/supplier-audits/manual";
 import { auditOutcomes } from "@/lib/supplier-audits/management";
 import type { AuditWorkspace } from "@/lib/supplier-audits/model";
 import { SupplierAuditDialog, SupplierAuditCalendar, SupplierAuditResults } from "./supplier-audit-calendar";
@@ -89,4 +90,123 @@ it("A08 · rectificar requiere una referencia nueva y una confirmación separada
     await submit();
     expect(JSON.parse(String(fetcher.mock.calls[0][1].body))).toMatchObject({action:"rectify",revision:5,input:{reference:"CARTA-002",confirmed:true}});
   } finally {vi.unstubAllGlobals();await act(async()=>root.unmount());}
+});
+
+const cancelled = {
+  id:"cita-11", revision:4, state:"cancelled", supplier_id:"s1",
+  calendar_year:2027, calendar_month:1, planned_date:"2027-01-11", date_precision:"date",
+} as SupplierAudit;
+const withdrawalData = (administrator = false) => ({
+  canManage:administrator, canOperate:true, administrator, events:[cancelled],
+  files:[], history:[], results:[], suppliers:[{id:"s1",name:"Proveedor de prueba"}],
+}) as unknown as AuditWorkspace;
+
+async function withdrawalFixture(data:AuditWorkspace, fromDetail = false) {
+  const host = document.createElement("div"), root = createRoot(host);
+  const onOpen = vi.fn(), onClose = vi.fn();
+  const refresh = vi.fn(async()=>{});
+  const directory = {data, loading:false, error:"", refresh};
+  const render = () => root.render(fromDetail ?
+    <SupplierAuditDialog directory={directory} focus={{id:cancelled.id,year:2027,month:1}} onClose={onClose}/> :
+    <SupplierAuditCalendar directory={directory} onOpen={onOpen}/>);
+  await act(async()=>render());
+  if (!fromDetail) await act(async()=>jumpToAudit(cancelled));
+  const click = async (name:string) => act(async()=>{
+    Array.from(host.querySelectorAll("summary,button")).find(el=>el.textContent?.trim()===name)!.dispatchEvent(
+      new MouseEvent("click",{bubbles:true,cancelable:true}));
+  });
+  const choose = async (name:string, value:string) => act(async()=>{
+    const field=host.querySelector<HTMLSelectElement>("select[name="+name+"]")!;
+    field.value=value;field.dispatchEvent(new Event("change",{bubbles:true}));
+  });
+  const write = async (value:string) => act(async()=>{
+    const field=host.querySelector<HTMLTextAreaElement>("textarea[name=reason]")!;
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value")!.set!.call(field,value);
+    field.dispatchEvent(new Event("input",{bubbles:true}));
+  });
+  const submit = () => host.querySelector("form[data-withdrawal]")!.dispatchEvent(new Event("submit",{bubbles:true,cancelable:true}));
+  const open = async()=>{await click(fromDetail ? "Más acciones" : "Acciones");await click("Eliminar por error");};
+  return {host, open, click, write, choose, submit, render, onOpen, onClose, refresh,
+    dispose:async()=>{vi.unstubAllGlobals();await act(async()=>root.unmount());}};
+}
+
+for (const admin of [true,false]) {
+  it(`A09 · ${admin?"administrador":"auditor"} retira una cita cancelada sin abrir el expediente ni duplicar el envío`, async()=>{
+    const data = withdrawalData(admin);
+    const ui = await withdrawalFixture(data);
+    const send = vi.fn<(url:string, init:RequestInit)=>Promise<Response>>()
+      .mockResolvedValue(Response.json({id:cancelled.id,revision:5,action:"withdraw"}));
+    vi.stubGlobal("fetch",send);
+    try {
+      await ui.open();
+      expect(ui.onOpen).not.toHaveBeenCalled();
+      expect(ui.host.querySelector('[role="dialog"]')).toBeNull();
+      expect(ui.host.textContent).toContain("11/01/2027 · Cancelada");
+      await ui.choose("cause","duplicate");
+      expect(ui.host.textContent).toContain("No hay otra auditoría vigente");
+      await ui.click("Volver");
+      await ui.open();
+      await ui.write("   abc   ");
+      await act(async()=>{ui.submit();});
+      expect(ui.host.textContent).toContain("5 a 2000 caracteres");
+      expect(send).not.toHaveBeenCalled();
+      await ui.write("  Alta accidental de prueba  ");
+      await act(async()=>{ui.submit();ui.submit();});
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(JSON.parse(String(send.mock.calls[0][1].body))).toEqual({
+        command:"manage",action:"withdraw",id:cancelled.id,revision:4,reason:"Alta accidental de prueba",
+        input:{cause:"mistake",confirmed:true},
+      });
+      expect(ui.refresh).toHaveBeenCalledTimes(1);
+      expect(ui.host.textContent).toContain("Retiro confirmado");
+      expect(ui.host.textContent).toContain("Actualizar calendario");
+      expect(ui.host.querySelector("form[data-withdrawal]")).toBeNull();
+      data.events=[{...cancelled,revision:5,withdrawn_at:"2027-01-02T12:00:00Z"}];
+      await act(async()=>ui.render());
+      expect(ui.host.querySelector("[data-state=cancelled]")).toBeNull();
+      await ui.click("Retiradas de programación (1)");
+      expect(ui.host.textContent).toContain("Estado original: Cancelada");
+    } finally {await ui.dispose();}
+  });
+}
+it("A09 · la ficha exige un duplicado del mismo proveedor y conserva el motivo cuando hay conflicto",async()=>{
+  const data = withdrawalData();
+  data.events.push({...cancelled,id:"otro",state:"scheduled",supplier_id:"s2"},
+    {...cancelled,id:"vigente",state:"scheduled"},{...cancelled,id:"baja",state:"scheduled",withdrawn_at:"2026-12-15"});
+  const ui=await withdrawalFixture(data,true);
+  const send=vi.fn<(url:string,init:RequestInit)=>Promise<Response>>()
+    .mockResolvedValue(Response.json({error:"Otra persona guardó cambios."},{status:409}));
+  vi.stubGlobal("fetch",send);
+  try {
+    await ui.open();
+    await ui.choose("cause","duplicate");
+    expect(Array.from(ui.host.querySelectorAll<HTMLOptionElement>("select[name=duplicate] option"),x=>x.value)).toEqual(["","vigente"]);
+    await ui.write("Captura duplicada");
+    await act(async()=>{ui.submit();});
+    expect(send).not.toHaveBeenCalled();
+    await ui.choose("duplicate","vigente");
+    await act(async()=>{ui.submit();});
+    expect(JSON.parse(String(send.mock.calls[0][1].body)).input).toEqual({cause:"duplicate",duplicate:"vigente",confirmed:true});
+    expect(ui.host.textContent).toContain("Otra persona guardó cambios.");
+    expect(ui.host.querySelector<HTMLTextAreaElement>("textarea")!.value).toBe("Captura duplicada");
+    expect(ui.host.textContent).not.toContain("Confirmar retiro");
+    expect(ui.onClose).not.toHaveBeenCalled();
+    expect(ui.refresh).not.toHaveBeenCalled();
+  } finally {await ui.dispose();}
+});
+it("A09 · una acción pendiente explica el bloqueo y no permite enviar",async()=>{
+  const data=withdrawalData();
+  const record=emptyManualRecord();
+  record.actions.push({id:"x",description:"Corregir expediente",status:"pending",responsibleName:"Prueba",
+    commitmentDate:"2027-02-05",completedDate:null,evidenceFileIds:[]});
+  data.events=[{...cancelled,manual_record:{record}}];
+  const ui=await withdrawalFixture(data);
+  const send=vi.fn();vi.stubGlobal("fetch",send);
+  try {
+    await ui.open();
+    expect(ui.host.textContent).toContain("Hay acciones abiertas");
+    expect(ui.host.textContent).not.toContain("Confirmar retiro");
+    await act(async()=>{ui.submit();});
+    expect(send).not.toHaveBeenCalled();
+  } finally {await ui.dispose();}
 });

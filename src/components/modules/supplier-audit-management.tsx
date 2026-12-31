@@ -1,9 +1,11 @@
 "use client";
-import { useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { CalendarClock, ChevronDown, ClipboardPenLine, MessageSquareText } from "lucide-react";
 import { actions, activeAudit, auditOutcomes, initialDate, isVisit, outcomeLabel, type Action } from "@/lib/supplier-audits/management";
 import { auditRequest } from "@/lib/supplier-audits/client";
-import type { AuditWorkspace, SupplierAudit } from "@/lib/supplier-audits/model";
+import { displayNotice } from "@/lib/operation-message";
+import { withdrawalReason } from "@/lib/supplier-audits/withdrawal";
+import { auditStates, type AuditWorkspace, type SupplierAudit } from "@/lib/supplier-audits/model";
 import type { AuditFocus } from "./supplier-audit-calendar";
 import styles from "./supplier-audit-calendar.module.css";
 
@@ -12,8 +14,8 @@ const nameOf=(data:AuditWorkspace,e:SupplierAudit)=>data.suppliers.find(s=>s.id=
 const date=(v?:string|null)=>v?.split("-").reverse().join("/") || "Sin fecha";
 const period=(e:SupplierAudit)=>String(e.calendar_month).padStart(2,"0")+"/"+e.calendar_year;
 const plan=(e:SupplierAudit)=>date(e.planned_date ?? e.week_start) === "Sin fecha" ? period(e) : date(e.planned_date ?? e.week_start);
-export function jumpToAudit(e:SupplierAudit) {
-  window.dispatchEvent(new CustomEvent("supplier-audit-month",{detail:{year:e.calendar_year,month:e.calendar_month}}));
+export function jumpToAudit(e:SupplierAudit, withdrawn = false) {
+  window.dispatchEvent(new CustomEvent("supplier-audit-month",{detail:{year:e.calendar_year,month:e.calendar_month,receipt:withdrawn ? {id:e.id, revision:e.revision+1} : undefined}}));
 }
 export function AuditButtons({event:e,data,open,compact=false}:Props & {open:(action:Action)=>void;compact?:boolean}) {
   const movable=activeAudit(e) && !isVisit(e) && e.state!=="rejected";
@@ -37,6 +39,118 @@ export function AuditButtons({event:e,data,open,compact=false}:Props & {open:(ac
       <div className={styles.actions} onClick={ev=>{if((ev.target as Element).closest("button")) ev.currentTarget.closest("details")?.removeAttribute("open");}}>{compact && primary}{more}</div>
     </details>
   </div>;
+}
+
+export function WithdrawalConfirmation({event:e, data, refresh, cancel, done}: Props & {
+  refresh: () => Promise<void>; cancel: () => void; done: () => void;
+}) {
+  const [cause, setCause] = useState("mistake");
+  const [reason, setReason] = useState("");
+  const [duplicate, setDuplicate] = useState("");
+  const [error, setError] = useState("");
+  const [serverError, setServerError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const lock = useRef(false);
+  const form = useRef<HTMLFormElement>(null);
+  useEffect(() => {
+    form.current?.scrollIntoView?.({block:"nearest"});
+    form.current?.querySelector("select")?.focus({preventScroll:true});
+  }, []);
+  useEffect(() => {
+    if (error || serverError) form.current?.querySelector('[role="alert"]')?.scrollIntoView?.({block:"nearest"});
+  }, [error, serverError]);
+  const files = data.files.filter(f => f.resource_id === e.id && f.is_current);
+  const tasks = e.manual_record?.record.actions.filter(x => !e.audit_control?.retiredActions?.includes(x.id)) ?? [];
+  const pending = tasks.some(t => t.status !== "closed");
+  const outcome = auditOutcomes(data,e.calendar_year,e.calendar_month).evaluated.find(r => r.event.id === e.id);
+  const alternatives = data.events.filter(x => x.id !== e.id && activeAudit(x) && x.supplier_id === e.supplier_id &&
+    (x.supplier_id || x.historical_supplier_name === e.historical_supplier_name));
+  const missing = cause === "duplicate" && !alternatives.length;
+  const invalidReason = Array.from(reason.trim()).length < 5;
+  if (!data.canOperate || e.withdrawn_at) return null;
+
+  async function submit(ev: FormEvent<HTMLFormElement>) {
+    ev.preventDefault();
+    if (lock.current || pending || missing || serverError) return;
+    if (cause === "duplicate" && !alternatives.some(x => x.id === duplicate)) {
+      setError("Selecciona la auditoría que seguirá vigente.");
+      form.current?.querySelector<HTMLSelectElement>("[name=duplicate]")?.focus();
+      return;
+    }
+    let cleanReason;
+    try { cleanReason = withdrawalReason(reason); }
+    catch (err) {
+      setError((err as Error).message);
+      form.current?.querySelector("textarea")?.focus();
+      return;
+    }
+    lock.current = true;
+    setBusy(true);
+    setError("");
+    try {
+      const result = await auditRequest<{id:string; revision:number; action:string}>("", {
+        method:"POST", headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({command:"manage", action:"withdraw", id:e.id, revision:e.revision, reason:cleanReason,
+          input:{cause, confirmed:true, duplicate:cause === "duplicate" ? duplicate : undefined}})
+      });
+      if (result.id !== e.id || result.revision !== e.revision + 1 || result.action !== "withdraw") {
+        throw new Error("No se pudo confirmar el retiro. Actualiza el expediente para verificarlo.");
+      }
+    } catch (err) {
+      setServerError(displayNotice(err instanceof Error ? err.message : "", "No se pudo confirmar el retiro. Recarga para verificar el estado de la cita."));
+      lock.current = false;
+      setBusy(false);
+      return;
+    }
+    // The write is confirmed. A failed reload must never trigger a second withdrawal.
+    jumpToAudit(e, true);
+    done();
+    await refresh();
+  }
+
+  return <form ref={form} onSubmit={submit} noValidate data-withdrawal aria-busy={busy}
+    aria-label="Eliminar por error" className={styles.withdrawForm}>
+    <div className={styles.withdrawHeading}>
+      <div><strong>{nameOf(data,e)}</strong><span>{plan(e)} · {auditStates[e.state]} · Expediente {e.id.slice(0,8)}</span></div>
+      <span className={styles.state}>Eliminar por error</span>
+    </div>
+    <p>{e.state === "cancelled" ? "La cita saldrá del calendario y del conteo de canceladas." : "La cita saldrá del calendario y de los indicadores."} Podrás recuperarla con su historial en <strong>Retiradas de programación</strong>.</p>
+    <div className={styles.withdrawImpact}>
+      {outcome ? outcomeLabel(outcome) : "Sin calificación"} · {files.length} documentos · {tasks.length} acciones
+      {outcome?.refusal && <p>Se revertirá el cero por negativa y se actualizará la alerta.</p>}
+      {e.portal_copy?.record.portalVisible && <p>Se retirará la publicación del portal. Los enlaces emitidos pueden funcionar hasta 60 segundos.</p>}
+      {files.length > 0 && <p>Se conservarán {files.map(f => f.original_name).join(", ")}.</p>}
+      {tasks.length > 0 && <p>{tasks.map(t => t.description+" · "+(t.status === "closed" ? "Cerrada" : "Pendiente")).join(", ")}</p>}
+    </div>
+    {pending ? <p role="alert" className={styles.error}>Hay acciones abiertas. Ciérralas con evidencia o retíralas por error en el expediente antes de continuar.</p> :
+      <fieldset disabled={busy || Boolean(serverError)} className={styles.grid}>
+        <label className={cause === "duplicate" ? undefined : styles.wide}>Tipo de error
+          <select name="cause" value={cause} onChange={ev=>{setCause(ev.target.value);setDuplicate("");setError("");}}>
+            <option value="mistake">Alta accidental</option><option value="supplier">Proveedor equivocado</option><option value="duplicate">Duplicado</option>
+          </select>
+        </label>
+        {cause === "duplicate" && (missing ? <p role="alert" className={styles.pending}>No hay otra auditoría vigente del mismo proveedor. Verifica el expediente antes de marcarlo como duplicado.</p> :
+          <label>Expediente que seguirá vigente
+            <select name="duplicate" required value={duplicate} onChange={ev=>{setDuplicate(ev.target.value);setError("");}}>
+              <option value="">Seleccionar expediente</option>
+              {alternatives.map(x => <option key={x.id} value={x.id}>{plan(x)} · {auditStates[x.state]} · {x.id}</option>)}
+            </select>
+          </label>)}
+        <label className={styles.wide}>Motivo del retiro (mínimo 5 caracteres)
+          <textarea name="reason" rows={2} required minLength={5} maxLength={2000} value={reason}
+            aria-invalid={Boolean(reason && invalidReason)} onChange={ev=>{setReason(ev.target.value);setError("");}}/>
+        </label>
+      </fieldset>}
+    {error && <p className={styles.error} role="alert">{error}</p>}
+    {serverError && <p className={styles.error} role="alert">{serverError}</p>}
+    <footer className={styles.footer}>
+      {serverError && <button type="button" className="button button-secondary" onClick={()=>void refresh().then(cancel)}>Recargar expediente</button>}
+      <button type="button" className="button button-secondary" disabled={busy} onClick={cancel}>Volver</button>
+      {!pending && !missing && !serverError && <button type="submit" className="button button-danger" disabled={busy}>
+        {busy ? "Retirando…" : "Confirmar retiro"}
+      </button>}
+    </footer>
+  </form>;
 }
 
 export function AuditIndicators({data,year,onOpen}:{data:AuditWorkspace;year:number;onOpen:(f:AuditFocus)=>void}) {
@@ -102,13 +216,13 @@ export function AuditManagement({event:e,data,selection,open,close,refresh,onClo
       <div className={styles.actions}><button className="button button-secondary" type="button" onClick={()=>open("move")}>Aceptar propuesta</button>
       <button type="button" className="button button-secondary" onClick={()=>open("decline")}>Descartar propuesta</button></div></div>}
     {["move","correct"].includes(c?.lastAction??"") && <button className="button button-secondary" type="button" onClick={()=>{jumpToAudit(e);onClose();}}>Ver en nueva fecha</button>}
-    {selection?.action==="history"?<AuditHistory event={e} data={data}/>:selection && <Operation key={selection.action+selection.id+e.revision} event={e} data={data} selection={selection} close={close} refresh={refresh}/>}
+    {selection?.action==="history"?<AuditHistory event={e} data={data}/>:selection && selection.action!=="withdraw" && <Operation key={selection.action+selection.id+e.revision} event={e} data={data} selection={selection} close={close} refresh={refresh}/>}
   </>;
 }
 
 function Operation({event:e,data,selection,close,refresh}:Props & {selection:Selection;close:()=>void;refresh:()=>Promise<void>}) {
   const {action:a,id}=selection, c=e.audit_control;
-  const [answer,setAnswer]=useState("accepted"),[cause,setCause]=useState("mistake"),[supplier,setSupplier]=useState("");
+  const [answer,setAnswer]=useState("accepted"),[supplier,setSupplier]=useState("");
   const [dateValue,setDate]=useState(a==="move"?c?.proposal?.date??"":"");
   const [status,setStatus]=useState("agreed"),[error,setError]=useState(""),[busy,setBusy]=useState(false);
   const [review,setReview]=useState<Record<string,string>|null>(null), lock=useRef(false);
@@ -118,7 +232,6 @@ function Operation({event:e,data,selection,close,refresh}:Props & {selection:Sel
   const files=data.files.filter(f=>f.resource_id===e.id), file=files.find(f=>f.id===id);
   const record=e.manual_record?.record;
   const published=e.portal_copy?.record;
-  const openActions=record?.actions.filter(x=>!c?.retiredActions?.includes(x.id)&&x.status!=="closed");
   const eligible=refusal && review && e.supplier_id && (review.reference?.trim().length??0)>=5 && review.reference.trim()!==review.note.trim() && review.when>=new Intl.DateTimeFormat("sv-SE",{timeZone:"America/Mexico_City"}).format(new Date(c?.programmedAt || e.created_at || 0));
   const submit=async (ev:FormEvent<HTMLFormElement>)=>{
     ev.preventDefault(); if(lock.current)return;
@@ -163,13 +276,8 @@ function Operation({event:e,data,selection,close,refresh}:Props & {selection:Sel
       </>}
       {refusal && <label>Documento de soporte<select name="kind"><option>Correo</option><option>Carta</option><option>Minuta</option></select></label>}
       {(refusal||a==="rectify") && <label>Referencia verificable del documento<input name="reference" required={!refusal} minLength={5} placeholder="Folio, ubicación o identificador"/></label>}
-      {a==="withdraw" && <>
-        {Boolean(openActions?.length) && <p className={styles.pending}>Hay acciones pendientes. Ciérralas con evidencia o retíralas por error antes de dar de baja la cita.</p>}
-        <p className={styles.wide}>Se retira del programa y de la evaluación, se revierte cualquier negativa y se despublica. Se conserva el historial. Documentos vigentes ({files.filter(f=>f.is_current).length}) {files.filter(f=>f.is_current).map(f=>f.original_name).join(", ")}. Acciones {record?.actions.filter(x=>!c?.retiredActions?.includes(x.id)).map(x=>x.description+" · "+x.status).join(", ")||"sin acciones"}.</p>
-        <label>Tipo de error<select name="cause" value={cause} onChange={ev=>setCause(ev.target.value)}><option value="mistake">Alta accidental</option><option value="supplier">Proveedor equivocado</option><option value="duplicate">Duplicado</option></select></label>
-      </>}
-      {(cause==="duplicate"||a==="follow") && <label>{a==="follow"?"Visita anterior":"Expediente que seguirá vigente"}<select name={a==="follow"?"parent":"duplicate"} required><option value="">Seleccionar expediente</option>
-        {data.events.filter(x=>x.id!==e.id && x.supplier_id===e.supplier_id && (x.supplier_id||x.historical_supplier_name===e.historical_supplier_name)&&activeAudit(x)&&(a!=="follow"||isVisit(x))).map(x=><option value={x.id} key={x.id}>{plan(x)} · {x.id}</option>)}</select></label>}
+      {a==="follow" && <label>Visita anterior<select name="parent" required><option value="">Seleccionar expediente</option>
+        {data.events.filter(x=>x.id!==e.id && x.supplier_id===e.supplier_id && (x.supplier_id||x.historical_supplier_name===e.historical_supplier_name)&&activeAudit(x)&&isVisit(x)).map(x=><option value={x.id} key={x.id}>{plan(x)} · {x.id}</option>)}</select></label>}
       {duplicate && (changing||a==="restore"||a==="link") && <label className={styles.check}><input name="allowDuplicate" type="checkbox" required/>Posible duplicado con {duplicate.id}. Confirmo que son visitas distintas.</label>}
       <label className={styles.wide}>Motivo<textarea name="reason" minLength={5} maxLength={2000} required/></label>
     </fieldset>
@@ -181,7 +289,7 @@ function Operation({event:e,data,selection,close,refresh}:Props & {selection:Sel
     {a==="restore" && <p>Se recupera el mismo expediente sin reactivar negativas ni publicaciones.</p>}
     {a==="retireAction" && <p>Se retira {record?.actions.find(x=>x.id===id)?.description}. Las respuestas y versiones anteriores se conservan. Revisa la publicación por separado.</p>}
     {file && <p>{file.original_name} · v{file.version} · {a==="restoreFile"?"Se restaura como interno.":"Se retira solo esta versión y se conserva en el historial."}</p>}
-    {(a==="unpublish" || a==="withdraw" || (file && published?.approvedFileIds.includes(file.id))) && <p>Se impiden nuevos accesos al contenido retirado. Los enlaces ya firmados pueden durar hasta 60 segundos.</p>}
+    {(a==="unpublish" || (file && published?.approvedFileIds.includes(file.id))) && <p>Se impiden nuevos accesos al contenido retirado. Los enlaces ya firmados pueden durar hasta 60 segundos.</p>}
     {a==="publish" && !record?.classification && <p className={styles.pending}>Guarda la clasificación en Editar resultados antes de publicar.</p>}
     {a==="publish" && <p>Se reemplazará la versión del portal por la revisión interna guardada. Archivos seleccionados ({record?.approvedFileIds.length??0}) {files.filter(f=>record?.approvedFileIds.includes(f.id)).map(f=>f.original_name+" v"+f.version).join(", ")}.</p>}
     {review && refusal && <p className={styles.pending}>{eligible?"Al confirmar, la evaluación de esta auditoría quedará en 0/100 y el proveedor aparecerá en la alerta de peores proveedores":"Falta vínculo, evidencia identificable o programación previa. Solo se guardará la incidencia interna, sin cero ni alerta."}</p>}
@@ -189,7 +297,7 @@ function Operation({event:e,data,selection,close,refresh}:Props & {selection:Sel
     {error && <p role="alert" className={styles.error}>{error} <button type="button" className="button button-secondary" onClick={()=>void refresh().then(close)}>Recargar expediente</button></p>}
     <footer className={styles.footer}>
       <button type="button" className="button button-secondary" disabled={busy} onClick={()=>review?setReview(null):close()}>Volver</button>
-      <button type="submit" className="button button-primary" disabled={busy||Boolean(a==="withdraw"&&openActions?.length)}>{busy?"Guardando…":!review?"Revisar cambios":refusal?(eligible?"Confirmar negativa y aplicar 0":"Guardar incidencia interna"):"Confirmar y guardar"}</button>
+      <button type="submit" className="button button-primary" disabled={busy}>{busy?"Guardando…":!review?"Revisar cambios":refusal?(eligible?"Confirmar negativa y aplicar 0":"Guardar incidencia interna"):"Confirmar y guardar"}</button>
     </footer>
   </form>;
 }

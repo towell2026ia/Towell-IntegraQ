@@ -22,3 +22,33 @@
 .indicator[open] .grid{margin:14px 0}
 .event[data-state="rejected"]{background:#fce6dd;color:#852c12;border-color:#d77957}
 @media(max-width:760px){.listEntry{grid-template-columns:1fr}.operation,.indicator{padding:12px}.menu[open]{max-width:100%}.operation .actions button{white-space:normal}}
+
+.withdrawForm {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  padding: 16px;
+  border-radius: 10px;
+  border: 1px solid var(--border, #dbe2df);
+  background: #fff;
+  scroll-margin-block: 90px 16px;
+  overflow-wrap: anywhere;
+}
+.withdrawForm p, .withdrawForm fieldset, .withdrawForm .footer { margin: 0; }
+.withdrawForm fieldset { min-width: 0; padding: 0; border: 0; }
+.withdrawForm textarea { min-height: 68px; }
+.withdrawForm .error { width: 100%; margin: 0; }
+.withdrawHeading, .withdrawSuccess { display: flex; gap: 10px; align-items: center; }
+.withdrawHeading { justify-content: space-between; flex-wrap: wrap; }
+.withdrawHeading strong { display: block; }
+.withdrawHeading div span { font-size: .88em; color: #50655d; }
+.withdrawImpact, .withdrawSuccess { background: #eff7f3; color: #245747; padding: 10px 12px; font-size: .9em; border-radius: 6px; }
+.withdrawSuccess { margin: 12px 0; }
+.withdrawSuccess svg { flex-shrink: 0; }
+.dialog:has(.withdrawForm) { width: min(640px, 96vw); }
+.dialog .withdrawForm { border: 0; padding: 0; }
+@media (max-width: 650px) {
+  .withdrawForm { padding: 12px; }
+  .withdrawForm .footer { gap: 6px; }
+  .withdrawForm .footer button { flex: 1 0 auto; }
+}
