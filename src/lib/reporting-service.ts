@@ -147,6 +147,44 @@ function reject(status: number) {
   );
 }
 
+
+/** Fixed, read-only aggregate endpoint. The DB bridge enforces the existing
+ * Reporting gateway checks and whole-organization scope, then uses the
+ * official IntegraQ calculation without modifying records or rules. */
+async function readLinkedQuality(
+  request: Request, url: URL, secret: string,
+  match: RegExpExecArray | null, proof: string | null,
+) {
+  const day = url.searchParams.get("to");
+  const validFilter = url.searchParams.size === 1 && day !== null && validDay(day);
+  const failure = request.method !== "GET" ? 405 : url.search.length > 2048 ? 414 : validFilter ? 0 : 400;
+  try {
+    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+    const apikey = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
+    if (!supabaseUrl || !apikey || !supabaseUrl.startsWith("https://")) return reject(503);
+    assertRecoverySupabaseUrl(supabaseUrl);
+    const response = await fetch(new URL("/rest/v1/rpc/iq_reporting_linked_quality", supabaseUrl), {
+      method: "POST",
+      headers: { apikey, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        gateway_secret: secret, client: match?.[2] ?? null, proof,
+        day: validFilter ? day : null, failure,
+      }),
+      cache: "no-store", redirect: "error", signal: AbortSignal.timeout(8000),
+    });
+    if (failure === 405) return reject(405);
+    if (!response.ok) return reject(503);
+    const page = await response.json();
+    if (page.status !== 200) return reject(Object.hasOwn(errors, page.status) ? page.status : 503);
+    if (!match || !validFilter || page.cut !== day || !page.verifiedAt) return reject(503);
+    const { status: _status, ...result } = page;
+    return Response.json({ version: "v1", module: "live-quality-indicators", ...result }, { headers });
+  } catch {
+    console.error("reporting.v1 unavailable", "live-quality-indicators");
+    return reject(failure === 405 ? 405 : 503);
+  }
+}
+
 // The reporting consumer never supplies a database identity or an RPC name.
 export async function readReport(request: Request, resource: string) {
   const url = new URL(request.url);
@@ -159,6 +197,7 @@ export async function readReport(request: Request, resource: string) {
   if (!secret || !/^[a-f0-9]{64}$/.test(secret)) return reject(503);
   const match = bearer.exec(request.headers.get("authorization") ?? "");
   const proof = match ? createHash("sha256").update(match[1]).digest("hex") : null;
+  if (resource === "live-quality-indicators") return readLinkedQuality(request, url, secret, match, proof);
   const known = Object.hasOwn(reportingModules, resource);
   const failure = request.method !== "GET" ? 405 : url.search.length > 2048 ? 414 : 0;
   try {
