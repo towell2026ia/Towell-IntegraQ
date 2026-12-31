@@ -52,6 +52,16 @@ export async function saveManual(eventId: string, value: unknown) {
   let command;
   try { command = manualCommand(value); } catch (error) { throw new SupplierAuditError((error as Error).message); }
   if (command.revision !== event.revision) throw new SupplierAuditError("El expediente cambió. Actualiza antes de guardar.", 409);
+  if (context.canOperate) {
+    if (!event.supplier_id || command.record.portalVisible) throw new SupplierAuditError("Vincula el proveedor y guarda primero la revisión interna.",409);
+    const result=await context.supabase.rpc("iq_supplier_audit_manage",{
+      p_event:event.id,p_revision:command.revision,p_action:"manual",p_reason:command.reason,
+      p_input:{confirmed:true,record:command.record,requestId:command.requestId}
+    });
+    auditRpcError(result.error);
+    if (result.data?.id!==event.id || result.data.revision!==command.revision+1) throw new SupplierAuditError("Recarga para comprobar la revisión.",503);
+    return {saved:true,eventId:event.id,revision:result.data.revision};
+  }
   if (command.record.portalVisible && !event.supplier_id) throw new SupplierAuditError("El proveedor no está conciliado. Conserva la auditoría internamente.", 409);
   if (event.source_sha256 && event.actual_date && command.record.auditDate !== event.actual_date) throw new SupplierAuditError("Conserva la fecha original de la auditoría histórica.", 409);
   const today = new Date().toISOString().slice(0, 10);

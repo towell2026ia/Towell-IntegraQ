@@ -14,7 +14,7 @@ export function useSupplierAudits(identity: string, enabled = true) {
     try { const result = await loadAuditData(controller.signal); if (!controller.signal.aborted) { setData(result); setLoadedFor(identity); checked.current = { identity, at: Date.now() }; } }
     catch (cause) { if (!controller.signal.aborted) {
       checked.current = { identity: "", at: 0 };
-      setData(null);
+      // A failed refresh must not discard a pending edit. loadedFor isolates sessions.
       setError(cause instanceof Error ? cause.message : "No se pudieron consultar auditorías.");
     } }
     finally { if (!controller.signal.aborted) setLoading(false); }

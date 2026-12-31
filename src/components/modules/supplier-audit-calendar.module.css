@@ -9,3 +9,16 @@
 .contactCards dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; margin: 4px 0; }
 .contactCards dt, .contactCards small { color: var(--muted); }
 .contactCards dd { margin: 0; }
+
+.listEntry{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:10px}
+.menu summary,.indicator summary{cursor:pointer}
+.menu[open]{display:grid;gap:10px;max-width:100%}
+.menu[open]>.actions{padding:10px;border:1px solid var(--border,#dbe2df);border-radius:8px;background:white}
+.operation,.indicator,.changes{margin:14px 0;padding:16px;border:1px solid var(--border,#dbe2df);border-radius:10px;background:#f5faf7;overflow-wrap:anywhere}
+.operation fieldset{padding:0;border:0;min-width:0}
+.operation fieldset:disabled :is(input,textarea,select){color:var(--text,#20342e);opacity:1}
+.changes{background:white;white-space:pre-wrap;font:inherit;max-height:18rem;overflow:auto}
+.indicator summary span{display:block;margin:6px 0 0 15px;color:#476255;font-size:.9rem}
+.indicator[open] .grid{margin:14px 0}
+.event[data-state="rejected"]{background:#fce6dd;color:#852c12;border-color:#d77957}
+@media(max-width:760px){.listEntry{grid-template-columns:1fr}.operation,.indicator{padding:12px}.menu[open]{max-width:100%}.operation .actions button{white-space:normal}}
