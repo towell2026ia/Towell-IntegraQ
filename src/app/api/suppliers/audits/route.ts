@@ -8,6 +8,22 @@ export async function GET() {
 export async function POST(request: Request) {
   try {
     const body = await request.json().catch(() => null);
+    if (body?.command === "manage") {
+      const context = await auditContext();
+      if (!context.canOperate) throw new SupplierAuditError("Se requieren ambos accesos internos de proveedores.",403);
+      if (!body.id || !Number.isInteger(body.revision) || !body.action || !body.input) throw new SupplierAuditError("Faltan datos de la operación.");
+      const event = await auditEvent(context,body.id);
+      const {data,error} = await context.supabase.rpc("iq_supplier_audit_manage",{
+        p_event:event.id,p_revision:body.revision,p_action:body.action,p_input:body.input,p_reason:body.reason ?? ""
+      });
+      if(error?.message.includes("AUDIT_CONFLICT")) {
+        const current=await auditEvent(context,body.id);
+        throw new SupplierAuditError(`Otra persona guardó cambios. Tu versión es ${body.revision} y la vigente es ${current.revision}. Fecha P vigente ${current.planned_date ?? "sin día"}, fecha R ${current.actual_date ?? "pendiente"}. Recarga para revisar antes de continuar.`,409);
+      }
+      auditRpcError(error);
+      if(data?.id!==event.id || data.revision!==body.revision+1) throw new SupplierAuditError("Recarga para verificar el cambio.",503);
+      return Response.json(data,{headers:{"Cache-Control":"private, no-store"}});
+    }
     if (!body || !["save", "result", "contacts", "withdraw", "restore"].includes(body.command)) throw new SupplierAuditError("Solicitud de auditoría no válida.");
     const withdrawal = body.command === "withdraw" || body.command === "restore";
     const context = await auditContext(withdrawal ? "admin" : body.command === "contacts" ? "view" : "manage");

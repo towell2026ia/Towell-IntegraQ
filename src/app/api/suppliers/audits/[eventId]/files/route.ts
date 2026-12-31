@@ -24,7 +24,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ eve
     const upload = await context.admin.storage.from("integraq-private").upload(path, bytes, { contentType: "application/pdf", upsert: false });
     if (upload.error) throw new SupplierAuditError("No se pudo almacenar el informe PDF.", 503);
     const registered = await context.supabase.rpc("iq_supplier_audit_file", { p_event: event.id, p_revision: revision,
-      p_file: { type, path, name: file.name, mime: "application/pdf", size: file.size, sha256: hash, reason } });
+      p_file: { type, path, replaceId: context.canOperate ? form.get("replaceId") : null, name: file.name, mime: "application/pdf", size: file.size, sha256: hash, reason } });
     // No physical deletion on failure. An unlinked private upload is never presented as attached.
     auditRpcError(registered.error); return Response.json({ fileId: registered.data, duplicate: false });
   } catch (error) { return auditFailure(error); }

@@ -14,6 +14,19 @@ describe("central supplier audit permissions", () => {
     mocks.session.mockResolvedValue({ authUserId: "user-A", userType: "Usuario interno", workspaceMode: "production", assignedModuleIds: ["suppliers"] });
     mocks.rpc.mockResolvedValue({ data: { organizationId: "org-A", administrator: false, canManage: false }, error: null });
   });
+  it("A16 · dual module access is scoped to the authenticated organization and never grants administration", async()=>{
+    const session={authUserId:"auditor",organizationId:"org-A",userType:"Usuario interno",workspaceMode:"production",assignedModuleIds:["suppliers","supplier-portal"]};
+    mocks.session.mockResolvedValue(session);
+    mocks.rpc.mockResolvedValue({data:{organizationId:"org-A",administrator:false,canManage:false,canOperate:true,managementVersion:1},error:null});
+    expect(await auditContext("manage")).toMatchObject({canOperate:true,canManage:false,administrator:false});
+    await expect(auditContext("admin")).rejects.toMatchObject({status:403});
+    mocks.session.mockResolvedValue({...session,specificPermissions:{"portal_proveedores.acceder":false}});
+    await expect(auditContext("manage")).rejects.toMatchObject({status:403});
+    mocks.session.mockResolvedValue({...session,organizationId:"org-B"});
+    await expect(auditContext()).rejects.toMatchObject({status:403});
+    mocks.session.mockResolvedValue({...session,userType:"Proveedor"});
+    await expect(auditContext()).rejects.toMatchObject({status:403});
+  });
   it("checks fresh database permission without reading a calendar inspector assignment", async () => {
     mocks.rpc.mockResolvedValue({ data: { organizationId: "org-A", administrator: false, canManage: true }, error: null });
     expect((await auditContext("manage")).canManage).toBe(true);

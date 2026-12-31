@@ -12,6 +12,20 @@ import { SupplierAuditError } from "./server";
 const request = (body: object) => new Request("https://integraq.test/api/suppliers/audits", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 describe("supplier audit API authorization", () => {
  beforeEach(() => { vi.unstubAllEnvs(); vi.stubEnv("SUPPLIER_CONTACTS_V2_ENABLED", "false"); vi.clearAllMocks(); mocks.event.mockResolvedValue({ id: "event-1", withdrawn_at: null }); mocks.rpc.mockResolvedValue({ data: "event-1", error: null }); mocks.context.mockImplementation(async (mode = "view") => { if (mode !== "view") throw new SupplierAuditError("Inspector required", 403); return { organizationId: "org-1", administrator: false, canManage: false, supabase: { rpc: mocks.rpc } }; }); mocks.workspace.mockResolvedValue({ events: [] }); });
+ it("A13 · only a dual-access operator may submit a calendar decision with the loaded revision",async()=>{
+   const body={command:"manage",id:"event-1",revision:2,action:"move",reason:"Fecha confirmada",input:{date:"2027-02-05",confirmed:true,requester:"Proveedor"}};
+   expect((await POST(request(body))).status).toBe(403);
+   expect(mocks.rpc).not.toHaveBeenCalled();
+   mocks.context.mockResolvedValue({canManage:false,canOperate:true,supabase:{rpc:mocks.rpc}});
+   mocks.rpc.mockResolvedValue({data:{id:"event-1",revision:3,action:"move"},error:null});
+   expect((await POST(request(body))).status).toBe(200);
+   expect(mocks.rpc).toHaveBeenCalledWith("iq_supplier_audit_manage",{p_event:"event-1",p_revision:2,p_action:"move",p_reason:body.reason,p_input:body.input});
+   mocks.rpc.mockResolvedValue({error:{message:"AUDIT_CONFLICT"}});
+   mocks.event.mockResolvedValue({id:"event-1",revision:3,planned_date:"2027-02-05"});
+   const response=await POST(request(body));
+   expect(response.status).toBe(409);
+   expect((await response.json()).error).toContain("2027-02-05");
+ });
  it("authorized reader can view but cannot create reschedule cancel or finalize by direct requests", async () => {
   expect((await GET()).status).toBe(200);
   for (const state of ["scheduled", "rescheduled", "cancelled"]) expect((await POST(request({ command: "save", id: "event-1", reason: "Unauthorized request", payload: { state } }))).status).toBe(403);
